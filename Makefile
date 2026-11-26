@@ -55,7 +55,7 @@ dmg: app
 pi: build-pi
 	./scripts/make-pi.sh $(VERSION)
 
-# Search the publishable files for private data (patterns in .private-patterns).
+# Search all project files for private data (patterns in privat/private-patterns).
 check-private:
 	./scripts/check-private.sh .
 

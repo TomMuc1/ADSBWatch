@@ -56,7 +56,8 @@ bereitstellt.
 **Deinstallieren:** `sudo bash install.sh --uninstall` (Einstellungen, Datenbank und Logs bleiben).
 
 **Sicherheit:** Die Weboberfläche hat keine Anmeldung. Sie antwortet nur Geräten mit privaten Netzwerkadressen. Leite
-ihren Port nicht ins Internet weiter. `~/ADSBWatch/config.json` enthält das Mail-Passwort im Klartext.
+ihren Port nicht ins Internet weiter. `~/ADSBWatch/config.json` enthält das Mail-Passwort im Klartext. Jeder im Heimnetz
+kann auf der Einstellungsseite die Datenbanken herunterladen (aktuelle, Archive, Sicherungen; `config.json` nie).
 
 ## Beim Übersetzen helfen
 
@@ -67,3 +68,6 @@ von Muttersprachlern geprüft. Wie man eine Sprache ergänzt, steht in der [engl
 
 Freie Software unter **GPL-2.0-or-later**, siehe [`LICENSE`](LICENSE) und [`THIRD_PARTY.md`](THIRD_PARTY.md).
 Flugzeugsymbole aus dump1090-fa, Karte mit Leaflet, Kartendaten © OpenStreetMap-Mitwirkende.
+
+Entwickelt mit [Claude Code](https://claude.com/claude-code): geplant mit Claude Opus 5.5, programmiert überwiegend mit
+Claude Sonnet 5.5, geprüft und getestet vom Maintainer.

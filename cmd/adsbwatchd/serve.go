@@ -142,7 +142,7 @@ func cmdServe(args []string) error {
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
 	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
 			DBRotate: func() (string, error) {
 				info, err := wr.Rotate(time.Now())
 				if err != nil {
@@ -162,8 +162,15 @@ func cmdServe(args []string) error {
 	safe.Go("poller", func() { p.Run(ctx) })
 	eng := alarm.NewEngine(cs)
 	defer eng.Close()
-	if h, err := os.Hostname(); err == nil {
-		eng.BaseURL = fmt.Sprintf("http://%s:%d", h, *port)
+	eng.BaseURL = func() string {
+		host := alarm.LocalIPv4()
+		if host == "" {
+			host, _ = os.Hostname()
+		}
+		if host == "" {
+			return ""
+		}
+		return fmt.Sprintf("http://%s:%d", host, *port)
 	}
 	eng.Log = func(e alarm.Entry) {
 		proto.Add(e)

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/i18n"
 )
 
@@ -19,7 +20,14 @@ func (s *Server) acdbInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.ACStats()
 	st.Error = s.tr(r, st.Error)
-	writeJSON(w, st)
+	backups := []acdb.BackupFile{}
+	if s.ACDir != nil {
+		backups = acdb.ListBackups(s.ACDir())
+	}
+	writeJSON(w, struct {
+		acdb.Stats
+		Backups []acdb.BackupFile `json:"backups"`
+	}{st, backups})
 }
 
 // acdbBackup serves POST /api/acdb/backup: a ZIP copy next to aircraft.db.

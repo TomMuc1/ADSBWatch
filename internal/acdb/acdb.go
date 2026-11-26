@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -687,4 +688,54 @@ func (l *Lookup) Backup(now time.Time) (string, int64, error) {
 		return "", 0, err
 	}
 	return zipPath, fi.Size(), nil
+}
+
+// Dir is the folder that holds aircraft.db and its backups.
+func (l *Lookup) Dir() string { return filepath.Dir(l.path()) }
+
+// CopyTo writes pending changes, then makes a consistent copy of the open file at dst
+// (VACUUM INTO). dst must not exist.
+func (l *Lookup) CopyTo(dst string, now time.Time) error {
+	if err := l.Flush(now); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.db == nil {
+		return i18n.E("err.acdb.not_open")
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return i18n.E("err.db.target_exists")
+	}
+	if _, err := l.db.Exec(`VACUUM INTO ?`, dst); err != nil {
+		os.Remove(dst)
+		return i18n.E("err.acdb.copy", "path", dst, "error", err.Error())
+	}
+	return os.Chmod(dst, 0o600)
+}
+
+// BackupFile is one backup ZIP made by Backup.
+type BackupFile struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size_bytes"`
+	ModMS int64  `json:"mod_ms"`
+}
+
+// ListBackups lists aircraft-*.zip in dir, newest first.
+func ListBackups(dir string) []BackupFile {
+	out := []BackupFile{}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		n := e.Name()
+		if e.IsDir() || !strings.HasPrefix(n, "aircraft-") || !strings.HasSuffix(n, ".zip") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		out = append(out, BackupFile{Name: n, Size: fi.Size(), ModMS: fi.ModTime().UnixMilli()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
+	return out
 }

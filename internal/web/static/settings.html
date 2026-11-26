@@ -44,8 +44,8 @@
 <main class="t12">
 <div id="msg"></div>
 <form id="f" autocomplete="off" novalidate>
-<fieldset class="panel"><div class="ph">Language / Sprache</div><div class="pb">
-  <select id="language" data-t="str" aria-label="Language / Sprache" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
+<fieldset class="panel"><div class="ph">Language / Sprache / Langue / Idioma</div><div class="pb">
+  <select id="language" data-t="str" aria-label="Language / Sprache / Langue / Idioma" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
   <label for="units" data-i18n="settings.units">Units</label>
   <select id="units" data-t="str" style="max-width:220px"><option value="metric" data-i18n="settings.units.metric">Metric (km, m, km/h)</option><option value="imperial" data-i18n="settings.units.imperial">Imperial (mi, ft, mph)</option><option value="aviation" data-i18n="settings.units.aviation">Aviation (NM, ft, kt)</option></select>
 </div></fieldset>
@@ -106,11 +106,13 @@
   <small data-i18n="settings.db.volumes_hint">Mounted drives (click to enter a suggestion):</small>
   <div id="vols"><small data-i18n="common.loading">Loading …</small></div>
   <p style="margin:12px 0 4px"><b data-i18n="settings.acdb">Aircraft database</b> (<span id="acpath"></span>)</p>
-  <div id="acinfo" data-i18n="common.loading">Loading …</div>
+  <div><span id="acinfo" data-i18n="common.loading">Loading …</span> · <a id="acdl" href="/api/download/aircraft.db" download data-i18n="settings.download">Download</a></div>
   <p><button type="button" id="acbackup" data-i18n="settings.acdb.backup">Back up</button> <span id="acbackres"></span></p>
+  <small data-i18n="settings.acdb.backups">Backups</small>
+  <ul id="aclist" style="margin:4px 0 8px;padding-left:18px"></ul>
   <small data-i18n="settings.acdb.hint">Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.</small>
   <p style="margin:12px 0 4px"><b data-i18n="settings.archive">Archive the overflight database</b></p>
-  <div id="archinfo" data-i18n="common.loading">Loading …</div>
+  <div><span id="archinfo" data-i18n="common.loading">Loading …</span> · <a id="dbdl" href="/api/download/adsbwatch.db" download data-i18n="settings.download">Download</a></div>
   <ul id="archlist" style="margin:4px 0 8px;padding-left:18px"></ul>
   <p><button type="button" id="rotate" data-i18n="settings.archive.new">Start new database …</button> <span id="rotres"></span></p>
   <small data-i18n="settings.archive.hint">The current overflight database is archived as a ZIP file in the same folder (name adsbwatch-YYYYMMDD-HHMM.zip, opens with a double click), then an empty one starts. Search and statistics then show only new data. The aircraft database stays. To view an archive: unpack it and enter it as the path with “Use existing database”.</small>
@@ -157,17 +159,33 @@ function loadAC() {
     if (a.last_added_ms) text += ", " + t("settings.acdb.last_added", {time:new Date(a.last_added_ms).toLocaleString(I18N.locale, { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })});
     if (!a.ok) text += " – " + t("settings.acdb.source_error", {error:a.error});
     $("acinfo").textContent = text; $("acpath").textContent = a.path;
+    fileList($("aclist"), a.backups || [], "settings.acdb.no_backups");
   }).catch(function() { $("acinfo").textContent = t("common.unavailable"); });
 }
 $("acbackup").addEventListener("click", function() {
   var out = $("acbackres"); out.textContent = t("settings.acdb.backing_up");
   fetch("/api/acdb/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     .then(function(r) { return r.json(); })
-    .then(function(j) { out.textContent = j.ok ? "✔ " + j.path + " (" + (j.size / 1024).toFixed(0) + " KB)" : "✘ " + j.error; })
+    .then(function(j) { out.textContent = j.ok ? "✔ " + j.path + " (" + (j.size / 1024).toFixed(0) + " KB)" : "✘ " + j.error; loadAC(); })
     .catch(function() { out.textContent = "✘ " + t("common.unreachable"); });
 });
 loadAC();
 function fmtSize(b) { return b >= 1073741824 ? I18N.num(b / 1073741824, 1) + " GB" : b >= 1048576 ? I18N.num(b / 1048576, 1) + " MB" : I18N.num(Math.max(1, Math.round(b / 1024))) + " KB"; }
+// fileList fills ul with "name – size · Download" per file (no link while a file is still packed).
+function fileList(ul, files, noneKey) {
+  ul.textContent = "";
+  files.forEach(function(x) {
+    var li = document.createElement("li");
+    li.textContent = x.name + " – " + fmtSize(x.size_bytes) + (x.packing ? " " + t("settings.archive.packing") : "");
+    if (!x.packing) {
+      var a = document.createElement("a");
+      a.href = "/api/download/" + encodeURIComponent(x.name); a.download = x.name; a.textContent = t("settings.download");
+      li.appendChild(document.createTextNode(" · ")); li.appendChild(a);
+    }
+    ul.appendChild(li);
+  });
+  if (!files.length) { var none = document.createElement("li"), sm = document.createElement("small"); sm.textContent = t(noneKey); none.appendChild(sm); ul.appendChild(none); }
+}
 function passCount(n) { return tn("settings.passes", n, {n:I18N.num(n)}); }
 var archTimer = null, curInfo = null;
 function loadArchives() {
@@ -176,14 +194,8 @@ function loadArchives() {
     var c = a.current, text = t("settings.archive.current", {size:fmtSize(c.size_bytes)});
     if (c.ok) text += ", " + passCount(c.passes) + (c.first_ts ? " " + t("settings.archive.since", {date:I18N.date(c.first_ts)}) : "");
     $("archinfo").textContent = text + " (" + a.dir + ")";
-    var ul = $("archlist"); ul.textContent = ""; var packing = false;
-    a.archives.forEach(function(x) {
-      var li = document.createElement("li");
-      li.textContent = x.name + " – " + fmtSize(x.size_bytes) + (x.packing ? " " + t("settings.archive.packing") : "");
-      if (x.packing) packing = true;
-      ul.appendChild(li);
-    });
-    if (!a.archives.length) { var none = document.createElement("li"), sm = document.createElement("small"); sm.textContent = t("settings.archive.none"); none.appendChild(sm); ul.appendChild(none); }
+    var packing = a.archives.some(function(x) { return x.packing; });
+    fileList($("archlist"), a.archives, "settings.archive.none");
     $("rotate").disabled = !a.can_rotate;
     clearTimeout(archTimer); if (packing) archTimer = setTimeout(loadArchives, 3000);
   }).catch(function() { $("archinfo").textContent = t("common.unavailable"); });

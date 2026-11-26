@@ -25,8 +25,8 @@ func full() Info {
 		RuleName: "Tiefflug", Time: time.Date(2026, 11, 23, 11, 30, 5, 0, time.UTC),
 		Callsign: "DLH123", Hex: "3c6444", Reg: "D-AIXA", Type: "A359",
 		HeightM: fp(850), AltFt: fp(3500), DistKm: fp(2.34), Bearing: fp(315),
-		SpeedKmh: fp(463), ClimbMs: fp(-4.5), Squawk: "1234", Lat: fp(50.12345), Lon: fp(8.6),
-		BaseURL: "http://mini.local:8090/",
+		SpeedKmh: fp(463), ClimbMs: fp(-4.5), Squawk: "1234",
+		BaseURL: "http://192.168.1.10:8090/",
 	}
 }
 
@@ -58,13 +58,16 @@ func TestBodyFull(t *testing.T) {
 		"463 km/h (250 kt)",
 		"Sinken 4,5 m/s",
 		"Squawk:            1234",
-		"http://mini.local:8090/detail.html?hex=3c6444&ts=1795433405000",
-		"https://www.openstreetmap.org/?mlat=50.12345&mlon=8.60000",
+		"http://192.168.1.10:8090/detail.html?hex=3c6444&ts=1795433405000",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("body lacks %q:\n%s", want, b)
 		}
 	}
+	if strings.Contains(b, "openstreetmap") {
+		t.Errorf("body must not contain a map link:\n%s", b)
+	}
+	t.Log("\n" + b)
 }
 
 func TestBodyMinimal(t *testing.T) {
@@ -87,7 +90,7 @@ func TestBodyEnglishImperial(t *testing.T) {
 		"NW (315°) from home",
 		"288 mph (250 kt)",
 		"Descending 886 ft/min",
-		"Details page: http://mini.local:8090/detail.html?hex=3c6444",
+		"Details page: http://192.168.1.10:8090/detail.html?hex=3c6444",
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("body lacks %q:\n%s", want, b)

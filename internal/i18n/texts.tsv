@@ -228,6 +228,9 @@ settings.acdb.last_added	last addition {time}	zuletzt ergänzt {time}	dernier aj
 settings.acdb.source_error	Receiver database unreachable: {error}	Datenbank des Empfängers nicht erreichbar: {error}	Base de données du récepteur inaccessible : {error}	Base de datos del receptor no accesible: {error}
 settings.acdb.backup	Back up	Sichern	Sauvegarder	Copia de seguridad
 settings.acdb.backing_up	Backing up …	Sichere …	Sauvegarde …	Copiando …
+settings.download	Download	Herunterladen	Télécharger	Descargar
+settings.acdb.backups	Backups	Sicherungen	Sauvegardes	Copias de seguridad
+settings.acdb.no_backups	No backups yet.	Noch keine Sicherungen.	Pas encore de sauvegardes.	Aún no hay copias de seguridad.
 settings.acdb.hint	Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.	Typ, Beschreibung und Land je Flugzeug (Typ aus der Datenbank des Empfängers, Land aus der Hex-Adresse); liegt als aircraft.db neben der Überflugdatenbank und bleibt auch bei „Neue Datenbank“ erhalten. „Sichern“ legt eine ZIP-Datei im selben Ordner an.	Type, description et pays de chaque avion (type issu de la base du récepteur, pays issu de l'adresse hex). Enregistrée sous aircraft.db à côté de la base des survols et conservée lors d'une nouvelle base. « Sauvegarder » crée un fichier ZIP dans le même dossier.	Tipo, descripción y país de cada avión (tipo de la base de datos del receptor, país de la dirección hex). Se guarda como aircraft.db junto a la base de sobrevuelos y se conserva al empezar una base nueva. «Copia de seguridad» crea un archivo ZIP en la misma carpeta.
 settings.archive	Archive the overflight database	Überflugdatenbank archivieren	Archiver la base des survols	Archivar la base de sobrevuelos
 settings.archive.current	Current database: {size}	Aktuelle Datenbank: {size}	Base actuelle : {size}	Base actual: {size}
@@ -465,7 +468,6 @@ mail.climbing	Climbing {value}	Steigen {value}	Montée {value}	Ascenso {value}
 mail.descending	Descending {value}	Sinken {value}	Descente {value}	Descenso {value}
 mail.squawk	Squawk	Squawk	Squawk	Squawk
 mail.detail_link	Details page: {url}	Detailseite: {url}	Page de détail : {url}	Página de detalles: {url}
-mail.map_link	Map: {url}	Karte: {url}	Carte : {url}	Mapa: {url}
 
 # Summary mail after the hourly limit
 mail.summary.subject.one	ADS-B alert: {n} more alert suppressed	ADS-B Alarm: {n} weiterer Alarm unterdrückt	Alerte ADS-B : {n} autre alerte supprimée	Alerta ADS-B: {n} alerta más suprimida
@@ -614,6 +616,8 @@ err.acdb.file	PiAware database {file}: {error}	PiAware-Datenbank {file}: {error}
 err.acdb.types	PiAware type file: {error}	PiAware-Typendatei: {error}	Fichier des types PiAware : {error}	Archivo de tipos de PiAware: {error}
 err.acdb.newer	Aircraft database {path} comes from a newer version	Flugzeugdatenbank {path} stammt von einer neueren Version	La base de données des avions {path} provient d'une version plus récente	La base de datos de aviones {path} procede de una versión más reciente
 err.acdb.copy	Aircraft database could not be copied to {path}: {error}	Flugzeugdatenbank konnte nicht nach {path} kopiert werden: {error}	La base de données des avions n'a pas pu être copiée vers {path} : {error}	No se ha podido copiar la base de datos de aviones a {path}: {error}
+err.download.not_found	File not available for download.	Datei nicht zum Herunterladen verfügbar.	Fichier non disponible au téléchargement.	Archivo no disponible para descargar.
+err.download.copy	Database could not be copied for download: {error}	Datenbank konnte für den Download nicht kopiert werden: {error}	La base de données n'a pas pu être copiée pour le téléchargement : {error}	No se ha podido copiar la base de datos para la descarga: {error}
 
 # System events (status page); stored language-neutral, translated when shown
 event.db_opened	Database opened: {path}	Datenbank geöffnet: {path}	Base de données ouverte : {path}	Base de datos abierta: {path}

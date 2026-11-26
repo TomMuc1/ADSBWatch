@@ -47,7 +47,8 @@ the screenshots, appear only if that database provides them; a standard PiAware 
 - The map background is loaded from OpenStreetMap, so the browser needs internet access.
 
 **Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
-port to the internet.
+port to the internet. Anyone in your network can open the settings page and download the databases from there (current
+databases, archives and backups; never `config.json`).
 
 ## Install on a Raspberry Pi
 
@@ -140,3 +141,6 @@ ADSBWatch is free software under the **GPL-2.0-or-later**, see [`LICENSE`](LICEN
 - Map library [Leaflet](https://leafletjs.com) (BSD-2-Clause).
 - SQLite through [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite).
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
+
+Built with [Claude Code](https://claude.com/claude-code): planned with Claude Opus 5.5, implemented mostly with
+Claude Sonnet 5.5, reviewed and tested by the maintainer.

@@ -65,8 +65,10 @@ type suppressedAlarm struct {
 // Engine evaluates the alarm rules against the live tracks. Tick must be called from a
 // single goroutine; mails are sent asynchronously.
 type Engine struct {
-	Store   *config.Store
-	BaseURL string // for the detail link in the mail
+	Store *config.Store
+	// BaseURL returns the address for the detail link in the mail; it is called for every
+	// mail. nil or "" means no link.
+	BaseURL func() string
 	// Send delivers one mail; nil means mailer.Send (injectable for tests).
 	Send func(s mailer.Settings, to []string, subject, body string) error
 	// Log receives protocol entries; may be called from several goroutines.
@@ -282,7 +284,10 @@ func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
 }
 
 func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) Info {
-	i := Info{RuleName: r.Name, Time: now, Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk, Lat: t.Lat, Lon: t.Lon, BaseURL: e.BaseURL}
+	i := Info{RuleName: r.Name, Time: now, Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk}
+	if e.BaseURL != nil {
+		i.BaseURL = e.BaseURL()
+	}
 	if h, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, false); ok {
 		i.HeightM = &h
 	}

@@ -57,6 +57,10 @@ type Server struct {
 	// ACStats / ACBackup serve /api/acdb and /api/acdb/backup; nil = no aircraft database.
 	ACStats  func() acdb.Stats
 	ACBackup func() (path string, size int64, err error)
+	// ACCopy copies the running aircraft database to a new file; ACDir is its folder (with the
+	// backups). Both enable downloads under /api/download/; nil = not available.
+	ACCopy func(dst string) error
+	ACDir  func() string
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
 	InZone func() int
 
@@ -91,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/db/rotate", s.dbRotate)
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
 	mux.HandleFunc("/api/acdb/backup", s.acdbBackup)
+	mux.HandleFunc("/api/download/", s.download)
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
 	mux.HandleFunc("/api/stats", s.stats)

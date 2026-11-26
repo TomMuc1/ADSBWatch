@@ -26,8 +26,7 @@ type Info struct {
 	SpeedKmh  *float64
 	ClimbMs   *float64 // m/s, negative = descending
 	Squawk    string
-	Lat, Lon  *float64
-	BaseURL   string // e.g. http://adsbwatch.local:8090
+	BaseURL   string // e.g. http://192.168.1.10:8090
 }
 
 // Compass returns the 16-point compass name for a bearing in degrees in the given language.
@@ -154,10 +153,6 @@ func Body(lang, system string, i Info) string {
 	if i.BaseURL != "" {
 		url := fmt.Sprintf("%s/detail.html?hex=%s&ts=%d", strings.TrimRight(i.BaseURL, "/"), strings.ToLower(i.Hex), i.Time.UnixMilli())
 		b.WriteString(i18n.T(lang, "mail.detail_link", "url", url) + "\n")
-	}
-	if i.Lat != nil && i.Lon != nil {
-		url := fmt.Sprintf("https://www.openstreetmap.org/?mlat=%.5f&mlon=%.5f#map=13/%.5f/%.5f", *i.Lat, *i.Lon, *i.Lat, *i.Lon)
-		b.WriteString(i18n.T(lang, "mail.map_link", "url", url) + "\n")
 	}
 	return b.String()
 }

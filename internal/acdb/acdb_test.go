@@ -243,3 +243,30 @@ func TestBackupMakesZipAndLeavesNoTempFile(t *testing.T) {
 		t.Error("same minute must not overwrite")
 	}
 }
+
+func TestCopyToAndListBackups(t *testing.T) {
+	dir := t.TempDir()
+	l := newLookup(t, "", dir)
+	defer l.Close(time.Now())
+	if err := l.Load(); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "copy.db")
+	if err := l.CopyTo(dst, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CopyTo(dst, time.Now()); err == nil {
+		t.Error("existing target accepted")
+	}
+	if l.Dir() != dir {
+		t.Errorf("Dir %s", l.Dir())
+	}
+	for _, n := range []string{"aircraft-20261101-0800.zip", "aircraft-20261124-1115.zip", "aircraft-20261124-1115.tmp.db", "other.zip"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600)
+	}
+	os.Mkdir(filepath.Join(dir, "aircraft-dir.zip"), 0o700)
+	b := ListBackups(dir)
+	if len(b) != 2 || b[0].Name != "aircraft-20261124-1115.zip" || b[1].Name != "aircraft-20261101-0800.zip" || b[0].Size != 1 {
+		t.Errorf("%+v", b)
+	}
+}
