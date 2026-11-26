@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title.status">ADSBWatch – Status</title>
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<style>
+  main { padding:14px; max-width:1000px; }
+  .cols { display:flex; gap:12px; flex-wrap:wrap; } .cols > section { flex:1; min-width:300px; }
+  .ok, .bad { font-weight:600; }
+  table.kv { border-collapse:collapse; width:100%; } table.kv td { padding:3px 8px 3px 0; vertical-align:top; border-bottom:1px solid var(--line); } table.kv td:first-child { color:var(--mut); width:42%; }
+  table.ev { border-collapse:collapse; width:100%; } table.ev th, table.ev td { text-align:left; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); vertical-align:top; } table.ev td:first-child { white-space:nowrap; }
+  #err { color:var(--bad); }
+</style>
+</head>
+<body>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.status">Status</span><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<main class="t12">
+<p id="err"></p>
+<div class="cols">
+  <section><div class="panel"><h2 data-i18n="status.service">Service</h2><div class="pb"><table class="kv" id="svc"></table></div></div>
+    <div class="panel"><h2 data-i18n="settings.receiver">Receiver</h2><div class="pb"><table class="kv" id="rcv"></table></div></div></section>
+  <section><div class="panel"><h2 data-i18n="settings.db">Database</h2><div class="pb"><table class="kv" id="db"></table></div></div></section>
+</div>
+<div class="panel"><h2 data-i18n="status.events">Recent system events</h2><div class="pb" style="overflow-x:auto">
+<p id="noev" style="color:var(--mut)" hidden data-i18n="status.no_events">No events stored.</p>
+<table class="ev" id="ev" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="status.level">Level</th><th data-i18n="status.event">Event</th></tr></thead><tbody></tbody></table>
+</div></div>
+</main>
+<script>
+"use strict";
+I18N.ready.then(function() {
+function $(id) { return document.getElementById(id); }
+function bytes(n) { if (n == null) return "–"; var u = ["B", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return I18N.short(n) + " " + u[i]; }
+function dur(s) { var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? t("status.dur.days", {n:d}) + " " : "") + (d || h ? t("status.dur.hours", {n:h}) + " " : "") + t("status.dur.minutes", {n:m}); }
+function rows(table, list) {
+  table.textContent = "";
+  list.forEach(function(r) {
+    var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = r[0]; b.textContent = r[1]; if (r[2]) b.className = r[2]; tr.appendChild(a); tr.appendChild(b); table.appendChild(tr);
+  });
+}
+function refresh() {
+  Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
+    var st = x[0], sy = x[1]; $("err").textContent = "";
+    rows($("svc"), [[t("status.version"), st.version || "–"], ["Go", sy.go_version], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), t("status.memory_value", {total:bytes(sy.mem_sys_bytes), heap:bytes(sy.mem_heap_bytes)})]]);
+    rows($("rcv"), [
+      [t("status.state"), st.online ? t("status.online") : t("status.offline"), st.online ? "ok" : "bad"],
+      [t("status.address"), st.url || "–"], [t("status.msg_rate"), I18N.num(st.msg_per_sec)], [t("status.aircraft"), t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],
+      [t("status.polls"), I18N.num(st.polls) + " / " + I18N.num(st.failures)], [t("status.last_error"), st.last_error || "–"],
+      [t("status.clock_skew"), I18N.short(st.clock_skew_s) + " s"]
+    ]);
+    var db = st.db, dk = sy.disk, r = [];
+    if (db) {
+      r.push([t("status.state"), db.ok ? "OK" : t("status.unreachable"), db.ok ? "ok" : "bad"]);
+      if (db.error) r.push([t("alarms.col.error"), db.error, "bad"]);
+      r.push([t("status.path"), db.path || "–"]); if (db.next_flush_ms) r.push([t("status.next_write"), I18N.hourMinute(db.next_flush_ms)]);
+      r.push([t("status.buffered"), I18N.num(db.buffered), db.buffered ? "warn" : ""]); r.push([t("status.dropped"), I18N.num(db.dropped), db.dropped ? "bad" : ""]);
+    } else r.push([t("status.state"), t("status.no_db")]);
+    if (dk) {
+      r.push([t("status.db_size"), bytes(dk.db_bytes)]);
+      if (dk.error) r.push([t("status.partition"), dk.error, "bad"]);
+      else r.push([t("status.free_space"), t("status.free_value", {free:bytes(dk.free_bytes), total:bytes(dk.total_bytes)}), dk.free_bytes < 1024 * 1024 * 1024 ? "warn" : ""]);
+    }
+    var ac = sy.acdb;
+    if (ac) {
+      r.push([t("settings.acdb"), ac.ok ? "OK, " + t("settings.acdb.count", {total:I18N.num(ac.total), unknown:I18N.num(ac.unknown)}) : t("status.acdb_error_since", {time:I18N.hourMinute(ac.error_since_ms), error:ac.error}), ac.ok ? "" : "bad"]);
+    }
+    rows($("db"), r);
+    var tb = document.querySelector("#ev tbody"); tb.textContent = "";
+    sy.events.forEach(function(e) {
+      var tr = document.createElement("tr"), c = [I18N.dateTime(e.ts), e.level === "error" ? t("status.level.error") : e.level === "warn" ? t("status.level.warn") : t("status.level.info"), e.message];
+      c.forEach(function(text, i) { var td = document.createElement("td"); td.textContent = text; if (i === 1 && e.level !== "info") td.className = e.level === "error" ? "bad" : "warn"; tr.appendChild(td); });
+      tb.appendChild(tr);
+    });
+    $("ev").hidden = !sy.events.length; $("noev").hidden = sy.events.length > 0;
+    if (sy.events_error) { $("noev").hidden = false; $("noev").textContent = t("status.events_error", {error:sy.events_error}); }
+  }).catch(function() { $("err").textContent = t("common.unreachable"); });
+}
+refresh(); setInterval(refresh, 5000);
+});
+</script>
+</body>
+</html>

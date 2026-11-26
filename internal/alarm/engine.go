@@ -1,0 +1,453 @@
+package alarm
+
+import (
+	"context"
+	"log"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"adsbwatch/internal/config"
+	"adsbwatch/internal/geo"
+	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/store"
+	"adsbwatch/internal/tracker"
+)
+
+// Entry is one protocol line about an alarm mail (SPEC 7: every attempt is logged).
+type Entry struct {
+	Time       time.Time `json:"time"`
+	Trigger    time.Time `json:"-"`                 // when the rule fired (Time is the attempt time)
+	PassID     *int64    `json:"pass_id,omitempty"` // zone pass in the database, if any
+	Rule       string    `json:"rule"`              // rule name, RuleDigest or RuleSystem (older entries: "Sammelmail", "System")
+	Aircraft   string    `json:"aircraft"`          // callsign or hex
+	Hex        string    `json:"hex"`
+	Recipients []string  `json:"recipients"`
+	Status     string    `json:"status"`            // one of the Status* codes (older entries: German words)
+	Attempt    int       `json:"attempt,omitempty"` // 1-based, only for sent/error/gave_up
+	Error      string    `json:"error,omitempty"`
+}
+
+// Rule values of entries that do not belong to an alert rule; the pages translate them.
+const (
+	RuleDigest = "digest"
+	RuleSystem = "system"
+)
+
+// Status codes of the alert log; the pages translate them.
+const (
+	StatusSent        = "sent"
+	StatusError       = "error"
+	StatusGaveUp      = "gave_up"
+	StatusSuppressed  = "suppressed"
+	StatusNoRecipient = "no_recipient"
+)
+
+// DefaultRetry are the pauses before retries 1..3 (SPEC 7).
+var DefaultRetry = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
+const hourWindow = time.Hour
+
+type ruleState struct {
+	inside   bool
+	mailed   bool
+	lastMail time.Time
+}
+
+type suppressedAlarm struct {
+	at   time.Time
+	rule string
+	name string
+}
+
+// Engine evaluates the alarm rules against the live tracks. Tick must be called from a
+// single goroutine; mails are sent asynchronously.
+type Engine struct {
+	Store   *config.Store
+	BaseURL string // for the detail link in the mail
+	// Send delivers one mail; nil means mailer.Send (injectable for tests).
+	Send func(s mailer.Settings, to []string, subject, body string) error
+	// Log receives protocol entries; may be called from several goroutines.
+	Log   func(Entry)
+	Retry []time.Duration // nil = DefaultRetry
+	// Sleep waits for d or returns false when ctx ends; nil = real time (injectable for tests).
+	Sleep func(ctx context.Context, d time.Duration) bool
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	state      map[string]*ruleState // key: lower(rule name) + "|" + hex
+	sent       []time.Time           // alarm mails counted for the hourly limit
+	suppressed []suppressedAlarm
+
+	offlineAlerted bool // "receiver offline" mail was sent and "online again" is pending
+	dbAlerted      bool // "database unreachable" mail was sent and "reachable again" is pending
+}
+
+// NewEngine creates an engine; call Close to stop pending retries.
+func NewEngine(store *config.Store) *Engine {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Engine{Store: store, ctx: ctx, cancel: cancel, state: map[string]*ruleState{}}
+}
+
+// Close cancels pending retries and waits for running deliveries.
+func (e *Engine) Close() {
+	e.cancel()
+	e.wg.Wait()
+}
+
+// Match reports whether a track currently satisfies the rule. It needs a fresh position
+// and a known flight altitude.
+func Match(r config.AlarmRule, t *tracker.Track, now time.Time, houseLat, houseLon float64) bool {
+	if !t.PosFresh(now) || t.Ground {
+		return false
+	}
+	h, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, false)
+	if !ok || h < r.HeightFromM || h > r.HeightToM {
+		return false
+	}
+	if geo.Haversine(houseLat, houseLon, *t.Lat, *t.Lon)/1000 > r.RadiusKm {
+		return false
+	}
+	if r.Category != "" && !strings.EqualFold(r.Category, t.Category) {
+		return false
+	}
+	if len(r.Hex) > 0 {
+		found := false
+		for _, x := range r.Hex {
+			if config.NormalizeHex(x) == strings.ToLower(t.Hex) {
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	if r.Callsign != "" && !GlobMatch(r.Callsign, t.Flight) {
+		return false
+	}
+	if r.EmergencyOnly && !IsEmergency(t) {
+		return false
+	}
+	return true
+}
+
+// IsEmergency: squawk 7500/7600/7700 or an emergency status reported by the receiver.
+func IsEmergency(t *tracker.Track) bool {
+	switch t.Squawk {
+	case "7500", "7600", "7700":
+		return true
+	}
+	return t.Emergency != "" && t.Emergency != "none"
+}
+
+// GlobMatch matches s against a pattern where "*" stands for any text; case-insensitive.
+func GlobMatch(pattern, s string) bool {
+	p, s := strings.ToUpper(strings.TrimSpace(pattern)), strings.ToUpper(strings.TrimSpace(s))
+	parts := strings.Split(p, "*")
+	if len(parts) == 1 {
+		return p == s
+	}
+	if !strings.HasPrefix(s, parts[0]) {
+		return false
+	}
+	s = s[len(parts[0]):]
+	last := parts[len(parts)-1]
+	for _, mid := range parts[1 : len(parts)-1] {
+		i := strings.Index(s, mid)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(mid):]
+	}
+	return strings.HasSuffix(s, last)
+}
+
+// Tick evaluates all enabled rules for the given tracks at time now.
+func (e *Engine) Tick(tracks []tracker.Track, now time.Time) {
+	cfg := e.Store.Get()
+	if !cfg.HouseSet() {
+		return
+	}
+	lat, lon := *cfg.House.Lat, *cfg.House.Lon
+	active := map[string]bool{}
+	for _, r := range cfg.Alarm.Rules {
+		if !r.Enabled {
+			continue
+		}
+		rk := strings.ToLower(r.Name)
+		active[rk] = true
+		for i := range tracks {
+			t := &tracks[i]
+			key := rk + "|" + t.Hex
+			st := e.state[key]
+			if Match(r, t, now, lat, lon) {
+				if st == nil {
+					st = &ruleState{}
+					e.state[key] = st
+				}
+				if !st.inside {
+					st.inside = true
+					lockout := time.Duration(r.LockoutMin) * time.Minute
+					if !st.mailed || now.Sub(st.lastMail) >= lockout {
+						st.mailed, st.lastMail = true, now
+						e.trigger(cfg, r, t, now, lat, lon)
+					}
+				}
+			} else if st != nil && t.PosFresh(now) {
+				// Only a fresh position outside the zone counts as "left"; a stale
+				// position keeps the state until the track expires.
+				st.inside = false
+			}
+		}
+	}
+	e.prune(active, tracks, cfg, now)
+	e.flushSuppressed(cfg, now)
+}
+
+// prune drops state of removed/disabled rules and of aircraft that are gone and whose
+// lockout has expired.
+func (e *Engine) prune(active map[string]bool, tracks []tracker.Track, cfg config.Config, now time.Time) {
+	present := map[string]bool{}
+	for i := range tracks {
+		present[tracks[i].Hex] = true
+	}
+	lock := map[string]time.Duration{}
+	for _, r := range cfg.Alarm.Rules {
+		lock[strings.ToLower(r.Name)] = time.Duration(r.LockoutMin) * time.Minute
+	}
+	for key, st := range e.state {
+		i := strings.LastIndex(key, "|")
+		rk, hex := key[:i], key[i+1:]
+		if !active[rk] {
+			delete(e.state, key)
+			continue
+		}
+		if !present[hex] {
+			st.inside = false // track expired = left the zone
+			if now.Sub(st.lastMail) >= lock[rk] {
+				delete(e.state, key)
+			}
+		}
+	}
+}
+
+func (e *Engine) windowCount(now time.Time) int {
+	cut := now.Add(-hourWindow)
+	i := 0
+	for i < len(e.sent) && !e.sent[i].After(cut) {
+		i++
+	}
+	e.sent = e.sent[i:]
+	return len(e.sent)
+}
+
+func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) {
+	info := e.info(cfg, r, t, now, lat, lon)
+	ent := Entry{Time: now, Trigger: now, Rule: r.Name, Aircraft: info.Name(), Hex: t.Hex, Recipients: cfg.Mail.Recipients}
+	if len(cfg.Mail.Recipients) == 0 {
+		ent.Status = StatusNoRecipient
+		e.log(ent)
+		return
+	}
+	if e.windowCount(now) >= cfg.Mail.MaxPerHour {
+		e.suppressed = append(e.suppressed, suppressedAlarm{now, r.Name, info.Name()})
+		ent.Status = StatusSuppressed
+		e.log(ent)
+		return
+	}
+	e.sent = append(e.sent, now)
+	e.deliver(ent, Subject(cfg.Language, cfg.Units, info), Body(cfg.Language, cfg.Units, info))
+}
+
+// flushSuppressed sends one summary mail once the hourly limit has room again.
+func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
+	if len(e.suppressed) == 0 || len(cfg.Mail.Recipients) == 0 || e.windowCount(now) >= cfg.Mail.MaxPerHour {
+		return
+	}
+	lang := cfg.Language
+	var b strings.Builder
+	b.WriteString(i18n.N(lang, "mail.summary.intro", len(e.suppressed), "max", cfg.Mail.MaxPerHour) + "\n\n")
+	for _, s := range e.suppressed {
+		b.WriteString(i18n.T(lang, "mail.summary.line", "time", s.at.In(berlin()).Format(i18n.T(lang, "fmt.datetime_short")),
+			"name", s.name, "rule", s.rule) + "\n")
+	}
+	subj := i18n.N(lang, "mail.summary.subject", len(e.suppressed))
+	e.suppressed = nil
+	e.sent = append(e.sent, now)
+	e.deliver(Entry{Time: now, Rule: RuleDigest, Aircraft: "-", Recipients: cfg.Mail.Recipients}, subj, b.String())
+}
+
+func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) Info {
+	i := Info{RuleName: r.Name, Time: now, Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk, Lat: t.Lat, Lon: t.Lon, BaseURL: e.BaseURL}
+	if h, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, false); ok {
+		i.HeightM = &h
+	}
+	if t.AltBaro != nil {
+		i.AltFt = t.AltBaro
+	} else {
+		i.AltFt = t.AltGeom
+	}
+	if t.HasPos() {
+		d := geo.Haversine(lat, lon, *t.Lat, *t.Lon)
+		km, br := d/1000, geo.Bearing(lat, lon, *t.Lat, *t.Lon)
+		i.DistKm, i.Bearing = &km, &br
+	}
+	if t.GS != nil {
+		v := *t.GS * 1.852
+		i.SpeedKmh = &v
+	}
+	rate := t.BaroRate
+	if rate == nil {
+		rate = t.GeomRate
+	}
+	if rate != nil {
+		v := *rate * 0.00508 // ft/min -> m/s
+		i.ClimbMs = &v
+	}
+	return i
+}
+
+func (e *Engine) log(en Entry) {
+	if e.Log != nil {
+		e.Log(en)
+	}
+}
+
+// deliver sends asynchronously with retries (30 s, 2 min, 10 min), logging each attempt.
+func (e *Engine) deliver(ent Entry, subject, body string) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("alarm: sending: panic: %v\n%s", r, debug.Stack())
+			}
+		}()
+		retry := e.Retry
+		if retry == nil {
+			retry = DefaultRetry
+		}
+		for attempt := 1; ; attempt++ {
+			err := e.sendOnce(ent.Recipients, subject, body)
+			ent.Time, ent.Attempt = time.Now(), attempt
+			if err == nil {
+				ent.Status, ent.Error = StatusSent, ""
+				e.log(ent)
+				return
+			}
+			ent.Error = i18n.Pack(err) // translated when shown
+			if attempt > len(retry) {
+				ent.Status = StatusGaveUp
+				e.log(ent)
+				return
+			}
+			ent.Status = StatusError
+			e.log(ent)
+			if !e.sleep(retry[attempt-1]) {
+				return
+			}
+		}
+	}()
+}
+
+func (e *Engine) sleep(d time.Duration) bool {
+	if e.Sleep != nil {
+		return e.Sleep(e.ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-e.ctx.Done():
+		return false
+	}
+}
+
+// sendOnce reads the current mail settings (so a corrected password helps retries).
+func (e *Engine) sendOnce(to []string, subject, body string) error {
+	c := e.Store.Get()
+	from := c.Mail.Sender()
+	if from == "" {
+		return i18n.E("err.mail.no_sender")
+	}
+	send := e.Send
+	if send == nil {
+		send = mailer.Send
+	}
+	return send(mailer.Settings{
+		Server: c.Mail.Server, Port: c.Mail.Port, Security: c.Mail.Security,
+		User: c.Mail.User, Password: e.Store.MailPassword(), From: from, Timeout: 30 * time.Second,
+	}, to, subject, body)
+}
+
+// SystemTick sends the system alarms "receiver offline" (after Receiver.OfflineMinutes without
+// data) and "receiver online again". Call about once
+// per second from the same goroutine as Tick.
+func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string, now time.Time) {
+	cfg := e.Store.Get()
+	if !cfg.Alarm.SystemAlarms {
+		e.offlineAlerted = false
+		return
+	}
+	lang := cfg.Language
+	ent := Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}
+	switch {
+	case !online && !offlineSince.IsZero() && !e.offlineAlerted &&
+		now.Sub(offlineSince) >= time.Duration(cfg.Receiver.OfflineMinutes)*time.Minute:
+		e.offlineAlerted = true
+		body := i18n.T(lang, "mail.offline.body", "url", cfg.Receiver.URL, "time", stamp(lang, offlineSince)) + "\n"
+		if lastErr != "" {
+			body += i18n.T(lang, "mail.offline.last_error", "error", lastErr) + "\n"
+		}
+		e.system(ent, cfg, i18n.T(lang, "mail.offline.subject"), body)
+	case online && e.offlineAlerted:
+		e.offlineAlerted = false
+		e.system(ent, cfg, i18n.T(lang, "mail.online.subject"),
+			i18n.T(lang, "mail.online.body", "url", cfg.Receiver.URL, "time", stamp(lang, now))+"\n")
+	}
+}
+
+func (e *Engine) system(ent Entry, cfg config.Config, subject, body string) {
+	if len(cfg.Mail.Recipients) == 0 {
+		ent.Status = StatusNoRecipient
+		ent.Error = subject
+		e.log(ent)
+		return
+	}
+	e.deliver(ent, subject, body)
+}
+
+// DBGrace is how long the database must be unreachable before the system alarm is sent
+// (a short hiccup or a slow drive at start-up must not mail).
+const DBGrace = time.Minute
+
+// DBTick sends the system alarms "database unreachable" (after DBGrace of continuous failure)
+// and "reachable again". Call about once per second from the same goroutine as Tick.
+func (e *Engine) DBTick(failing bool, since time.Time, lastErr string, now time.Time) {
+	cfg := e.Store.Get()
+	if !cfg.Alarm.SystemAlarms {
+		e.dbAlerted = false
+		return
+	}
+	lang := cfg.Language
+	ent := Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}
+	switch {
+	case failing && !since.IsZero() && !e.dbAlerted && now.Sub(since) >= DBGrace:
+		e.dbAlerted = true
+		body := i18n.T(lang, "mail.db_down.body", "time", stamp(lang, since)) + "\n"
+		if lastErr != "" {
+			body += i18n.T(lang, "mail.db_down.error", "error", i18n.Unpack(lang, lastErr)) + "\n"
+		}
+		body += i18n.T(lang, "mail.db_down.buffer", "max", store.MaxBuffered) + "\n"
+		e.system(ent, cfg, i18n.T(lang, "mail.db_down.subject"), body)
+	case !failing && e.dbAlerted:
+		e.dbAlerted = false
+		e.system(ent, cfg, i18n.T(lang, "mail.db_up.subject"),
+			i18n.T(lang, "mail.db_up.body", "time", stamp(lang, now))+"\n")
+	}
+}

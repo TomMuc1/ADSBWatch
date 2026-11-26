@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ADSBWatch – Short manual</title>
+<style>
+  @page { size: A4; margin: 14mm 16mm; }
+  body { font: 10pt/1.42 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #1a1a1a; margin: 0; }
+  h1 { font-size: 18pt; margin: 0 0 2mm; }
+  h2 { font-size: 12pt; margin: 4.5mm 0 1.5mm; border-bottom: 1px solid #ccc; padding-bottom: 1mm; break-after: avoid; }
+  p, ul, ol { margin: 0 0 2mm; }
+  ul, ol { padding-left: 5mm; }
+  pre { font: 9pt/1.4 Menlo, Consolas, monospace; background: #f3f3f3; border: 1px solid #ddd; border-radius: 3px; padding: 2mm 3mm; margin: 0 0 2mm; white-space: pre-wrap; break-inside: avoid; }
+  code { font: 9pt Menlo, Consolas, monospace; background: #f3f3f3; padding: 0 1mm; }
+  figure { margin: 2mm 0 1mm; break-inside: avoid; }
+  img { width: 100%; border: 1px solid #bbb; }
+  figcaption { font-size: 8.5pt; color: #555; }
+</style>
+</head>
+<body>
+<h1>ADSBWatch – Short manual</h1>
+<p>Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090 receiver.</p>
+
+<h2>1. Install on the Raspberry Pi</h2>
+<p>You need a Raspberry Pi 4 with 64-bit Raspberry Pi OS. This must print <code>arm64</code>:</p>
+<pre>dpkg --print-architecture</pre>
+<p>Copy the package to the Pi, then run as your normal user:</p>
+<pre>tar xzf adsbwatch-pi-&lt;version&gt;.tar.gz
+cd adsbwatch-installer
+sudo bash install.sh</pre>
+<p>The installer prints the address of the web interface, for example <code>http://192.168.1.10:8090</code>.
+Open it in a browser on any computer in your network. There is no login, so never forward this port to the internet.</p>
+
+<h2>2. First settings</h2>
+<ol>
+<li><b>Language and units:</b> English, German, French or Spanish; metric, imperial or aviation units.</li>
+<li><b>Receiver:</b> the address of <code>aircraft.json</code>. If ADSBWatch runs on the receiver itself, keep
+<code>http://localhost:8080/data/aircraft.json</code>; otherwise enter the receiver's address.</li>
+<li><b>Home:</b> latitude and longitude, or click “Set home” on the map and then your house.</li>
+<li><b>Storage zone:</b> radius and altitude range. Every flight that enters this zone is stored as a whole flight.</li>
+<li>Save.</li>
+</ol>
+
+<h2>3. The map</h2>
+<figure><img src="../docs/screenshots/map.png" alt="Live map"><figcaption>Live map (simulated data)</figcaption></figure>
+<ul>
+<li>Click an aircraft on the map or in the list to see its details and trail.</li>
+<li>Buttons above the map: zoom, <b>Centre</b>, <b>Storage zone</b>, <b>Set home</b>, dark or light map,
+<b>Labels</b> (off, selected, all) and distance <b>Rings</b>.</li>
+<li>List: click a column header to sort; <b>Columns</b> chooses the columns, <b>Filter</b> limits the aircraft
+shown, <b>?</b> explains the colours. Drag the divider to resize the list; “◂ ▸” shows or hides it.</li>
+<li>Colour = altitude as sent by the transponder. Grey = position older than 15 s, red = emergency,
+orange background = inside an alert zone.</li>
+<li><b>Search</b> finds stored overflights (with CSV export); “Details” shows track, altitude profile and replay.
+<b>Statistics</b> and <b>Status</b> show totals and the health of the service.</li>
+</ul>
+
+<h2>4. E-mail alerts</h2>
+<ol>
+<li>Under <b>Settings → Mail</b> choose a preset or your own SMTP server, enter user, password and recipients, then
+use <b>Save and send test mail</b>. Some providers require you to enable access for external programs first.</li>
+<li>Under <b>Alert rules</b> choose <b>+ Add rule</b>: name, radius around home and altitude range. Optionally limit it
+to an aircraft category (for example A7 = helicopter), hex codes, a callsign pattern with <code>*</code>, or emergency
+squawks only. The lockout time limits repeated mails for the same aircraft. Save.</li>
+</ol>
+
+<h2>5. Update, uninstall, backup</h2>
+<p><b>Update:</b> unpack the new package and run <code>sudo bash install.sh</code> again. Settings and data are kept.</p>
+<p><b>Uninstall</b> (settings, database and logs are kept):</p>
+<pre>sudo bash install.sh --uninstall</pre>
+<p><b>Delete everything</b> except your folder <code>~/ADSBWatch</code> (asks first):</p>
+<pre>sudo bash install.sh --purge</pre>
+<p><b>Backup:</b> copy <code>~/ADSBWatch/config.json</code>. It contains your mail password in plain text – do not share
+it. To spare the SD card the service writes to disk only once an hour and when it stops; after a power failure up to one
+hour of data may be missing. More in <code>README.txt</code> in the package.</p>
+</body>
+</html>

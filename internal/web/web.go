@@ -1,0 +1,437 @@
+// Package web serves the REST API and the embedded browser UI (SPEC section 9).
+package web
+
+import (
+	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/alarm"
+	"adsbwatch/internal/config"
+	"adsbwatch/internal/einsatz"
+	"adsbwatch/internal/geo"
+	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/store"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"adsbwatch/internal/poller"
+	"adsbwatch/internal/tracker"
+)
+
+//go:embed static
+var staticFS embed.FS
+
+// Server bundles the dependencies of the HTTP handlers.
+type Server struct {
+	Tracker *tracker.Tracker
+	Poller  *poller.Poller
+	Config  *config.Store // optional; enables /api/config
+	Version string
+	Started time.Time
+	Now     func() time.Time // injectable for tests
+	Alarms  *alarm.Protocol  // optional; enables /api/alarms (in-memory fallback)
+	// AlarmList reads the alarm log from the database, newest first; an error means the
+	// database is unreachable and the in-memory log is served instead. Optional.
+	AlarmList func() ([]alarm.Entry, error)
+	// MailSender sends mails; nil means mailer.Send (injectable for tests).
+	MailSender func(s mailer.Settings, to []string, subject, body string) error
+	// DB returns the open database for /api/passes; nil = history not available.
+	DB func() (*store.DB, error)
+	// DBCopy copies the running database to a new file (switch with "copy"); nil = not available.
+	DBCopy func(dst string) error
+	// DBRotate archives the running database as ZIP and starts a new one; returns the archive's file name.
+	DBRotate func() (string, error)
+	// VolumesDir is the folder listed as "drives" (default per platform, see volumes_*.go; injectable for tests).
+	VolumesDir string
+	// Events returns the newest system events (database + pending), newest first. Optional.
+	Events func(n int) ([]store.Event, error)
+	// DBStatus reports the database state; nil = no database attached.
+	DBStatus func() DBStatusDTO
+	// Lookup returns aircraft database info for a hex address (never blocks); nil = none.
+	Lookup func(hex string) acdb.Info
+	// ACStats / ACBackup serve /api/acdb and /api/acdb/backup; nil = no aircraft database.
+	ACStats  func() acdb.Stats
+	ACBackup func() (path string, size int64, err error)
+	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
+	InZone func() int
+
+	mailTestMu   sync.Mutex
+	mailTestLast time.Time
+
+	StreamInterval time.Duration // SSE push interval, default 1s
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Handler returns the full HTTP handler, restricted to private networks.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", s.health)
+	mux.HandleFunc("/api/status", s.status)
+	mux.HandleFunc("/api/aircraft", s.aircraft)
+	mux.HandleFunc("/api/stream", s.stream)
+	mux.HandleFunc("/api/config", s.configAPI)
+	mux.HandleFunc("/api/i18n", s.i18nAPI)
+	mux.HandleFunc("/api/mail/test", s.mailTest)
+	mux.HandleFunc("/api/db/check", s.dbCheck)
+	mux.HandleFunc("/api/db/inspect", s.dbInspect)
+	mux.HandleFunc("/api/db/switch", s.dbSwitch)
+	mux.HandleFunc("/api/db/volumes", s.dbVolumes)
+	mux.HandleFunc("/api/db/archives", s.dbArchives)
+	mux.HandleFunc("/api/db/rotate", s.dbRotate)
+	mux.HandleFunc("/api/acdb", s.acdbInfo)
+	mux.HandleFunc("/api/acdb/backup", s.acdbBackup)
+	mux.HandleFunc("/api/alarms", s.alarms)
+	mux.HandleFunc("/api/passes", s.passes)
+	mux.HandleFunc("/api/stats", s.stats)
+	mux.HandleFunc("/api/system", s.system)
+	mux.HandleFunc("/api/passes/", s.passItem)
+	sub, _ := fs.Sub(staticFS, "static")
+	mux.Handle("/", http.FileServer(http.FS(sub)))
+	return PrivateOnly(mux)
+}
+
+var privateNets = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10"} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// IsPrivate reports whether ip belongs to a loopback or private range.
+func IsPrivate(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range privateNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// PrivateOnly answers 403 for clients outside private address ranges.
+func PrivateOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		// strip IPv6 zone (fe80::1%en0)
+		if i := strings.IndexByte(host, '%'); i >= 0 {
+			host = host[:i]
+		}
+		if !IsPrivate(net.ParseIP(host)) {
+			http.Error(w, "access only from the private network", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
+// StatusDTO is returned by /api/status.
+type StatusDTO struct {
+	Version      string  `json:"version"`
+	UptimeS      int64   `json:"uptime_s"`
+	Online       bool    `json:"online"`
+	LastError    string  `json:"last_error,omitempty"`
+	URL          string  `json:"url,omitempty"`
+	MsgPerSec    float64 `json:"msg_per_sec"`
+	Aircraft     int     `json:"aircraft"`
+	WithPosition int     `json:"with_position"`
+	ClockSkewS   float64 `json:"clock_skew_s"`
+	Polls        int64   `json:"polls"`
+	Failures     int64   `json:"failures"`
+	ServerTimeMs int64   `json:"server_time_ms"`
+	InZone       int     `json:"in_zone"` // aircraft currently in the storage zone
+	// DB is the database state; omitted when no database is attached.
+	DB *DBStatusDTO `json:"db,omitempty"`
+}
+
+// DBStatusDTO describes the database writer for the UI.
+type DBStatusDTO struct {
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
+	Buffered int    `json:"buffered"`
+	Dropped  int64  `json:"dropped"`
+	Path     string `json:"path"`
+	// NextFlushMS is when the buffer is written next (UTC ms, 0 = unknown).
+	NextFlushMS int64 `json:"next_flush_ms,omitempty"`
+}
+
+func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
+	st := s.Poller.Status()
+	withPos := 0
+	for i := range all {
+		if all[i].HasPos() {
+			withPos++
+		}
+	}
+	now := s.now()
+	var db *DBStatusDTO
+	if s.DBStatus != nil {
+		d := s.DBStatus()
+		d.Error = s.tr(r, d.Error)
+		db = &d
+	}
+	inZone := 0
+	if s.InZone != nil {
+		inZone = s.InZone()
+	}
+	return StatusDTO{DB: db, InZone: inZone,
+		Version: s.Version, UptimeS: int64(now.Sub(s.Started).Seconds()),
+		Online: st.Online, LastError: st.LastError, URL: st.URL,
+		MsgPerSec: st.MsgPerSec, Aircraft: len(all), WithPosition: withPos,
+		ClockSkewS: st.ClockSkew.Seconds(), Polls: st.Polls, Failures: st.Failures,
+		ServerTimeMs: now.UnixMilli(),
+	}
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.statusDTO(r, s.Tracker.All()))
+}
+
+// AircraftDTO is one entry of /api/aircraft. Optional values are null.
+type AircraftDTO struct {
+	Hex       string   `json:"hex"`
+	Flight    string   `json:"flight"`
+	Ground    bool     `json:"ground"`
+	AltBaroFt *float64 `json:"alt_baro_ft"`
+	AltGeomFt *float64 `json:"alt_geom_ft"`
+	FL        *int     `json:"fl"` // flight level from barometric altitude
+	GSKt      *float64 `json:"gs_kt"`
+	GSKmh     *float64 `json:"gs_kmh"`
+	Track     *float64 `json:"track"`
+	VRateMs   *float64 `json:"vrate_ms"`
+	Squawk    string   `json:"squawk"`
+	Emergency bool     `json:"emergency"`
+	Category  string   `json:"category"`
+	Lat       *float64 `json:"lat"`
+	Lon       *float64 `json:"lon"`
+	HasPos    bool     `json:"has_pos"`
+	PosFresh  bool     `json:"pos_fresh"`
+	Source    string   `json:"source"` // ADS-B, MLAT, TIS-B
+	RSSI      *float64 `json:"rssi"`
+	SeenS     float64  `json:"seen_s"`
+
+	// Flight altitude in m as sent by the transponder (ground = 0); null when unknown.
+	AltM *float64 `json:"alt_m"`
+
+	// Relative to the house; null while the house is not configured (or data is missing).
+	DistKm  *float64 `json:"dist_km"` // horizontal
+	SlantKm *float64 `json:"slant_km"`
+	Bearing *float64 `json:"bearing"` // degrees from the house to the aircraft
+
+	// From the aircraft database (empty until looked up; registration/operator only if the source has them).
+	Reg      string `json:"reg"`
+	Type     string `json:"type"`
+	TypeDesc string `json:"type_desc"`
+	ICAODesc string `json:"icao_desc"` // e.g. L2J
+	WTC      string `json:"wtc"`
+	Country  string `json:"country"`
+
+	// Mission classification (einsatz.Classify): "", "mil", "mil?", "gov", "gov?" and the reasons.
+	Einsatz      string `json:"einsatz"`
+	EinsatzGrund string `json:"einsatz_grund"`
+}
+
+// Home holds the values needed for house-relative data.
+type Home struct {
+	Lat, Lon float64
+}
+
+func (h *Home) apply(d *AircraftDTO, t *tracker.Track) {
+	hm, ok := 0.0, d.AltM != nil
+	if ok {
+		hm = *d.AltM
+	}
+	if t.HasPos() {
+		dist := geo.Haversine(h.Lat, h.Lon, *t.Lat, *t.Lon)
+		d.DistKm = ptr(dist / 1000)
+		d.Bearing = ptr(geo.Bearing(h.Lat, h.Lon, *t.Lat, *t.Lon))
+		if ok {
+			d.SlantKm = ptr(geo.SlantDistance(dist, hm) / 1000)
+		}
+	}
+}
+
+// home returns the configured house, or nil.
+func (s *Server) home() *Home {
+	if s.Config == nil {
+		return nil
+	}
+	c := s.Config.Get()
+	if !c.HouseSet() {
+		return nil
+	}
+	return &Home{Lat: *c.House.Lat, Lon: *c.House.Lon}
+}
+
+func ptr(v float64) *float64 { return &v }
+
+func toDTO(t *tracker.Track, now time.Time, home *Home) AircraftDTO {
+	d := AircraftDTO{
+		Hex: t.Hex, Flight: t.Flight, Ground: t.Ground, AltBaroFt: t.AltBaro, AltGeomFt: t.AltGeom,
+		Track: t.Track, Squawk: t.Squawk, Category: t.Category, Lat: t.Lat, Lon: t.Lon,
+		HasPos: t.HasPos(), PosFresh: t.PosFresh(now), RSSI: t.RSSI, Source: "ADS-B",
+		SeenS: now.Sub(t.LastSeen).Seconds(),
+	}
+	if d.SeenS < 0 {
+		d.SeenS = 0
+	}
+	if t.MLAT {
+		d.Source = "MLAT"
+	} else if t.TISB {
+		d.Source = "TIS-B"
+	}
+	if m, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, t.Ground); ok {
+		d.AltM = ptr(m)
+	}
+	if t.AltBaro != nil && !t.Ground {
+		fl := int(*t.AltBaro/100 + 0.5)
+		if *t.AltBaro < 0 {
+			fl = int(*t.AltBaro/100 - 0.5)
+		}
+		d.FL = &fl
+	}
+	if t.GS != nil {
+		d.GSKt, d.GSKmh = t.GS, ptr(*t.GS*1.852)
+	}
+	rate := t.BaroRate
+	if rate == nil {
+		rate = t.GeomRate
+	}
+	if rate != nil {
+		d.VRateMs = ptr(*rate * 0.3048 / 60)
+	}
+	d.Emergency = (t.Emergency != "" && t.Emergency != "none") ||
+		t.Squawk == "7500" || t.Squawk == "7600" || t.Squawk == "7700"
+	if home != nil {
+		home.apply(&d, t)
+	}
+	return d
+}
+
+func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
+	now, home := s.now(), s.home()
+	out := make([]AircraftDTO, 0, len(all))
+	for i := range all {
+		d := toDTO(&all[i], now, home)
+		ei := einsatz.Input{Hex: d.Hex, Callsign: d.Flight, Category: d.Category}
+		if d.Squawk != "" {
+			ei.Squawks = []string{d.Squawk}
+		}
+		if s.Lookup != nil {
+			in := s.Lookup(d.Hex)
+			d.Reg, d.Type, d.TypeDesc, d.ICAODesc, d.WTC, d.Country = in.Registration, in.TypeCode, in.TypeDesc, in.ICAODesc, in.WTC, in.Country
+			ei.Registration, ei.Operator, ei.Flags = in.Registration, in.Operator, in.Flags
+		}
+		d.Einsatz, d.EinsatzGrund = einsatz.Classify(ei)
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Hex < out[j].Hex })
+	return out
+}
+
+func (s *Server) aircraft(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.aircraftDTOs(s.Tracker.All()))
+}
+
+// StreamEvent is the payload of one SSE "update" event.
+type StreamEvent struct {
+	Status   StatusDTO     `json:"status"`
+	Aircraft []AircraftDTO `json:"aircraft"`
+}
+
+// stream sends one "update" event immediately and then once per second (SSE).
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	interval := s.StreamInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		all := s.Tracker.All()
+		b, err := json.Marshal(StreamEvent{Status: s.statusDTO(r, all), Aircraft: s.aircraftDTOs(all)})
+		if err != nil {
+			return
+		}
+		if _, err := w.Write(append(append([]byte("event: update\ndata: "), b...), '\n', '\n')); err != nil {
+			return
+		}
+		fl.Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// alarms serves GET /api/alarms: the alarm log, newest first.
+func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
+	if s.Alarms == nil && s.AlarmList == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.AlarmList != nil {
+		if l, err := s.AlarmList(); err == nil {
+			if l == nil {
+				l = []alarm.Entry{}
+			}
+			writeJSON(w, s.trAlarms(r, l))
+			return
+		}
+	}
+	if s.Alarms == nil {
+		s.httpError(w, r, http.StatusServiceUnavailable, "err.web.alarms_unreachable")
+		return
+	}
+	writeJSON(w, s.trAlarms(r, s.Alarms.List()))
+}
+
+// trAlarms translates the stored error texts of alarm log entries.
+func (s *Server) trAlarms(r *http.Request, l []alarm.Entry) []alarm.Entry {
+	for i := range l {
+		l[i].Error = s.tr(r, l[i].Error)
+	}
+	return l
+}

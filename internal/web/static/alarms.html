@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title.alarms">ADSBWatch – Alerts</title>
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<style>
+  main { padding:14px; }
+  table { border-collapse:collapse; width:100%; min-width:720px; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--hd); position:sticky; top:0; }
+  td.ok { color:var(--ok); } td.bad { color:var(--bad); } td.warn { color:var(--warn); }
+  #empty { color:var(--mut); padding:14px 0; }
+</style>
+</head>
+<body>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><span data-i18n="nav.alarms">Alerts</span><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<main class="t12">
+<div class="panel"><h2 data-i18n="alarms.title">Alert log</h2><div class="pb" style="overflow-x:auto">
+<p id="empty" hidden data-i18n="alarms.empty">No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.</p>
+<table id="t" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.aircraft">Aircraft</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th><th data-i18n="detail.overflight">Overflight</th></tr></thead><tbody></tbody></table>
+<p id="err" style="color:var(--bad)"></p>
+</div></div>
+</main>
+<script>
+"use strict";
+I18N.ready.then(function() {
+function cell(tr, text, cls) { var td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); }
+function load() {
+  fetch("/api/alarms").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(list) {
+    var tb = document.querySelector("#t tbody"); tb.textContent = "";
+    list.forEach(function(e) {
+      var tr = document.createElement("tr");
+      cell(tr, I18N.dateTime(Date.parse(e.time)));
+      cell(tr, I18N.alarmRule(e.rule));
+      cell(tr, e.aircraft + (e.hex ? " (" + e.hex.toUpperCase() + ")" : ""));
+      cell(tr, (e.recipients || []).join(", "));
+      var st = I18N.alarmStatus(e.status);
+      cell(tr, st.text, st.cls);
+      cell(tr, e.attempt ? String(e.attempt) : "");
+      cell(tr, e.error || "");
+      var td = document.createElement("td");
+      if (e.pass_id) { var a = document.createElement("a"); a.href = "detail.html?id=" + e.pass_id; a.textContent = t("common.details"); td.appendChild(a); }
+      tr.appendChild(td);
+      tb.appendChild(tr);
+    });
+    document.getElementById("t").hidden = !list.length;
+    document.getElementById("empty").hidden = !!list.length;
+    document.getElementById("err").textContent = "";
+  }).catch(function() { document.getElementById("err").textContent = t("alarms.unreachable"); });
+}
+load(); setInterval(load, 10000);
+});
+</script>
+</body>
+</html>

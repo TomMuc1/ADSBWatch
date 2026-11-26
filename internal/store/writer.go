@@ -1,0 +1,482 @@
+package store
+
+import (
+	"database/sql"
+	"math"
+	"sync"
+	"time"
+
+	"adsbwatch/internal/einsatz"
+	"adsbwatch/internal/safe"
+	"adsbwatch/internal/zone"
+
+	"adsbwatch/internal/i18n"
+)
+
+const (
+	// RetryEvery is the pause between reconnect attempts after a failure.
+	RetryEvery = 30 * time.Second
+
+	idKeep    = 15 * time.Minute // how long the Key→row mapping of a closed pass is kept (resume ≤ 10 min)
+	maxSysEvs = 200
+)
+
+// WriterStatus is what the UI shows about the database.
+type WriterStatus struct {
+	OK        bool      `json:"ok"`
+	Error     string    `json:"error,omitempty"`
+	Since     time.Time `json:"-"` // failing since (zero when OK)
+	Buffered  int       `json:"buffered"`
+	Dropped   int64     `json:"dropped"`
+	Path      string    `json:"path"`
+	NextFlush time.Time `json:"-"` // when the next periodic write is due (zero = unknown)
+	Failing   bool      `json:"-"`
+	Connected bool      `json:"-"`
+}
+
+type idRec struct {
+	id       int64
+	closedAt time.Time // zero while open
+}
+
+type sysEvent struct {
+	ts         time.Time
+	level, msg string
+}
+
+// Writer persists zone events. Add may be called from one goroutine while Flush runs in
+// another. The database path is re-read on every Flush, so changing it needs no restart.
+type Writer struct {
+	Path func() string                    // current database path
+	Logf func(format string, args ...any) // optional
+	Open func(path string) (*DB, error)   // nil = Open (injectable for tests)
+	// Legacy is the phase-3 alarm file imported once into the table (empty = none).
+	Legacy string
+	// FlushEvery and FlushOnRead default to the platform values (platform_*.go); tests may set them.
+	// Enrich returns registration, type code, type description, operator and PiAware flags
+	// for a hex address (from the aircraft database); optional. Non-empty values are stored
+	// in the pass; flags only feed the mission detection.
+	Enrich func(hex string) (reg, typ, desc, op, flags string)
+	// Peek is like Enrich but must not trigger lookups; used to re-evaluate old passes
+	// (RecalcEinsatz) after every open. Optional.
+	Peek        func(hex string) (reg, op, flags string)
+	FlushEvery  time.Duration
+	FlushOnRead time.Duration
+	Now         func() time.Time // nil = time.Now (injectable for tests)
+
+	mu          sync.Mutex
+	db          *DB
+	queue       []zone.Event
+	alarms      []AlarmRec // alarm log entries waiting for the next write
+	weight      int        // sum of (samples+1) over queue
+	dropped     int64
+	droppedNew  int64 // dropped since last event entry
+	ids         map[uint64]idRec
+	sys         []sysEvent
+	lastTry     time.Time
+	lastAttempt time.Time // last Flush of any kind
+	lastOK      time.Time // last successful Flush
+	failing     bool
+	failSince   time.Time
+	lastErr     string // packed (i18n.Pack), translated when shown
+	lastErrV    error
+	pathShown   string
+	bufAtFailed int
+	recalcWG    sync.WaitGroup // running mission re-evaluations (tests wait on it)
+}
+
+// NewWriter creates a Writer; call Flush once at start to open the database.
+func NewWriter(path func() string) *Writer {
+	return &Writer{Path: path, ids: map[uint64]idRec{}, FlushEvery: FlushEvery, FlushOnRead: FlushOnRead}
+}
+
+// TickInterval is how often the owner should call Tick: often enough to retry after a
+// failure (RetryEvery) and to honour a short FlushEvery.
+func TickInterval() time.Duration {
+	if FlushEvery < RetryEvery {
+		return FlushEvery
+	}
+	return RetryEvery
+}
+
+func (w *Writer) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
+}
+
+// Tick writes when FlushEvery has passed since the last successful write, or when the
+// database is down (Flush itself rate-limits reconnects to RetryEvery).
+func (w *Writer) Tick(now time.Time) error {
+	w.mu.Lock()
+	due := w.failing || w.db == nil || now.Sub(w.lastOK) >= w.FlushEvery
+	w.mu.Unlock()
+	if !due {
+		return nil
+	}
+	return w.Flush(now)
+}
+
+// flushIfPending writes buffered data before a page reads the database, so history pages
+// are current even with a long FlushEvery. Never call it while holding w.mu.
+func (w *Writer) flushIfPending() {
+	if w.FlushOnRead <= 0 {
+		return
+	}
+	now := w.now()
+	w.mu.Lock()
+	pending := len(w.queue) > 0 || len(w.alarms) > 0 || len(w.sys) > 0
+	recent := now.Sub(w.lastAttempt) < w.FlushOnRead
+	w.mu.Unlock()
+	if !pending || recent {
+		return
+	}
+	if err := w.Flush(now); err != nil {
+		w.logf("flush before query: %v", err)
+	}
+}
+
+func (w *Writer) logf(f string, a ...any) {
+	if w.Logf != nil {
+		w.Logf(f, a...)
+	}
+}
+
+func (w *Writer) sysEvent(now time.Time, level, msg string) {
+	w.logf("Database [%s]: %s", level, i18n.Unpack(i18n.Default, msg))
+	if len(w.sys) >= maxSysEvs {
+		w.sys = w.sys[1:]
+	}
+	w.sys = append(w.sys, sysEvent{now, level, msg})
+}
+
+// Add queues events for the next Flush.
+func (w *Writer) Add(evs []zone.Event) {
+	if len(evs) == 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range evs {
+		w.queue = append(w.queue, e)
+		w.weight += len(e.Samples) + 1
+	}
+	for w.weight > MaxBuffered && len(w.queue) > 1 {
+		old := w.queue[0]
+		w.queue = w.queue[1:]
+		w.weight -= len(old.Samples) + 1
+		w.dropped += int64(len(old.Samples))
+		w.droppedNew += int64(len(old.Samples))
+	}
+}
+
+// Status returns the current database state.
+func (w *Writer) Status() WriterStatus {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, e := range w.queue {
+		n += len(e.Samples)
+	}
+	path := w.pathShown
+	if w.Path != nil && (w.failing || path == "") {
+		path = w.Path() // while failing, show the configured target (it may be the reason)
+	}
+	var next time.Time
+	if !w.lastOK.IsZero() {
+		next = w.lastOK.Add(w.FlushEvery)
+	}
+	return WriterStatus{NextFlush: next, OK: w.db != nil && !w.failing, Error: w.lastErr, Since: w.failSince, Buffered: n,
+		Dropped: w.dropped, Path: path, Failing: w.failing, Connected: w.db != nil}
+}
+
+// open opens the database and starts the mission re-evaluation for it in the background.
+func (w *Writer) open(path string) (*DB, error) {
+	var db *DB
+	var err error
+	if w.Open != nil {
+		db, err = w.Open(path)
+	} else {
+		db, err = Open(path)
+	}
+	if err == nil && db != nil {
+		w.recalcWG.Add(1)
+		safe.Go("Einsatz-Neubewertung", func() {
+			defer w.recalcWG.Done()
+			w.recalcEinsatz(db)
+		})
+	}
+	return db, err
+}
+
+// recalcEinsatz runs RecalcEinsatz on db over the writer's connection, one block per lock,
+// and stops as soon as db is no longer the current database.
+func (w *Writer) recalcEinsatz(db *DB) {
+	n, err := RecalcEinsatz(db, w.Peek, func(fn func() error) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.db != db {
+			return errStale
+		}
+		return fn()
+	})
+	switch {
+	case err == errStale:
+		w.logf("mission re-evaluation aborted (database switched)")
+	case err != nil:
+		w.logf("mission re-evaluation: %v", err)
+	case n > 0:
+		w.logf("mission re-evaluated for %d passes", n)
+	}
+}
+
+// Flush writes everything queued in one transaction. It opens (or reopens) the database as
+// needed, but after a failure retries only every RetryEvery. The returned error is the last
+// failure; the data stays queued.
+func (w *Writer) Flush(now time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lastAttempt = now
+	path := w.Path()
+	if w.db != nil && w.db.Path != path {
+		// Path changed: hand over what is queued to the old database, then switch.
+		if err := w.write(now); err != nil {
+			w.logf("database switch: could not write remaining data to the old database: %v", err)
+		}
+		w.db.Close()
+		w.db = nil
+		w.failing = false
+		w.ids = map[uint64]idRec{} // row ids belong to the old database
+		w.sysEvent(now, "info", i18n.PackKey("event.db_path_changed", "path", path))
+	}
+	if w.db == nil {
+		if w.failing && now.Sub(w.lastTry) < RetryEvery {
+			return w.lastErrV
+		}
+		w.lastTry = now
+		db, err := w.open(path)
+		if err != nil {
+			w.fail(now, err)
+			return err
+		}
+		w.db, w.pathShown = db, path
+		// A previous run may have ended without closing its passes.
+		db.SQL.Exec(`UPDATE passes SET zone_leave_ts = last_ts WHERE zone_leave_ts IS NULL`)
+		w.sysEvent(now, "info", i18n.PackKey("event.db_opened", "path", path))
+		w.importLegacy()
+	}
+	buffered := 0
+	for _, e := range w.queue {
+		buffered += len(e.Samples)
+	}
+	if err := w.write(now); err != nil {
+		w.db.Close()
+		w.db = nil
+		w.fail(now, err)
+		return err
+	}
+	if w.failing {
+		w.failing = false
+		w.sysEvent(now, "info", i18n.PackKey("event.db_back", "n", buffered))
+		if err := w.writeSys(); err != nil {
+			w.logf("system event: %v", err)
+		}
+	}
+	w.lastErr, w.lastErrV, w.failSince = "", nil, time.Time{}
+	w.lastOK = now
+	return nil
+}
+
+func (w *Writer) fail(now time.Time, err error) {
+	w.lastErr, w.lastErrV = i18n.Pack(err), err
+	if !w.failing {
+		w.failing, w.failSince = true, now
+		w.sysEvent(now, "error", i18n.PackKey("event.db_unreachable", "error", err))
+	}
+}
+
+func ms(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.UnixMilli()
+}
+
+func nf(p *float64) any {
+	if p == nil || math.IsNaN(*p) {
+		return nil
+	}
+	return *p
+}
+
+func ni(p *float64) any {
+	if p == nil || math.IsNaN(*p) {
+		return nil
+	}
+	return int64(math.Round(*p))
+}
+
+func ns(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func join(l []string) any {
+	if len(l) == 0 {
+		return nil
+	}
+	s := l[0]
+	for _, x := range l[1:] {
+		s += "," + x
+	}
+	return s
+}
+
+// write stores the queue (and pending system events) in one transaction. On success the
+// queue is emptied; on error nothing is changed.
+func (w *Writer) write(now time.Time) error {
+	if w.droppedNew > 0 {
+		w.sysEvent(now, "warn", i18n.PackKey("event.buffer_full", "n", w.droppedNew))
+		w.droppedNew = 0
+	}
+	if len(w.queue) == 0 && len(w.sys) == 0 && len(w.alarms) == 0 {
+		return nil
+	}
+	tx, err := w.db.SQL.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	insPass, err := tx.Prepare(`INSERT INTO passes(hex, callsign, category, first_ts, last_ts, zone_enter_ts, zone_leave_ts,
+		min_dist_m, min_height_m, max_height_m, emergency, squawks, position_count, registration, type_code, type_desc, operator, sources, einsatz, einsatz_grund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer insPass.Close()
+	updPass, err := tx.Prepare(`UPDATE passes SET callsign=?, category=?, first_ts=?, last_ts=?, zone_enter_ts=?, zone_leave_ts=?,
+		min_dist_m=?, min_height_m=?, max_height_m=?, emergency=?, squawks=?, position_count=?, sources=?, einsatz=?, einsatz_grund=?,
+		registration=COALESCE(NULLIF(?,''), registration), type_code=COALESCE(NULLIF(?,''), type_code),
+		type_desc=COALESCE(NULLIF(?,''), type_desc), operator=COALESCE(NULLIF(?,''), operator) WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer updPass.Close()
+	insPos, err := tx.Prepare(`INSERT OR IGNORE INTO positions(pass_id, ts, lat, lon, alt_baro_ft, alt_geom_ft, height_m, height_src,
+		dist_m, gs_kt, track, vrate_fpm, squawk, rssi, src) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer insPos.Close()
+
+	fresh := map[uint64]idRec{}
+	for _, e := range w.queue {
+		p := e.Pass
+		em := 0
+		if p.Emergency {
+			em = 1
+		}
+		var reg, typ, desc, op, flags string
+		if w.Enrich != nil {
+			reg, typ, desc, op, flags = w.Enrich(p.Hex)
+		}
+		ez, ezWhy := einsatz.Classify(einsatz.Input{Hex: p.Hex, Callsign: p.Callsign, Registration: reg, Operator: op,
+			Flags: flags, Category: p.Category, Squawks: p.Squawks})
+		rec, ok := fresh[p.Key]
+		if !ok {
+			rec, ok = w.ids[p.Key]
+		}
+		if ok {
+			res, err := updPass.Exec(ns(p.Callsign), ns(p.Category), ms(p.FirstTS), ms(p.LastTS), ms(p.ZoneEnterTS), ms(p.ZoneLeaveTS),
+				p.MinDistM, nf(p.MinHeightM), nf(p.MaxHeightM), em, join(p.Squawks), p.PositionCount, ns(p.Sources), ns(ez), ns(ezWhy), reg, typ, desc, op, rec.id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				ok = false // row vanished (database replaced): create it again
+			}
+		}
+		if !ok {
+			res, err := insPass.Exec(p.Hex, ns(p.Callsign), ns(p.Category), ms(p.FirstTS), ms(p.LastTS), ms(p.ZoneEnterTS), ms(p.ZoneLeaveTS),
+				p.MinDistM, nf(p.MinHeightM), nf(p.MaxHeightM), em, join(p.Squawks), p.PositionCount, ns(reg), ns(typ), ns(desc), ns(op), ns(p.Sources), ns(ez), ns(ezWhy))
+			if err != nil {
+				return err
+			}
+			if rec.id, err = res.LastInsertId(); err != nil {
+				return err
+			}
+		}
+		rec.closedAt = time.Time{}
+		if e.Kind == zone.Closed {
+			rec.closedAt = now
+		}
+		fresh[p.Key] = rec
+		for _, s := range e.Samples {
+			if _, err := insPos.Exec(rec.id, s.TS.UnixMilli(), s.Lat, s.Lon, ni(s.AltBaroFt), ni(s.AltGeomFt), nf(s.HeightM), ns(string(s.HeightSrc)),
+				s.DistM, nf(s.GSKt), nf(s.Track), ni(s.VRateFpm), ns(s.Squawk), nf(s.RSSI), ns(s.Src)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := w.writeAlarmsTx(tx); err != nil {
+		return err
+	}
+	if err := w.writeSysTx(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for k, v := range fresh {
+		w.ids[k] = v
+	}
+	for k, v := range w.ids {
+		if !v.closedAt.IsZero() && now.Sub(v.closedAt) > idKeep {
+			delete(w.ids, k)
+		}
+	}
+	w.queue, w.weight, w.sys, w.alarms = nil, 0, nil, nil
+	return nil
+}
+
+func (w *Writer) writeSys() error {
+	if len(w.sys) == 0 {
+		return nil
+	}
+	tx, err := w.db.SQL.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := w.writeSysTx(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	w.sys = nil
+	return nil
+}
+
+func (w *Writer) writeSysTx(tx *sql.Tx) error {
+	for _, e := range w.sys {
+		if _, err := tx.Exec(`INSERT INTO events(ts, level, message) VALUES (?,?,?)`, e.ts.UnixMilli(), e.level, e.msg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close makes a last attempt to write the queue and closes the database.
+func (w *Writer) Close(now time.Time) error {
+	err := w.Flush(now)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.db != nil {
+		w.db.Close()
+		w.db = nil
+	}
+	return err
+}

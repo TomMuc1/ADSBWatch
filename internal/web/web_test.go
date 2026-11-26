@@ -1,0 +1,204 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/poller"
+	"adsbwatch/internal/tracker"
+)
+
+var t0 = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+
+func f(v float64) *float64 { return &v }
+
+func newServer() *Server {
+	tr := tracker.New(tracker.Config{})
+	tr.Update(&adsb.Snapshot{Aircraft: []adsb.Aircraft{
+		{Hex: "3c6444", Flight: "DLH1", AltBaro: f(35000), GS: f(450), BaroRate: f(-600), Lat: f(50), Lon: f(8), Seen: f(1), SeenPos: f(2), Squawk: "1000"},
+		{Hex: "aaaaaa", Ground: true, Seen: f(0)},
+		{Hex: "bbbbbb", Squawk: "7700", MLAT: true, Seen: f(0)},
+	}}, t0)
+	p := poller.New(nil, nil)
+	return &Server{Tracker: tr, Poller: p, Version: "test", Started: t0.Add(-time.Hour), Now: func() time.Time { return t0.Add(3 * time.Second) }}
+}
+
+func get(h http.Handler, path, remote string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", path, nil)
+	r.RemoteAddr = remote
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestPrivateOnly(t *testing.T) {
+	h := newServer().Handler()
+	for addr, want := range map[string]int{
+		"127.0.0.1:1234": 200, "192.168.1.5:1": 200, "10.1.2.3:9": 200, "172.20.0.1:9": 200,
+		"[fe80::1%en0]:5": 200, "[::1]:5": 200,
+		"8.8.8.8:1": 403, "172.32.0.1:1": 403, "[2001:db8::1]:1": 403, "garbage": 403,
+	} {
+		if got := get(h, "/api/health", addr).Code; got != want {
+			t.Errorf("%s: got %d, want %d", addr, got, want)
+		}
+	}
+}
+
+func TestIsPrivate(t *testing.T) {
+	if IsPrivate(nil) || IsPrivate(net.ParseIP("1.1.1.1")) || !IsPrivate(net.ParseIP("::ffff:192.168.1.1")) {
+		t.Error("IsPrivate wrong")
+	}
+}
+
+func TestAircraftAPI(t *testing.T) {
+	w := get(newServer().Handler(), "/api/aircraft", "127.0.0.1:1")
+	var got []AircraftDTO
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got) != 3 {
+		t.Fatalf("err=%v body=%s", err, w.Body)
+	}
+	a, g, e := got[0], got[1], got[2] // sorted by hex: 3c6444, aaaaaa, bbbbbb
+	if a.Hex != "3c6444" || *a.FL != 350 || int(*a.GSKmh) != 833 || a.Source != "ADS-B" || !a.PosFresh || a.Emergency {
+		t.Errorf("a=%+v", a)
+	}
+	if v := *a.VRateMs; v > -3.04 || v < -3.06 {
+		t.Errorf("vrate m/s=%v", v)
+	}
+	if !g.Ground || g.FL != nil || g.HasPos {
+		t.Errorf("ground=%+v", g)
+	}
+	if !e.Emergency || e.Source != "MLAT" {
+		t.Errorf("emergency=%+v", e)
+	}
+	if a.SeenS < 3.9 || a.SeenS > 4.1 {
+		t.Errorf("seen_s=%v", a.SeenS)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	s := newServer()
+	h := s.Handler()
+	var st StatusDTO
+	json.Unmarshal(get(h, "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if st.Aircraft != 3 || st.WithPosition != 1 || st.UptimeS != 3603 || st.Version != "test" {
+		t.Errorf("%+v", st)
+	}
+	// The pause function was removed (K2-1): old clients must not be able to stop polling.
+	for _, path := range []string{"/api/pause", "/api/resume"} {
+		r := httptest.NewRequest("POST", path, nil)
+		r.RemoteAddr = "127.0.0.1:1"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("POST %s = %d, want 404", path, w.Code)
+		}
+	}
+}
+
+func TestIndexEmbedded(t *testing.T) {
+	w := get(newServer().Handler(), "/", "127.0.0.1:1")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "ADSBWatch") {
+		t.Errorf("code=%d", w.Code)
+	}
+}
+
+func TestVendorLeafletEmbedded(t *testing.T) {
+	h := newServer().Handler()
+	for _, p := range []string{"/vendor/leaflet.js", "/vendor/leaflet.css"} {
+		if w := get(h, p, "127.0.0.1:1"); w.Code != 200 || w.Body.Len() < 10000 {
+			t.Errorf("%s: code=%d len=%d", p, w.Code, w.Body.Len())
+		}
+	}
+}
+
+func TestStreamSSE(t *testing.T) {
+	s := newServer()
+	s.StreamInterval = 20 * time.Millisecond
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/api/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content type %q", ct)
+	}
+	rd := bufio.NewReader(resp.Body)
+	for i := 0; i < 3; i++ { // first event immediately, then periodic
+		ev, _ := rd.ReadString('\n')
+		data, _ := rd.ReadString('\n')
+		rd.ReadString('\n') // blank separator
+		if strings.TrimSpace(ev) != "event: update" || !strings.HasPrefix(data, "data: ") {
+			t.Fatalf("event %d malformed: %q %q", i, ev, data)
+		}
+		var e StreamEvent
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &e); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Aircraft) != 3 || e.Status.Aircraft != 3 {
+			t.Errorf("event %d: %+v", i, e.Status)
+		}
+	}
+}
+
+func TestStreamStopsOnDisconnect(t *testing.T) {
+	s := newServer()
+	s.StreamInterval = 10 * time.Millisecond
+	done := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.stream(w, r)
+		close(done)
+	}))
+	defer ts.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bufio.NewReader(resp.Body).ReadString('\n')
+	cancel()
+	resp.Body.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream handler did not stop after client disconnect")
+	}
+}
+
+func TestStatusIncludesDatabaseState(t *testing.T) {
+	s := newServer()
+	var st StatusDTO
+	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if st.DB != nil {
+		t.Fatal("db must be omitted without a database")
+	}
+	s.DBStatus = func() DBStatusDTO { return DBStatusDTO{OK: false, Error: "weg", Buffered: 7, Path: "/x.db"} }
+	st = StatusDTO{}
+	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if st.DB == nil || st.DB.OK || st.DB.Buffered != 7 || st.DB.Error != "weg" {
+		t.Fatalf("%+v", st.DB)
+	}
+}
+
+func TestStatusIncludesZoneCount(t *testing.T) {
+	s := newServer()
+	var st StatusDTO
+	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if st.InZone != 0 {
+		t.Fatalf("in_zone without callback: %d", st.InZone)
+	}
+	s.InZone = func() int { return 3 }
+	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if st.InZone != 3 {
+		t.Fatalf("in_zone: %d", st.InZone)
+	}
+}

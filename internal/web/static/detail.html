@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title.detail">ADSBWatch – Overflight</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<script src="einsatz.js"></script>
+<style>
+  html, body { height:100%; }
+  body { display:flex; flex-direction:column; }
+  .em { color:var(--bad); font-weight:600; }
+  main { flex:1; min-height:0; display:flex; }
+  #map { flex:1; min-width:0; }
+  .side { width:44%; min-width:380px; overflow:auto; border-left:1px solid var(--line); padding:12px 14px; background:var(--bg); }
+  @media (max-width:900px) { body { height:auto; } main { flex-direction:column; } #map { flex:none; height:50vh; } .side { width:auto; min-width:0; border-left:0; border-top:1px solid var(--line); } }
+  h2 { font-size:13px; margin:14px -14px 8px; padding:6px 14px; background:var(--hd); border-top:1px solid var(--line); border-bottom:1px solid var(--line); } h2:first-child { margin-top:-12px; }
+  table.kv { border-collapse:collapse; width:100%; } table.kv td { padding:2px 6px 2px 0; vertical-align:top; } table.kv td:first-child { color:var(--mut); width:42%; }
+  table.al { border-collapse:collapse; width:100%; } table.al th, table.al td { text-align:left; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); }
+  .ctl { display:flex; gap:10px; align-items:center; margin:6px 0; }
+  .ctl input[type=range] { flex:1; }
+  #now { background:var(--hd); border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-top:4px; font-variant-numeric:tabular-nums; }
+  #prof { width:100%; height:auto; display:block; cursor:pointer; }
+  #prof text { fill:var(--mut); font-size:10px; } #prof .grid { stroke:var(--line); stroke-width:1; } #prof .cur { stroke:var(--fg); stroke-width:1; stroke-dasharray:3 3; }
+  #err { color:var(--bad); padding:12px 14px; }
+  .dl a { margin-right:14px; }
+</style>
+</head>
+<body>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search_back">← Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<p id="err" hidden></p>
+<main id="main" class="t12" hidden>
+  <div id="map"></div>
+  <div class="side">
+    <h2 id="title" data-i18n="detail.overflight">Overflight</h2>
+    <table class="kv" id="kv"></table>
+    <h2 data-i18n="detail.profile">Altitude profile</h2>
+    <svg id="prof" viewBox="0 0 600 200" role="img" aria-label="Altitude profile" data-i18n-aria="detail.profile"></svg>
+    <h2 data-i18n="detail.playback">Playback</h2>
+    <div class="ctl"><button id="play" type="button" data-i18n="detail.play">▶ Play</button>
+      <select id="speed"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="30">30×</option></select>
+      <input id="slider" type="range" min="0" max="1" value="0" step="1" aria-label="Time slider" data-i18n-aria="detail.slider"></div>
+    <div id="now"></div>
+    <h2 data-i18n="detail.alarms">Alerts</h2>
+    <p id="noal" style="color:var(--mut);margin:0" data-i18n="detail.no_alarm">No alert was triggered for this overflight.</p>
+    <table class="al" id="al" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th></tr></thead><tbody></tbody></table>
+    <h2 data-i18n="detail.export">Export</h2>
+    <div class="dl"><a id="gpx" href="#" data-i18n="detail.gpx">Track as GPX</a><a id="csv" href="#" data-i18n="detail.csv">Track as CSV</a></div>
+  </div>
+</main>
+<script src="vendor/leaflet.js"></script>
+<script src="smoothzoom.js"></script>
+<script>
+"use strict";
+I18N.ready.then(function() {
+var BANDS = [ // flight altitude in m; only the labels follow the unit setting
+  { max:300, c:"#d32f2f" }, { max:1000, c:"#f57c00" }, { max:2000, c:"#fbc02d" }, { max:4000, c:"#43a047" },
+  { max:8000, c:"#1e88e5" }, { max:1e9, c:"#8e24aa" } ];
+BANDS.forEach(function(b, i) { b.label = b.max < 1e9 ? "< " + U.alt(b.max) : "≥ " + U.alt(BANDS[i - 1].max); });
+var GREY = "#8a8a8a";
+var FT = 0.3048;
+var P = null, pts = [], t0 = 0, t1 = 1, cur = 0, playing = false, speed = 5, lastFrame = 0;
+var map, marker, svgCur;
+
+function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function fail(msg) { var e = document.getElementById("err"); e.textContent = msg; e.hidden = false; document.getElementById("main").hidden = true; }
+function dash(v, f) { return v == null || v === "" ? "–" : (f ? f(v) : v); }
+function heightOf(p) { // flight altitude in m
+  if (p.height_m != null) return p.height_m;
+  if (p.alt_baro_ft != null) return p.alt_baro_ft * FT;
+  if (p.alt_geom_ft != null) return p.alt_geom_ft * FT;
+  return null;
+}
+function colorOf(h) { if (h == null) return GREY; for (var i = 0; i < BANDS.length; i++) if (h < BANDS[i].max) return BANDS[i].c; return GREY; }
+function fl(ft) { return "FL" + String(Math.round(ft / 100)).padStart(3, "0"); }
+
+/* ---------- loading ---------- */
+function start() {
+  var q = new URLSearchParams(location.search), id = q.get("id");
+  var idp = id ? Promise.resolve(id) : (q.get("hex") && q.get("ts")
+    ? fetch("/api/passes/lookup?hex=" + encodeURIComponent(q.get("hex")) + "&ts=" + encodeURIComponent(q.get("ts"))).then(function(r) {
+        if (r.status === 404) throw new Error(t("detail.no_pass_for_alarm"));
+        return check(r);
+      }).then(function(p) { history.replaceState(null, "", I18N.url("detail.html?id=" + p.id)); return p.id; })
+    : Promise.reject(new Error(t("detail.no_pass_given"))));
+  idp.then(function(id) {
+    return Promise.all([fetch("/api/passes/" + id).then(check), fetch("/api/passes/" + id + "/track").then(check)]).then(function(r) { show(id, r[0], r[1]); });
+  }).catch(function(e) { fail(e.message); });
+}
+function check(r) {
+  if (r.ok) return r.json();
+  return r.text().then(function(body) { throw new Error(r.status === 404 ? t("detail.not_found") : (body.trim() || t("common.error_code", {code:r.status}))); });
+}
+
+function show(id, detail, track) {
+  P = detail.pass; pts = track.positions.filter(function(p) { return p.lat != null && p.lon != null; });
+  document.getElementById("main").hidden = false;
+  document.title = "ADSBWatch – " + (P.callsign || P.hex.toUpperCase());
+  document.getElementById("title").textContent = (P.callsign || "–") + " · " + P.hex.toUpperCase();
+  document.getElementById("gpx").href = "/api/passes/" + id + "/track?format=gpx";
+  document.getElementById("csv").href = "/api/passes/" + id + "/track?format=csv";
+  kv();
+  alarms(detail.alarms);
+  if (!pts.length) { document.getElementById("map").textContent = t("detail.no_positions"); return; }
+  t0 = pts[0].ts; t1 = Math.max(pts[pts.length - 1].ts, t0 + 1); cur = t0;
+  var s = document.getElementById("slider"); s.max = String(t1 - t0); s.value = "0";
+  initMap(); profile(); render();
+}
+
+function kv() {
+  var table = document.getElementById("kv"); table.textContent = "";
+  var ms = function(v) { return v ? I18N.dateTime(v) : "–"; };
+  var rows = [
+    [t("detail.callsign"), dash(P.callsign)], [t("detail.hex"), P.hex.toUpperCase()], [t("detail.registration"), dash(P.registration)], [t("detail.type"), dash(P.type_desc || P.type_code)],
+    [t("detail.operator"), dash(P.operator)], [t("detail.category"), dash(P.category)], [t("detail.source"), dash(P.sources)],
+    [t("detail.first_seen"), ms(P.first_ts)], [t("detail.last_seen"), ms(P.last_ts)],
+    [t("detail.in_zone"), P.zone_enter_ts ? I18N.time(P.zone_enter_ts) + " – " + (P.zone_leave_ts ? I18N.time(P.zone_leave_ts) : t("detail.still_open")) : "–"],
+    [t("detail.min_dist"), dash(P.min_dist_m, function(v) { return U.dist(v / 1000); })],
+    [t("detail.altitude"), P.min_height_m == null || P.max_height_m == null ? "–" : t("detail.range", {from:U.alt(P.min_height_m), to:U.alt(P.max_height_m)})],
+    [t("detail.squawk"), P.squawks.length ? P.squawks.join(", ") : "–", P.emergency ? "em" : ""],
+    [t("detail.emergency"), t(P.emergency ? "common.yes" : "common.no"), P.emergency ? "em" : ""], [t("detail.positions"), I18N.num(P.position_count)]
+  ];
+  if (einsatzLabel(P.einsatz)) rows.splice(6, 0, [t("detail.mission"), einsatzLabel(P.einsatz) + (P.einsatz_grund ? " (" + einsatzReason(P.einsatz_grund) + ")" : "")]);
+  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(el("td", r[0])); tr.appendChild(el("td", r[1], r[2])); table.appendChild(tr); });
+}
+
+function alarms(list) {
+  if (!list.length) return;
+  document.getElementById("noal").hidden = true; document.getElementById("al").hidden = false;
+  var tb = document.querySelector("#al tbody");
+  list.forEach(function(a) {
+    var tr = document.createElement("tr");
+    tr.appendChild(el("td", I18N.time(a.time))); tr.appendChild(el("td", I18N.alarmRule(a.rule)));
+    tr.appendChild(el("td", (a.recipients || []).join(", "))); var st = I18N.alarmStatus(a.status); tr.appendChild(el("td", st.text, st.cls));
+    tr.appendChild(el("td", a.attempt ? String(a.attempt) : "")); tr.appendChild(el("td", a.error || ""));
+    tb.appendChild(tr);
+  });
+}
+
+/* ---------- map ---------- */
+function initMap() {
+  map = L.map("map", { preferCanvas:true, scrollWheelZoom:false, zoomSnap:0, zoomDelta:0.25 }).setView([pts[0].lat, pts[0].lon], 12);
+  ADSBSmoothZoom.attach(map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:20, maxNativeZoom:19,
+    attribution:"© " + t("map.osm_contributors", {osm:'<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}) }).addTo(map);
+  ADSBTheme.addMapToggle(map);
+  setTimeout(function() { map.invalidateSize(); }, 0); window.addEventListener("resize", function() { map.invalidateSize(); });
+  var all = [];
+  for (var i = 0; i < pts.length; i++) {
+    all.push([pts[i].lat, pts[i].lon]);
+    if (i) L.polyline([[pts[i - 1].lat, pts[i - 1].lon], [pts[i].lat, pts[i].lon]], { color:colorOf(heightOf(pts[i])), weight:4, opacity:.95 }).addTo(map);
+  }
+  L.circleMarker(all[0], { radius:5, color:"#111", weight:2, fillColor:"#fff", fillOpacity:1 }).bindTooltip(t("detail.track_start")).addTo(map);
+  L.circleMarker(all[all.length - 1], { radius:5, color:"#111", weight:2, fillColor:"#111", fillOpacity:1 }).bindTooltip(t("detail.track_end")).addTo(map);
+  marker = L.circleMarker(all[0], { radius:8, color:"#000", weight:3, fillColor:"#fff", fillOpacity:1 }).addTo(map);
+  var bounds = L.latLngBounds(all);
+  fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
+    if (c.house && c.house.lat != null && c.house.lon != null) {
+      var ll = [c.house.lat, c.house.lon];
+      L.marker(ll, { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[24,24], iconAnchor:[12,12],
+        html:'<div style="font-size:20px;line-height:24px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff">\u{1F3E0}</div>' }) }).addTo(map);
+      L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
+      map.fitBounds(bounds.extend(ll), { padding:[30, 30] });
+    }
+  }).catch(function() {});
+  map.fitBounds(bounds, { padding:[30, 30], maxZoom:14 });
+  var lg = L.control({ position:"bottomright" });
+  lg.onAdd = function() {
+    var d = L.DomUtil.create("div", "legend"); d.appendChild(el("div", t("map.legend"), "")).style.fontWeight = "600";
+    BANDS.forEach(function(b) { var r = document.createElement("div"); var i = document.createElement("i"); i.style.background = b.c; r.appendChild(i); r.appendChild(document.createTextNode(b.label)); d.appendChild(r); });
+    return d;
+  };
+  lg.addTo(map);
+}
+
+/* ---------- height profile (SVG) ---------- */
+var PL = 62, PR = 8, PT = 8, PB = 22, PW = 600, PH = 200, ymin = 0, ymax = 1;
+function px(t) { return PL + (t - t0) / (t1 - t0) * (PW - PL - PR); }
+// The altitude axis is scaled in the displayed unit (for round tick values); h is in m.
+function py(h) { return PH - PB - (h / U.size("alt") - ymin) / (ymax - ymin) * (PH - PT - PB); }
+function svgEl(n, a) { var e = document.createElementNS("http://www.w3.org/2000/svg", n); for (var k in a) e.setAttribute(k, a[k]); return e; }
+function niceStep(range) { var raw = range / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * mag; }
+function profile() {
+  var s = document.getElementById("prof"); s.textContent = "";
+  var hs = pts.map(heightOf).filter(function(h) { return h != null; }).map(function(h) { return h / U.size("alt"); });
+  if (!hs.length) { var empty = svgEl("text", { x:PW / 2, y:PH / 2, "text-anchor":"middle" }); empty.textContent = t("detail.no_altitude"); s.appendChild(empty); return; }
+  ymin = Math.min.apply(null, hs); ymax = Math.max.apply(null, hs);
+  var step = niceStep(Math.max(ymax - ymin, 100)); ymin = Math.floor(ymin / step) * step; ymax = Math.max(Math.ceil(ymax / step) * step, ymin + step);
+  for (var v = ymin; v <= ymax + 1e-6; v += step) {
+    var y = py(v * U.size("alt"));
+    s.appendChild(svgEl("line", { x1:PL, x2:PW - PR, y1:y, y2:y, class:"grid" }));
+    var tx = svgEl("text", { x:PL - 4, y:y + 3, "text-anchor":"end" }); tx.textContent = I18N.num(v) + " " + U.sym("alt"); s.appendChild(tx);
+  }
+  [0, .5, 1].forEach(function(f) {
+    var at = t0 + f * (t1 - t0), tx = svgEl("text", { x:px(at), y:PH - 6, "text-anchor":f === 0 ? "start" : f === 1 ? "end" : "middle" });
+    tx.textContent = I18N.time(at); s.appendChild(tx);
+  });
+  for (var i = 1; i < pts.length; i++) {
+    var a = heightOf(pts[i - 1]), b = heightOf(pts[i]);
+    if (a == null || b == null) continue;
+    s.appendChild(svgEl("line", { x1:px(pts[i - 1].ts), y1:py(a), x2:px(pts[i].ts), y2:py(b), stroke:colorOf(b), "stroke-width":3, "stroke-linecap":"round" }));
+  }
+  svgCur = svgEl("line", { x1:0, x2:0, y1:PT, y2:PH - PB, class:"cur" }); s.appendChild(svgCur);
+  s.onclick = function(e) {
+    var r = s.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * PW;
+    setTime(t0 + Math.max(0, Math.min(1, (x - PL) / (PW - PL - PR))) * (t1 - t0));
+  };
+}
+
+/* ---------- playback ---------- */
+function sampleAt(t) { // last sample at or before t, plus the interpolated position
+  var lo = 0, hi = pts.length - 1;
+  while (lo < hi) { var m = (lo + hi + 1) >> 1; if (pts[m].ts <= t) lo = m; else hi = m - 1; }
+  var a = pts[lo], b = pts[Math.min(lo + 1, pts.length - 1)], f = b.ts > a.ts ? Math.max(0, Math.min(1, (t - a.ts) / (b.ts - a.ts))) : 0;
+  return { s:a, lat:a.lat + (b.lat - a.lat) * f, lon:a.lon + (b.lon - a.lon) * f };
+}
+function setTime(t) { cur = Math.max(t0, Math.min(t1, t)); render(); }
+function render() {
+  var r = sampleAt(cur), s = r.s;
+  marker.setLatLng([r.lat, r.lon]);
+  document.getElementById("slider").value = String(Math.round(cur - t0));
+  if (svgCur) { svgCur.setAttribute("x1", px(cur)); svgCur.setAttribute("x2", px(cur)); }
+  var h = heightOf(s), alt = s.alt_baro_ft != null ? s.alt_baro_ft : s.alt_geom_ft, parts = [I18N.time(cur)];
+  // The aviation units follow in brackets, unless they already are the displayed ones.
+  var extra = alt == null ? "" : (U.sym("alt") === "ft" ? "" : I18N.num(alt) + " ft, ") + fl(alt);
+  parts.push(t("detail.now_altitude", {value:U.alt(h) + (extra ? " (" + extra + ")" : "")}));
+  parts.push(t("detail.now_distance", {value:U.dist(s.dist_m == null ? null : s.dist_m / 1000)}));
+  parts.push(t("detail.now_speed", {value:s.gs_kt == null ? "–" : U.speed(s.gs_kt * 1.852) + (U.sym("speed") === "kt" ? "" : " (" + I18N.num(s.gs_kt) + " kt)")}));
+  parts.push(t("detail.now_vrate", {value:s.vrate_fpm == null ? "–" : U.vrate(s.vrate_fpm * 0.00508) + (U.sym("vrate") === "ft/min" ? "" : " (" + I18N.num(s.vrate_fpm) + " ft/min)")}));
+  parts.push(t("detail.now_squawk", {value:s.squawk || "–"}));
+  var n = document.getElementById("now"); n.textContent = ""; parts.forEach(function(p) { n.appendChild(el("div", p)); });
+}
+function frame(now) {
+  if (!playing) return;
+  var dt = lastFrame ? now - lastFrame : 0; lastFrame = now;
+  setTime(cur + dt * speed);
+  if (cur >= t1) { stop(); return; }
+  requestAnimationFrame(frame);
+}
+function stop() { playing = false; document.getElementById("play").textContent = t("detail.play"); }
+document.getElementById("play").addEventListener("click", function() {
+  if (!pts.length) return;
+  if (playing) { stop(); return; }
+  if (cur >= t1) cur = t0;
+  playing = true; lastFrame = 0; this.textContent = t("detail.pause"); requestAnimationFrame(frame);
+});
+document.getElementById("speed").addEventListener("change", function() { speed = Number(this.value); });
+document.getElementById("slider").addEventListener("input", function() { setTime(t0 + Number(this.value)); });
+start();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"adsbwatch/internal/einsatz"
+
+	"adsbwatch/internal/i18n"
+)
+
+const (
+	metaEinsatzVersion = "einsatz_version"
+	recalcBlock        = 1000
+)
+
+// errStale stops a re-evaluation whose database is no longer the writer's current one.
+var errStale = errors.New("database replaced")
+
+// RecalcEinsatz re-evaluates the mission code of all stored passes when the rule version in
+// meta differs from einsatz.Version, then stores the version and a system event saying how many
+// passes were re-evaluated. peek supplies registration, operator and PiAware flags from the
+// aircraft database (optional; stored registration/operator fill gaps). guard runs every
+// block (and the final step) under the caller's lock and may refuse with an error, which
+// ends the run; nil runs the blocks directly. It returns the number of evaluated passes.
+func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, error) {
+	if guard == nil {
+		guard = func(fn func() error) error { return fn() }
+	}
+	want := strconv.Itoa(einsatz.Version)
+	var have string
+	if err := guard(func() error {
+		err := d.SQL.QueryRow(`SELECT value FROM meta WHERE key = ?`, metaEinsatzVersion).Scan(&have)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	if have == want {
+		return 0, nil
+	}
+	total, changed := 0, 0
+	var after int64
+	for {
+		n := 0
+		err := guard(func() error {
+			var err error
+			n, after, err = recalcBlockTx(d, after, peek, &changed)
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < recalcBlock {
+			break
+		}
+	}
+	err := guard(func() error {
+		tx, err := d.SQL.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			metaEinsatzVersion, want); err != nil {
+			return err
+		}
+		if total > 0 {
+			msg := i18n.PackKey("event.mission_reevaluated", "n", total, "changed", changed, "version", want)
+			if _, err := tx.Exec(`INSERT INTO events(ts, level, message) VALUES (?,?,?)`, time.Now().UnixMilli(), "info", msg); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	})
+	return total, err
+}
+
+// recalcBlockTx re-evaluates up to recalcBlock passes with id > after in one transaction and
+// returns how many it read and the last id. Only rows whose result differs are written.
+func recalcBlockTx(d *DB, after int64, peek func(string) (string, string, string), changed *int) (int, int64, error) {
+	type row struct {
+		id                                         int64
+		hex, cs, reg, op, cat, sq, oldCode, oldWhy string
+	}
+	rows, err := d.SQL.Query(`SELECT id, hex, COALESCE(callsign,''), COALESCE(registration,''), COALESCE(operator,''),
+		COALESCE(category,''), COALESCE(squawks,''), COALESCE(einsatz,''), COALESCE(einsatz_grund,'')
+		FROM passes WHERE id > ? ORDER BY id LIMIT ?`, after, recalcBlock)
+	if err != nil {
+		return 0, after, err
+	}
+	var list []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.hex, &r.cs, &r.reg, &r.op, &r.cat, &r.sq, &r.oldCode, &r.oldWhy); err != nil {
+			rows.Close()
+			return 0, after, err
+		}
+		list = append(list, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, after, err
+	}
+	if len(list) == 0 {
+		return 0, after, nil
+	}
+	tx, err := d.SQL.Begin()
+	if err != nil {
+		return 0, after, err
+	}
+	defer tx.Rollback()
+	upd, err := tx.Prepare(`UPDATE passes SET einsatz = ?, einsatz_grund = ? WHERE id = ?`)
+	if err != nil {
+		return 0, after, err
+	}
+	defer upd.Close()
+	n := 0
+	for _, r := range list {
+		in := einsatz.Input{Hex: r.hex, Callsign: r.cs, Registration: r.reg, Operator: r.op, Category: r.cat}
+		if peek != nil {
+			reg, op, flags := peek(r.hex)
+			if reg != "" {
+				in.Registration = reg
+			}
+			if op != "" {
+				in.Operator = op
+			}
+			in.Flags = flags
+		}
+		if r.sq != "" {
+			in.Squawks = strings.Split(r.sq, ",")
+		}
+		code, why := einsatz.Classify(in)
+		if code != r.oldCode || why != r.oldWhy {
+			if _, err := upd.Exec(ns(code), ns(why), r.id); err != nil {
+				return 0, after, err
+			}
+			n++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, after, err
+	}
+	*changed += n
+	return len(list), list[len(list)-1].id, nil
+}

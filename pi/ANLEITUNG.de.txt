@@ -1,0 +1,84 @@
+ADSBWatch auf dem Raspberry Pi (deutsche Fassung von README.txt)
+=================================================================
+
+Voraussetzung: Raspberry Pi 4 mit 64-Bit-Raspberry-Pi-OS.
+Prüfen im Terminal:  dpkg --print-architecture   (muss "arm64" ausgeben)
+
+1. Paket auf den Pi bringen
+   - per USB-Stick, oder
+   - vom Mac:  scp adsbwatch-pi-<version>.tar.gz <benutzer>@<ip-des-pi>:
+     (SSH vorher einschalten: Raspberry-Pi-Konfiguration -> Schnittstellen -> SSH)
+
+2. Installieren
+   tar xzf adsbwatch-pi-<version>.tar.gz
+   cd adsbwatch-installer
+   sudo bash install.sh
+   Am Ende steht die Adresse, z. B. http://192.168.1.10:8090
+
+3. Weboberfläche öffnen (vom Mac oder Pi aus) und Einstellungen vornehmen:
+   Haus setzen, Empfänger-URL, Mail, Alarmregeln.
+   Im Pi-Menü gibt es auch den Eintrag "ADSBWatch" unter "Internet".
+
+Update
+   Neues Paket entpacken und wieder "sudo bash install.sh" ausführen.
+   Einstellungen und Daten bleiben erhalten. Ab Version 0.9.0 liegen die
+   Einstellungen in ~/ADSBWatch/config.json; ältere Einstellungen aus
+   /var/lib/adsbwatch/ zieht das Update automatisch dorthin um (die alten
+   Dateien kommen nach /var/lib/adsbwatch/alt/).
+
+Aufräumen
+   Der entpackte Ordner adsbwatch-installer wird nach der Installation nicht mehr gebraucht.
+   Ein alter Ordner ~/adsbwatch (klein, aus früheren Paketen) kann gelöscht werden.
+   Den Ordner ~/ADSBWatch (Einstellungen und Datenbank) NICHT löschen.
+
+Deinstallieren
+   sudo bash install.sh --uninstall   (Einstellungen, Datenbank, Logs bleiben)
+   sudo bash install.sh --purge       (löscht alles, fragt vorher nach)
+
+Status und Logs
+   systemctl status adsbwatchd
+   journalctl -u adsbwatchd
+   Log-Dateien: /var/log/adsbwatch/
+   Einstellungen: ~/ADSBWatch/config.json
+   Datenbank: Pfad steht unter Einstellungen -> Datenbank
+   (Neuinstallation: ~/ADSBWatch/adsbwatch.db)
+
+Wichtig zum Schreiben
+   Zum Schonen der SD-Karte schreibt der Dienst nur stündlich und beim
+   Herunterfahren/Neustart des Dienstes. Beim Öffnen von Suche, Detail,
+   Statistik oder Alarmprotokoll wird vorher sofort geschrieben.
+   Bei Stromausfall fehlen bis zu 1 Stunde Daten.
+
+Einstellungen sichern
+   Alle Einstellungen (Haus, Empfänger, Mail, Alarmregeln) stehen in einer
+   Datei: ~/ADSBWatch/config.json. Zum Sichern diese Datei wegkopieren,
+   z. B. vom Mac aus:
+     scp <benutzer>@<ip-des-pi>:ADSBWatch/config.json .
+   ACHTUNG: Die Datei enthält das Mail-Passwort im Klartext. Nicht weitergeben,
+   nicht in Git oder Cloud-Ordner legen.
+
+Einstellungen wiederherstellen
+   Die gesicherte config.json nach ~/ADSBWatch/ kopieren (vorhandene Datei
+   ersetzen), dann im Installer-Ordner "sudo bash install.sh" ausführen.
+   Der Installer setzt Besitzer und Rechte (0640) und startet den Dienst neu.
+
+Datenordner im Home
+   Bei der Installation wird ~/ADSBWatch angelegt (Besitzer: Dienst, Gruppe:
+   Ihre Gruppe, Rechte 2770). Nur dieser Ordner ist für den Dienst sichtbar,
+   der Rest Ihres Home-Ordners nicht. Neuinstallation: Die Datenbank liegt
+   dort. Update: Der bisherige Pfad bleibt; zum Umziehen in den Einstellungen
+   -> Datenbank den Pfad /home/<benutzer>/ADSBWatch/adsbwatch.db eintragen,
+   speichern und "Bisherige Daten mitnehmen (kopieren)" wählen.
+   Der Ordner wird bei --uninstall/--purge nie gelöscht.
+
+Optional: USB-Stick/SSD für die Datenbank
+   Das Laufwerk muss fest unter /mnt/<name> eingehängt sein (Eintrag in
+   /etc/fstab). Das Desktop-Automount unter /media/pi gehört dem Benutzer pi
+   und ist für den Dienst nicht beschreibbar.
+   Vorher: Ordner anlegen (sudo mkdir /mnt/daten), UUID mit "sudo blkid",
+   Gruppe mit "id -gn" ermitteln. Beispiele für /etc/fstab:
+     ext4:   UUID=<uuid>  /mnt/daten  ext4   defaults,nofail  0  2
+             danach: sudo chown adsbwatch:<gruppe> /mnt/daten && sudo chmod 2770 /mnt/daten
+     exFAT:  UUID=<uuid>  /mnt/daten  exfat  uid=adsbwatch,gid=<gruppe>,umask=007,nofail  0  0
+   Dann "sudo mount -a" und in den Einstellungen den Datenbankpfad ändern,
+   z. B. /mnt/daten/adsbwatch.db.

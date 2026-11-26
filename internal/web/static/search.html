@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title.search">ADSBWatch – Search</title>
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<script src="einsatz.js"></script>
+<style>
+  main { padding:14px; }
+  input[type=text], input[type=date] { width:130px; }
+  .em { color:var(--bad); font-weight:600; }
+  form { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin:0; }
+  label { display:flex; flex-direction:column; font-size:12px; color:var(--mut); gap:2px; }
+  label.chk { flex-direction:row; align-items:center; gap:5px; font-size:12px; color:var(--fg); padding-bottom:5px; }
+  input.n { width:90px; }
+  .bar { display:flex; gap:12px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  .bar .mut { color:var(--mut); }
+  .tw { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; min-width:860px; }
+  th, td { text-align:left; padding:5px 9px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { background:var(--hd); cursor:pointer; user-select:none; position:sticky; top:0; }
+  th.sorted::after { content:" ▲"; font-size:10px; } th.sorted.desc::after { content:" ▼"; }
+  td.num, th.num { text-align:right; }
+  #err { color:var(--bad); } #empty { color:var(--mut); padding:12px 0; }
+</style>
+</head>
+<body>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><span data-i18n="nav.search">Search</span><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<main class="t12">
+<div class="panel"><h2 data-i18n="search.title">Search</h2><div class="pb">
+<form id="f">
+  <label><span data-i18n="search.from">From (date)</span><input type="date" name="from"></label>
+  <label><span data-i18n="search.to">To (date)</span><input type="date" name="to"></label>
+  <label><span data-i18n="search.callsign">Callsign</span><input type="text" name="callsign" placeholder="e.g. DLH" data-example="DLH"></label>
+  <label><span data-i18n="search.hex">Hex</span><input type="text" name="hex" placeholder="e.g. 3c66" data-example="3c66"></label>
+  <label><span data-i18n="search.registration">Registration</span><input type="text" name="reg"></label>
+  <label><span data-i18n="search.type">Type</span><input type="text" name="type" placeholder="e.g. A320" data-example="A320"></label>
+  <label><span data-i18n="search.closer_than" data-i18n-unit="dist">Closer than (km)</span><input class="n" type="text" name="max_dist_km" data-kind="dist" inputmode="decimal"></label>
+  <label title="Applies to the lowest altitude of the overflight" data-i18n-title="search.lower_than_hint"><span data-i18n="search.lower_than" data-i18n-unit="alt">Lower than (m altitude)</span><input class="n" type="text" name="max_height_m" data-kind="alt" inputmode="decimal"></label>
+  <label><span data-i18n="search.mission">Mission</span><select name="einsatz"><option value="" data-i18n="search.mission_all">all</option><option value="any" data-i18n="search.mission_any">all missions</option><option value="mil" data-i18n="mission.mil">Military</option><option value="gov" data-i18n="mission.gov">Government</option></select></label>
+  <label class="chk"><input type="checkbox" name="alarm" value="1"> <span data-i18n="search.only_alarm">with alert only</span></label>
+  <label class="chk"><input type="checkbox" name="emergency" value="1"> <span data-i18n="search.only_emergency">emergencies only</span></label>
+  <button class="primary" type="submit" data-i18n="search.submit">Search</button>
+  <button type="button" id="resetBtn" data-i18n="common.reset">Reset</button>
+</form>
+</div></div>
+<div class="panel"><h2 data-i18n="search.results">Overflights</h2><div class="pb">
+<div class="bar"><span id="count" class="mut"></span><button type="button" id="prev" data-i18n="search.prev">‹ Back</button><span id="pg" class="mut"></span><button type="button" id="next" data-i18n="search.next">Next ›</button><a id="csv" href="#" data-i18n="search.csv">CSV export (all results)</a></div>
+<p id="err"></p>
+<p id="empty" hidden data-i18n="search.none">No overflights found.</p>
+<div class="tw"><table id="t" hidden><thead><tr id="hr"></tr></thead><tbody></tbody></table></div>
+</div></div>
+</main>
+<script>
+"use strict";
+I18N.ready.then(function() {
+var COLS = [
+  ["first_ts", t("search.col.time")], ["callsign", t("search.callsign")], ["hex", t("search.hex")], ["registration", t("search.registration")], ["type_code", t("search.type")], ["einsatz", t("search.mission")],
+  ["min_dist_m", t("search.col.min_dist", {unit:U.sym("dist")}), 1], ["min_height_m", t("search.col.min_alt", {unit:U.sym("alt")}), 1], ["max_height_m", t("search.col.max_alt", {unit:U.sym("alt")}), 1], ["sources", t("list.col.source")],
+  ["position_count", t("search.col.positions"), 1], [null, t("list.col.squawk")], [null, t("search.col.alarm")], [null, ""]
+];
+document.querySelectorAll("[data-example]").forEach(function(e) { e.placeholder = t("search.example", {example:e.getAttribute("data-example")}); });
+var form = document.getElementById("f");
+var state = { sort:"first_ts", order:"desc", page:1, pages:1 };
+
+function params(withPaging) {
+  var p = new URLSearchParams();
+  Array.prototype.forEach.call(form.elements, function(el) {
+    if (!el.name) return;
+    if (el.type === "checkbox") { if (el.checked) p.set(el.name, el.value); }
+    else if (el.value.trim()) {
+      // Fields with a unit are converted; the API is metric. Invalid input is sent as typed.
+      var kind = el.getAttribute("data-kind"), v = kind ? U.fromInput(kind, el.value) : NaN;
+      p.set(el.name, isFinite(v) ? String(v) : el.value.trim());
+    }
+  });
+  p.set("sort", state.sort); p.set("order", state.order);
+  if (withPaging) p.set("page", String(state.page));
+  return p;
+}
+function header() {
+  var hr = document.getElementById("hr"); hr.textContent = "";
+  COLS.forEach(function(c) {
+    var th = document.createElement("th"); th.textContent = c[1];
+    if (c[2]) th.className = "num";
+    if (c[0]) {
+      if (c[0] === state.sort) th.className += " sorted" + (state.order === "desc" ? " desc" : "");
+      th.addEventListener("click", function() {
+        if (state.sort === c[0]) state.order = state.order === "desc" ? "asc" : "desc";
+        else { state.sort = c[0]; state.order = c[0] === "first_ts" || c[2] ? "desc" : "asc"; }
+        state.page = 1; load();
+      });
+    }
+    hr.appendChild(th);
+  });
+}
+function cell(tr, text, cls) { var td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); }
+function load() {
+  header();
+  var q = params(true).toString();
+  document.getElementById("csv").href = "/api/passes?format=csv&" + params(false).toString();
+  fetch("/api/passes?" + q).then(function(r) {
+    if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", {code:r.status})); });
+    return r.json();
+  }).then(function(d) {
+    document.getElementById("err").textContent = "";
+    var tb = document.querySelector("#t tbody"); tb.textContent = "";
+    d.passes.forEach(function(p) {
+      var tr = document.createElement("tr");
+      cell(tr, I18N.dateTime(p.first_ts));
+      cell(tr, p.callsign || "–");
+      cell(tr, p.hex.toUpperCase());
+      cell(tr, p.registration || "–");
+      cell(tr, p.type_code || "–");
+      var en = einsatzNode(p.einsatz, p.einsatz_grund);
+      if (en) { var etd = document.createElement("td"); etd.appendChild(en); tr.appendChild(etd); } else cell(tr, "–");
+      cell(tr, U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), "num");
+      cell(tr, U.num("alt", p.min_height_m), "num");
+      cell(tr, U.num("alt", p.max_height_m), "num");
+      cell(tr, p.sources || "–");
+      cell(tr, String(p.position_count), "num");
+      cell(tr, (p.squawks || []).join(" ") || "–", p.emergency ? "em" : "");
+      cell(tr, p.alarm_sent ? t("search.alarm_sent") : "", p.alarm_sent ? "ok" : "");
+      var td = document.createElement("td"), a = document.createElement("a"); a.href = "detail.html?id=" + p.id; a.textContent = t("common.details"); td.appendChild(a); tr.appendChild(td);
+      tb.appendChild(tr);
+    });
+    state.pages = Math.max(1, Math.ceil(d.total / d.per_page));
+    document.getElementById("t").hidden = !d.passes.length;
+    document.getElementById("empty").hidden = d.total > 0;
+    document.getElementById("count").textContent = tn("search.count", d.total, {n:I18N.num(d.total)});
+    document.getElementById("pg").textContent = t("search.page", {page:state.page, pages:state.pages});
+    document.getElementById("prev").disabled = state.page <= 1;
+    document.getElementById("next").disabled = state.page >= state.pages;
+  }).catch(function(e) {
+    document.getElementById("err").textContent = e.message;
+    document.getElementById("t").hidden = true;
+  });
+}
+form.addEventListener("submit", function(e) { e.preventDefault(); state.page = 1; load(); });
+document.getElementById("resetBtn").addEventListener("click", function() { form.reset(); state.page = 1; load(); });
+document.getElementById("prev").addEventListener("click", function() { if (state.page > 1) { state.page--; load(); } });
+document.getElementById("next").addEventListener("click", function() { if (state.page < state.pages) { state.page++; load(); } });
+load();
+});
+</script>
+</body>
+</html>

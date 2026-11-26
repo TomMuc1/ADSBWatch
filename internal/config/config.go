@@ -1,0 +1,327 @@
+// Package config holds the persistent settings (SPEC 4) in one file,
+// config.json (mode 0600 on the Mac, 0640 on the Pi), including the SMTP
+// password. The password is not part of Config, so it never reaches the API,
+// logs or Git (see secrets.go).
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/units"
+)
+
+const FileName = "config.json"
+
+type Receiver struct {
+	URL            string  `json:"url"`
+	IntervalSec    float64 `json:"interval_sec"`
+	OfflineMinutes int     `json:"offline_minutes"`
+}
+
+// House: Lat/Lon are nil until set. ElevationM is optional and reserved for later use
+// (not used anywhere). Old config files may still contain near_radius_m and qnh_hpa
+// (removed in K6); unknown fields are ignored on load.
+type House struct {
+	Lat        *float64 `json:"lat"`
+	Lon        *float64 `json:"lon"`
+	ElevationM *float64 `json:"elevation_m"`
+}
+
+type Zone struct {
+	RadiusKm    float64 `json:"radius_km"`
+	HeightFromM float64 `json:"height_from_m"` // flight altitude, m
+	HeightToM   float64 `json:"height_to_m"`
+}
+
+type Web struct {
+	Port int `json:"port"`
+}
+
+// Database: Path is empty for the default (<config dir>/adsbwatch.db). Validation never
+// touches the disk, so a missing drive cannot prevent the service from starting.
+type Database struct {
+	Path            string `json:"path"`
+	RetentionMonths int    `json:"retention_months"` // track retention, 0 = unlimited; passes are kept forever
+}
+
+type Config struct {
+	// Language of the web interface and the mails: en, de, fr or es.
+	Language string `json:"language"`
+	// Units shown in the web interface and the mails: metric, imperial or aviation.
+	// Stored values and the API are always metric.
+	Units    string   `json:"units"`
+	Receiver Receiver `json:"receiver"`
+	House    House    `json:"house"`
+	Zone     Zone     `json:"zone"`
+	Web      Web      `json:"web"`
+	Database Database `json:"database"`
+	Alarm    Alarm    `json:"alarm"`
+	Mail     Mail     `json:"mail"`
+}
+
+// Default returns the built-in defaults.
+func Default() Config {
+	return Config{
+		Language: i18n.Default,
+		Units:    units.Metric,
+		Receiver: Receiver{URL: "http://localhost:8080/data/aircraft.json", IntervalSec: 1, OfflineMinutes: 5},
+		House:    House{},
+		Zone:     Zone{RadiusKm: 3, HeightFromM: 0, HeightToM: 2000},
+		Web:      Web{Port: 8090},
+		Database: Database{RetentionMonths: 0},
+		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
+		Mail:     Mail{Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
+	}
+}
+
+// HouseSet reports whether the house position is complete.
+func (c Config) HouseSet() bool {
+	return c.House.Lat != nil && c.House.Lon != nil
+}
+
+// Validate returns all problems found, one per entry. The errors are *i18n.Error:
+// Error() is English, i18n.Msg translates them.
+func (c Config) Validate() []error {
+	var e []error
+	add := func(key string, a ...interface{}) { e = append(e, i18n.E(key, a...)) }
+	if !i18n.Valid(c.Language) {
+		add("err.cfg.language")
+	}
+	if !units.Valid(c.Units) {
+		add("err.cfg.units")
+	}
+	if u, err := url.Parse(c.Receiver.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		add("err.cfg.receiver_url")
+	}
+	if c.Receiver.IntervalSec < 0.2 || c.Receiver.IntervalSec > 60 {
+		add("err.cfg.interval")
+	}
+	if c.Receiver.OfflineMinutes < 1 || c.Receiver.OfflineMinutes > 1440 {
+		add("err.cfg.offline")
+	}
+	if (c.House.Lat == nil) != (c.House.Lon == nil) {
+		add("err.cfg.house_both")
+	}
+	if c.House.Lat != nil && (*c.House.Lat < -90 || *c.House.Lat > 90) {
+		add("err.cfg.house_lat")
+	}
+	if c.House.ElevationM != nil && (*c.House.ElevationM < -500 || *c.House.ElevationM > 9000) {
+		add("err.cfg.house_elevation")
+	}
+	if c.House.Lon != nil && (*c.House.Lon < -180 || *c.House.Lon > 180) {
+		add("err.cfg.house_lon")
+	}
+	if c.Zone.RadiusKm < 0.1 || c.Zone.RadiusKm > 200 {
+		add("err.cfg.zone_radius")
+	}
+	if c.Zone.HeightFromM >= c.Zone.HeightToM {
+		add("err.cfg.zone_height")
+	}
+	if c.Web.Port < 1024 || c.Web.Port > 65535 {
+		add("err.cfg.web_port")
+	}
+	if p := c.Database.Path; p != "" {
+		switch {
+		case !filepath.IsAbs(p):
+			add("err.cfg.db_abs")
+		case len(p) > 1024 || strings.ContainsAny(p, "\x00\r\n"):
+			add("err.cfg.db_invalid")
+		case strings.HasSuffix(p, "/"):
+			add("err.cfg.db_dir")
+		}
+	}
+	if c.Database.RetentionMonths < 0 || c.Database.RetentionMonths > 600 {
+		add("err.cfg.retention")
+	}
+	c.Alarm.validate(add)
+	c.Mail.validate(add)
+	return e
+}
+
+// ValidationError carries all validation problems.
+type ValidationError struct{ Problems []error }
+
+func (v *ValidationError) Error() string {
+	s := make([]string, len(v.Problems))
+	for i, p := range v.Problems {
+		s[i] = p.Error()
+	}
+	return strings.Join(s, " ")
+}
+
+// Messages returns the problems translated into lang.
+func (v *ValidationError) Messages(lang string) []string {
+	s := make([]string, len(v.Problems))
+	for i, p := range v.Problems {
+		s[i] = i18n.Msg(lang, p)
+	}
+	return s
+}
+
+// Store keeps the current config, persists changes and notifies listeners.
+type Store struct {
+	path string
+	mu   sync.RWMutex
+	cur  Config
+	pw   string // mail password, stored in config.json but never part of Config
+	subs []func(old, new Config)
+}
+
+// Open loads dir/config.json. A missing file yields the defaults and is created.
+// Missing fields in an existing file keep their default values. An old
+// secrets.json next to it is merged in and deleted (see migrateSecrets).
+func Open(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{path: filepath.Join(dir, FileName), cur: Default()}
+	b, err := os.ReadFile(s.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := s.write(s.cur); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		fd := fileData{Config: s.cur}
+		if err := json.Unmarshal(b, &fd); err != nil {
+			return nil, fmt.Errorf("%s is not a valid JSON file: %v", s.path, err)
+		}
+		s.cur, s.pw = fd.Config, fd.MailPassword
+		if !hasField(b, "language") {
+			// Installations from before the language setting were German only.
+			s.cur.Language = "de"
+		}
+		if p := s.cur.Validate(); len(p) > 0 {
+			return nil, &ValidationError{p}
+		}
+	}
+	if err := s.migrateSecrets(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// hasField reports whether the top level of the JSON object contains the field.
+// Like encoding/json, it ignores the case of the name.
+func hasField(b []byte, name string) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		return false
+	}
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Get returns a copy of the current config.
+func (s *Store) Get() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return clone(s.cur)
+}
+
+// Subscribe registers a callback invoked after each successful Update.
+func (s *Store) Subscribe(f func(old, new Config)) {
+	s.mu.Lock()
+	s.subs = append(s.subs, f)
+	s.mu.Unlock()
+}
+
+// Update validates, saves atomically and notifies. Nothing changes on error.
+func (s *Store) Update(c Config) error {
+	if p := c.Validate(); len(p) > 0 {
+		return &ValidationError{p}
+	}
+	s.mu.Lock()
+	old := s.cur
+	if err := s.write(c); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.cur = clone(c)
+	subs := append([]func(old, new Config){}, s.subs...)
+	s.mu.Unlock()
+	for _, f := range subs {
+		f(clone(old), clone(c))
+	}
+	return nil
+}
+
+// write saves c together with the current password. Callers hold s.mu (or own s exclusively).
+func (s *Store) write(c Config) error {
+	return writeAtomic(s.path, fileData{Config: c, MailPassword: s.pw})
+}
+
+// writeAtomic marshals v and replaces path atomically with mode FileMode
+// (0600 on the Mac, 0640 on the Pi).
+func writeAtomic(path string, v interface{}) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cfg-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(FileMode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func clone(c Config) Config {
+	cp := func(p *float64) *float64 {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	c.House.Lat, c.House.Lon, c.House.ElevationM = cp(c.House.Lat), cp(c.House.Lon), cp(c.House.ElevationM)
+	c.Alarm.Rules = append([]AlarmRule{}, c.Alarm.Rules...)
+	for i := range c.Alarm.Rules {
+		c.Alarm.Rules[i].Hex = append([]string{}, c.Alarm.Rules[i].Hex...)
+	}
+	c.Mail.Recipients = append([]string{}, c.Mail.Recipients...)
+	return c
+}
+
+// DBFileName is the default database file name inside the config directory.
+const DBFileName = "adsbwatch.db"
+
+// DefaultDBPath is the database location used when no path is set.
+func (s *Store) DefaultDBPath() string { return filepath.Join(filepath.Dir(s.path), DBFileName) }
+
+// DBPath returns the effective database path.
+func (s *Store) DBPath() string {
+	if p := s.Get().Database.Path; p != "" {
+		return p
+	}
+	return s.DefaultDBPath()
+}

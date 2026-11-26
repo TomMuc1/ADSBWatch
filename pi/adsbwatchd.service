@@ -1,0 +1,30 @@
+[Unit]
+Description=ADSBWatch (ADS-B overflight log)
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+
+[Service]
+User=adsbwatch
+Group=adsbwatch
+# ADSBWATCH_DATA_DIR (~/ADSBWatch of the installing user) is set by the installer drop-in datadir.conf.
+ExecStart=/usr/local/bin/adsbwatchd serve --config-dir ${ADSBWATCH_DATA_DIR} --log-dir /var/log/adsbwatch
+Restart=always
+RestartSec=10
+# Room for the final write of up to one hour of buffered data.
+TimeoutStopSec=90
+# /var/lib/adsbwatch: old settings location (moved to ~/ADSBWatch, see install.sh);
+# an old database may still live here.
+StateDirectory=adsbwatch
+StateDirectoryMode=0700
+LogsDirectory=adsbwatch
+LogsDirectoryMode=0700
+# Group-writable: the data folder in the user's home is shared with the installing user.
+UMask=0007
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/mnt
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

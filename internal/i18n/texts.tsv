@@ -1,0 +1,631 @@
+# ADSBWatch texts. One line per text, columns separated by TAB characters.
+# Comment lines start with #, empty lines are ignored. Placeholders: {name}. Line break: \n
+key	en	de	fr	es
+
+# Navigation bar of all pages
+nav.live	← Live	← Live	← Direct	← En vivo
+nav.search	Search	Suche	Recherche	Búsqueda
+nav.search_back	← Search	← Suche	← Recherche	← Búsqueda
+nav.alarms	Alerts	Alarme	Alertes	Alertas
+nav.stats	Statistics	Statistik	Statistiques	Estadísticas
+nav.status	Status	Status	État	Estado
+nav.settings	Settings	Einstellungen	Réglages	Ajustes
+nav.theme_light	Light theme	Helles Design	Thème clair	Tema claro
+nav.theme_dark	Dark theme	Dunkles Design	Thème sombre	Tema oscuro
+
+# Page titles
+title.alarms	ADSBWatch – Alerts	ADSBWatch – Alarme	ADSBWatch – Alertes	ADSBWatch – Alertas
+title.detail	ADSBWatch – Overflight	ADSBWatch – Überflug	ADSBWatch – Survol	ADSBWatch – Sobrevuelo
+title.search	ADSBWatch – Search	ADSBWatch – Suche	ADSBWatch – Recherche	ADSBWatch – Búsqueda
+title.settings	ADSBWatch – Settings	ADSBWatch – Einstellungen	ADSBWatch – Réglages	ADSBWatch – Ajustes
+title.stats	ADSBWatch – Statistics	ADSBWatch – Statistik	ADSBWatch – Statistiques	ADSBWatch – Estadísticas
+title.status	ADSBWatch – Status	ADSBWatch – Status	ADSBWatch – État	ADSBWatch – Estado
+
+# Common
+common.error	Error: {msg}	Fehler: {msg}	Erreur : {msg}	Error: {msg}
+common.close	Close	Schließen	Fermer	Cerrar
+common.reset	Reset	Zurücksetzen	Réinitialiser	Restablecer
+
+# Mission
+mission.mil	Military	Militär	Militaire	Militar
+mission.mil_maybe	Military?	Militär?	Militaire ?	¿Militar?
+mission.gov	Government	Behörde	État	Gobierno
+mission.gov_maybe	Government?	Behörde?	État ?	¿Gobierno?
+
+# Main page: map
+map.side_toggle	Show/hide side column	Spalte ein-/ausblenden	Afficher/masquer la colonne	Mostrar/ocultar la columna
+map.split	Drag to change the width	Ziehen, um die Breite zu ändern	Faire glisser pour changer la largeur	Arrastrar para cambiar el ancho
+map.center	Centre	Zentrieren	Centrer	Centrar
+map.zone_btn	Storage zone	Speicherzone	Zone d'enregistrement	Zona de registro
+map.set_home	Set home	Haus setzen	Placer le domicile	Fijar casa
+map.set_home_cancel	Cancel – click the map	Abbrechen – Karte anklicken	Annuler – cliquer sur la carte	Cancelar: clic en el mapa
+map.confirm_home	Set home here? ({lat}, {lon})	Haus hier setzen? ({lat}, {lon})	Placer le domicile ici ? ({lat}, {lon})	¿Fijar la casa aquí? ({lat}, {lon})
+map.map_light	Light map	Karte hell	Carte claire	Mapa claro
+map.map_dark	Dark map	Karte dunkel	Carte sombre	Mapa oscuro
+map.labels_off	Labels: off	Beschriftung: aus	Étiquettes : non	Etiquetas: no
+map.labels_sel	Labels: selected	Beschriftung: ausgewählt	Étiquettes : sélection	Etiquetas: selección
+map.labels_all	Labels: all	Beschriftung: alle	Étiquettes : toutes	Etiquetas: todas
+map.rings_on	Rings: on	Ringe: an	Cercles : oui	Anillos: sí
+map.rings_off	Rings: off	Ringe: aus	Cercles : non	Anillos: no
+map.legend	Altitude	Flughöhe	Altitude	Altitud
+map.legend_ground	Ground etc.	Boden etc.	Sol, etc.	Suelo, etc.
+map.osm_contributors	{osm} contributors	{osm}-Mitwirkende	contributeurs {osm}	colaboradores de {osm}
+map.ground	Ground	Boden	Sol	Suelo
+map.compass	N,NNE,NE,ENE,E,ESE,SE,SSE,S,SSW,SW,WSW,W,WNW,NW,NNW	N,NNO,NO,ONO,O,OSO,SO,SSO,S,SSW,SW,WSW,W,WNW,NW,NNW	N,NNE,NE,ENE,E,ESE,SE,SSE,S,SSO,SO,OSO,O,ONO,NO,NNO	N,NNE,NE,ENE,E,ESE,SE,SSE,S,SSO,SO,OSO,O,ONO,NO,NNO
+
+# Main page: status box and banner
+map.status	Status	Status	État	Estado
+map.receiver	Receiver	Empfänger	Récepteur	Receptor
+map.aircraft	Aircraft	Flugzeuge	Avions	Aviones
+map.database	Database	Datenbank	Base de données	Base de datos
+map.connecting	Connecting …	Verbinde …	Connexion …	Conectando …
+map.receiver_online	Receiver online	Empfänger online	Récepteur en ligne	Receptor en línea
+map.receiver_offline	Receiver offline	Empfänger offline	Récepteur hors ligne	Receptor sin conexión
+map.clock_skew	⚠ Pi clock is off by {s} s	⚠ Uhr des Pi weicht um {s} s ab	⚠ Horloge du Pi décalée de {s} s	⚠ Reloj del Pi desviado {s} s
+map.count.one	{n} aircraft ({pos} with position)	{n} Flugzeug ({pos} mit Position)	{n} avion ({pos} avec position)	{n} avión ({pos} con posición)
+map.count.other	{n} aircraft ({pos} with position)	{n} Flugzeuge ({pos} mit Position)	{n} avions ({pos} avec position)	{n} aviones ({pos} con posición)
+map.rate	{n} msg/s	{n} Nachr./s	{n} msg/s	{n} msj/s
+map.db_ok	Database OK	Datenbank OK	Base de données OK	Base de datos OK
+map.db_down	⚠ Database unreachable	⚠ Datenbank nicht erreichbar	⚠ Base de données inaccessible	⚠ Base de datos no accesible
+map.db_down_buffered	⚠ Database unreachable ({n} buffered)	⚠ Datenbank nicht erreichbar ({n} gepuffert)	⚠ Base de données inaccessible ({n} en tampon)	⚠ Base de datos no accesible ({n} en búfer)
+map.no_connection	No connection to the service	Keine Verbindung zum Dienst	Pas de connexion au service	Sin conexión con el servicio
+map.retrying	Service unreachable – retrying …	Dienst nicht erreichbar – neuer Versuch …	Service inaccessible – nouvelle tentative …	Servicio no accesible: reintentando …
+
+# Main page: aircraft list and filter
+list.title	Aircraft	Flugzeuge	Avions	Aviones
+list.columns	Columns	Spalten	Colonnes	Columnas
+list.filter	Filter	Filter	Filtre	Filtro
+list.filter_active	Filter ({n} active)	Filter ({n} aktiv)	Filtre ({n} actif(s))	Filtro ({n} activo(s))
+list.help	Help	Erklärung	Aide	Ayuda
+list.filter_all	All	Alle	Tous	Todos
+list.filter_zone	Storage zone only	Nur Speicherzone	Zone d'enregistrement seulement	Solo zona de registro
+list.filter_rule	Alert rule only:	Nur Alarmregel:	Règle d'alerte seulement :	Solo regla de alerta:
+list.no_rules	(no rules)	(keine Regeln)	(aucune règle)	(sin reglas)
+list.no_active_rules	(no active rules)	(keine aktiven Regeln)	(aucune règle active)	(sin reglas activas)
+list.filter_radius	Radius	Radius	Rayon	Radio
+list.filter_radius_any	any	frei	libre	libre
+list.filter_alt_hint	Filter by altitude (as sent by the transponder)	Filter auf die Flughöhe (wie vom Transponder gesendet)	Filtre sur l'altitude (telle qu'envoyée par le transpondeur)	Filtro por altitud (tal como la envía el transpondedor)
+list.filter_alt_from	Altitude from	Flughöhe von	Altitude de	Altitud de
+list.filter_alt_to	to	bis	à	a
+list.filter_numbers	Please enter numbers.	Bitte Zahlen eingeben.	Veuillez saisir des nombres.	Introducir números.
+list.filter_no_home	Home is not set – filtering by distance/altitude shows nothing.	Haus ist nicht gesetzt – Filter nach Entfernung/Höhe zeigt nichts.	Domicile non défini – le filtre distance/altitude n'affiche rien.	La casa no está fijada: el filtro por distancia/altitud no muestra nada.
+list.visible	{n} of {total} visible	{n} von {total} sichtbar	{n} sur {total} visibles	{n} de {total} visibles
+list.if_known	{name} (if known)	{name} (falls bekannt)	{name} (si connue)	{name} (si se conoce)
+list.move_left	Move forward	Nach vorn	Déplacer vers l'avant	Mover hacia delante
+list.move_right	Move back	Nach hinten	Déplacer vers l'arrière	Mover hacia atrás
+list.default_cols	Restore defaults	Standard wiederherstellen	Rétablir les valeurs par défaut	Restaurar valores predeterminados
+list.col.country	Country	Land	Pays	País
+list.col.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
+list.col.hex	Hex	Hex	Hex	Hex
+list.col.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+list.col.type	Type	Typ	Type	Tipo
+list.col.altitude	Altitude {unit}	Flughöhe {unit}	Altitude {unit}	Altitud {unit}
+list.col.altitude_ft	Alt. ft	Höhe ft	Alt. ft	Alt. ft
+list.col.vrate	Vert. rate {unit}	Steigen {unit}	Taux de montée {unit}	Vel. vertical {unit}
+list.col.distance	Dist. {unit}	Entf. {unit}	Dist. {unit}	Dist. {unit}
+list.col.bearing	Direction	Richtung	Direction	Dirección
+list.col.heading	Heading	Kurs	Cap	Rumbo
+list.col.squawk	Squawk	Squawk	Squawk	Squawk
+list.col.signal	Signal dBFS	Signal dBFS	Signal dBFS	Señal dBFS
+list.col.age	Age s	Alter s	Âge s	Edad s
+list.col.source	Source	Quelle	Source	Fuente
+list.col.category	Category	Kategorie	Catégorie	Categoría
+list.col.mission	Mission	Einsatz	Mission	Misión
+
+# Main page: details of the selected aircraft
+map.info.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+map.info.type	Type	Typ	Type	Tipo
+map.info.country	Country	Land	Pays	País
+map.info.altitude	Altitude	Flughöhe	Altitude	Altitud
+map.info.distance	Distance	Entfernung	Distance	Distancia
+map.info.dist_slant	{dist}, slant {slant}	{dist}, schräg {slant}	{dist}, oblique {slant}	{dist}, oblicua {slant}
+map.info.bearing	Direction from home	Richtung vom Haus	Direction depuis le domicile	Dirección desde casa
+map.info.gps_alt	GPS altitude	GPS-Höhe	Altitude GPS	Altitud GPS
+map.info.speed	Speed	Geschwindigkeit	Vitesse	Velocidad
+map.info.heading	Heading	Kurs	Cap	Rumbo
+map.info.vrate	Vertical rate	Steigrate	Taux de montée	Velocidad vertical
+map.info.squawk	Squawk	Squawk	Squawk	Squawk
+map.info.emergency	EMERGENCY	NOTFALL	URGENCE	EMERGENCIA
+map.info.category	Category	Kategorie	Catégorie	Categoría
+map.info.source	Source	Quelle	Source	Fuente
+map.info.position	Position	Position	Position	Posición
+map.info.pos_stale	(outdated)	(veraltet)	(périmée)	(obsoleta)
+map.info.pos_none	none	keine	aucune	ninguna
+map.info.signal	Signal	Signal	Signal	Señal
+map.info.last_seen	Last seen	Zuletzt gesehen	Vu en dernier	Visto por última vez
+
+# Main page: help box
+map.help.title	Help	Erklärung	Aide	Ayuda
+map.help.altitude	Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your home with the “Set home” button on the map. The “Altitude from/to” filter applies at any distance.	Farbe und Liste = Flughöhe, wie vom Transponder gesendet (barometrisch, bezogen auf 1013 hPa; fehlt sie, GPS-Höhe). Haus festlegen: Knopf „Haus setzen“ auf der Karte. Der Filter „Flughöhe von/bis“ gilt in jeder Entfernung.	Couleur et liste = altitude envoyée par le transpondeur (barométrique, référencée à 1013 hPa ; à défaut, altitude GPS). Pour définir le domicile : bouton « Placer le domicile » sur la carte. Le filtre « Altitude de/à » s'applique à toute distance.	Color y lista = altitud enviada por el transpondedor (barométrica, referida a 1013 hPa; si falta, altitud GPS). Para fijar la casa: botón «Fijar casa» en el mapa. El filtro «Altitud de/a» se aplica a cualquier distancia.
+map.help.colors	Grey = position older than 15 s, red = emergency, orange background = inside an alert zone (red circles).	Grau = Position älter als 15 s, rot = Notfall, orange hinterlegt = in einer Alarmzone (rote Kreise).	Gris = position de plus de 15 s, rouge = urgence, fond orange = dans une zone d'alerte (cercles rouges).	Gris = posición de más de 15 s, rojo = emergencia, fondo naranja = dentro de una zona de alerta (círculos rojos).
+map.help.column	The right column can be resized at the divider and shown or hidden with “◂ ▸” on the map.	Die Spalte rechts lässt sich am Trenner in der Breite ziehen und mit „◂ ▸“ auf der Karte ein- und ausblenden.	La colonne de droite se redimensionne avec le séparateur ; « ◂ ▸ » sur la carte l'affiche ou la masque.	La columna derecha se redimensiona con el separador y se muestra u oculta con «◂ ▸» en el mapa.
+map.help.credit	Map © OpenStreetMap contributors.	Karte © OpenStreetMap-Mitwirkende.	Carte © contributeurs OpenStreetMap.	Mapa © colaboradores de OpenStreetMap.
+
+# Common (continued)
+common.save	Save	Speichern	Enregistrer	Guardar
+common.cancel	Cancel	Abbrechen	Annuler	Cancelar
+common.delete	Delete	Löschen	Supprimer	Eliminar
+common.loading	Loading …	Wird geladen …	Chargement …	Cargando …
+common.unavailable	Not available.	Nicht verfügbar.	Non disponible.	No disponible.
+common.unreachable	Service unreachable.	Dienst nicht erreichbar.	Service inaccessible.	Servicio no accesible.
+common.unknown_error	Unknown error.	Unbekannter Fehler.	Erreur inconnue.	Error desconocido.
+
+# Settings: receiver, home, storage zone
+settings.units	Units	Einheiten	Unités	Unidades
+settings.units.metric	Metric (km, m, km/h)	Metrisch (km, m, km/h)	Métrique (km, m, km/h)	Métrico (km, m, km/h)
+settings.units.imperial	Imperial (mi, ft, mph)	Imperial (mi, ft, mph)	Impérial (mi, ft, mph)	Imperial (mi, ft, mph)
+settings.units.aviation	Aviation (NM, ft, kt)	Luftfahrt (NM, ft, kt)	Aéronautique (NM, ft, kt)	Aviación (NM, ft, kt)
+settings.receiver	Receiver	Empfänger	Récepteur	Receptor
+settings.receiver_url	Address of aircraft.json	Adresse der aircraft.json	Adresse de aircraft.json	Dirección de aircraft.json
+settings.interval	Polling interval (s)	Abfrageintervall (s)	Intervalle d'interrogation (s)	Intervalo de consulta (s)
+settings.offline_after	Offline after (minutes)	Offline nach (Minuten)	Hors ligne après (minutes)	Sin conexión tras (minutos)
+settings.receiver_hint	Address and interval apply immediately.	Adresse und Intervall gelten sofort.	L'adresse et l'intervalle s'appliquent immédiatement.	La dirección y el intervalo se aplican de inmediato.
+settings.home	Home	Haus	Domicile	Casa
+settings.lat	Latitude (°)	Breite (°)	Latitude (°)	Latitud (°)
+settings.lon	Longitude (°)	Länge (°)	Longitude (°)	Longitud (°)
+settings.elevation	Elevation of your home ({unit} above sea level, optional)	Höhe des Hauses ({unit} über NN, optional)	Altitude du domicile ({unit} au-dessus du niveau de la mer, facultatif)	Altitud de la casa ({unit} sobre el nivel del mar, opcional)
+settings.home_hint	You can also set the position by clicking the map (“Set home” on the start page).	Die Position lässt sich auch per Klick auf die Karte setzen („Haus setzen“ auf der Startseite).	La position peut aussi être définie en cliquant sur la carte (« Placer le domicile » sur la page d'accueil).	La posición también se puede fijar con un clic en el mapa («Fijar casa» en la página de inicio).
+settings.zone	Storage zone	Speicherzone	Zone d'enregistrement	Zona de registro
+settings.radius	Radius ({unit})	Radius ({unit})	Rayon ({unit})	Radio ({unit})
+settings.alt_from	Altitude from ({unit})	Flughöhe von ({unit})	Altitude de ({unit})	Altitud desde ({unit})
+settings.alt_to	Altitude to ({unit})	Flughöhe bis ({unit})	Altitude à ({unit})	Altitud hasta ({unit})
+settings.zone_hint	Once an aircraft has been in the zone, its whole flight is stored (from first to last reception). A flight ends after 5 minutes without reception.	War ein Flugzeug einmal in der Zone, wird sein ganzer Flug gespeichert (vom ersten bis zum letzten Empfang). Ein Flug endet nach 5 Minuten ohne Empfang.	Dès qu'un avion est passé dans la zone, tout son vol est enregistré (de la première à la dernière réception). Un vol se termine après 5 minutes sans réception.	Si un avión ha estado alguna vez en la zona, se guarda todo su vuelo (de la primera a la última recepción). Un vuelo termina tras 5 minutos sin recepción.
+
+# Settings: alert rules
+settings.rules	Alert rules	Alarmregeln	Règles d'alerte	Reglas de alerta
+settings.rules.add	+ Add rule	+ Regel hinzufügen	+ Ajouter une règle	+ Añadir regla
+settings.rules.hint	For each aircraft and rule there is one mail per overflight: another one only after the aircraft has left the zone and the lockout time has passed. Altitude = as sent by the transponder. Empty filters apply to all aircraft. Category e.g. A7 = helicopter; callsign pattern with * (e.g. DLH*); hex codes separated by commas.	Pro Flugzeug und Regel gibt es eine Mail je Überflug: erneut erst, wenn das Flugzeug die Zone verlassen hat und die Sperrzeit abgelaufen ist. Höhe = Flughöhe, wie vom Transponder gesendet. Leere Filter gelten für alle Flugzeuge. Kategorie z. B. A7 = Hubschrauber; Rufzeichen-Muster mit * (z. B. DLH*); Hex-Codes mit Komma getrennt.	Pour chaque avion et chaque règle, un e-mail est envoyé par survol : un nouveau seulement après que l'avion a quitté la zone et que le délai de blocage est écoulé. Altitude = telle qu'envoyée par le transpondeur. Les filtres vides s'appliquent à tous les avions. Catégorie p. ex. A7 = hélicoptère ; modèle d'indicatif avec * (p. ex. DLH*) ; codes hex séparés par des virgules.	Por cada avión y regla se envía un correo por sobrevuelo: otro solo cuando el avión haya salido de la zona y haya transcurrido el tiempo de bloqueo. Altitud = tal como la envía el transpondedor. Los filtros vacíos valen para todos los aviones. Categoría, p. ej., A7 = helicóptero; patrón de indicativo con * (p. ej. DLH*); códigos hex separados por comas.
+settings.rules.system_alarms	Send system alerts (receiver offline / back online)	Systemalarme senden (Empfänger offline / wieder online)	Envoyer les alertes système (récepteur hors ligne / de retour)	Enviar alertas del sistema (receptor sin conexión / de nuevo en línea)
+settings.rule.title	Rule {n} – {name}	Regel {n} – {name}	Règle {n} – {name}	Regla {n}: {name}
+settings.rule.unnamed	unnamed	ohne Namen	sans nom	sin nombre
+settings.rule.dirty	● not saved	● nicht gespeichert	● non enregistrée	● sin guardar
+settings.rule.on	● active	● aktiv	● active	● activa
+settings.rule.off	off	aus	désactivée	desactivada
+settings.rule.name	Name	Name	Nom	Nombre
+settings.rule.enabled	active	aktiv	active	activa
+settings.rule.lockout	Lockout (min)	Sperrzeit (min)	Blocage (min)	Bloqueo (min)
+settings.rule.category	Category	Kategorie	Catégorie	Categoría
+settings.rule.callsign	Callsign pattern	Rufzeichen-Muster	Modèle d'indicatif	Patrón de indicativo
+settings.rule.hex	Hex codes	Hex-Codes	Codes hex	Códigos hex
+settings.rule.emergency_only	emergency squawk only (7500 / 7600 / 7700)	nur Notfall-Squawk (7500 / 7600 / 7700)	squawk d'urgence seulement (7500 / 7600 / 7700)	solo squawk de emergencia (7500 / 7600 / 7700)
+settings.rule.bad_number	Rule {n}: “{field}” is not a valid number.	Regel {n}: „{field}“ ist keine gültige Zahl.	Règle {n} : « {field} » n'est pas un nombre valide.	Regla {n}: «{field}» no es un número válido.
+
+# Settings: mail
+settings.mail	Mail (alert mails)	Mail (Alarm-Mails)	E-mail (alertes)	Correo (alertas)
+settings.mail.preset	Preset	Vorlage	Modèle	Plantilla
+settings.mail.custom	Custom server	Eigener Server	Serveur personnalisé	Servidor propio
+settings.mail.server	SMTP server	SMTP-Server	Serveur SMTP	Servidor SMTP
+settings.mail.port	Port	Port	Port	Puerto
+settings.mail.security	Security	Sicherheit	Sécurité	Seguridad
+settings.mail.security_none	none	keine	aucune	ninguna
+settings.mail.user	User	Benutzer	Utilisateur	Usuario
+settings.mail.password	Password	Passwort	Mot de passe	Contraseña
+settings.mail.password_set	A password is set. Leave empty to keep it; enter a new one to change it.	Passwort ist gesetzt. Leer lassen, um es zu behalten; zum Ändern ein neues eintragen.	Un mot de passe est défini. Laissez vide pour le conserver ; saisissez-en un nouveau pour le changer.	Hay una contraseña guardada. Dejar vacío para conservarla; escribir una nueva para cambiarla.
+settings.mail.password_unset	No password set yet.	Noch kein Passwort gesetzt.	Aucun mot de passe défini.	Aún no hay contraseña.
+settings.mail.from	Sender (empty = user)	Absender (leer = Benutzer)	Expéditeur (vide = utilisateur)	Remitente (vacío = usuario)
+settings.mail.recipients	Recipients (one per line)	Empfänger (einer pro Zeile)	Destinataires (un par ligne)	Destinatarios (uno por línea)
+settings.mail.max_per_hour	Maximum mails per hour	Höchstens Mails pro Stunde	Nombre maximal d'e-mails par heure	Máximo de correos por hora
+settings.mail.hint	With web.de/GMX, enable external access under POP3/IMAP in your mailbox settings.	Bei web.de/GMX in den Postfach-Einstellungen unter POP3/IMAP den externen Zugriff aktivieren.	Avec web.de/GMX, activez l'accès externe dans les réglages POP3/IMAP de la messagerie.	Con web.de/GMX hay que activar el acceso externo en los ajustes POP3/IMAP del buzón.
+settings.mail.test	Save and send test mail	Speichern und Testmail senden	Enregistrer et envoyer un e-mail de test	Guardar y enviar correo de prueba
+settings.mail.test_sending	Saved. Sending test mail …	Gespeichert. Testmail wird gesendet …	Enregistré. Envoi de l'e-mail de test …	Guardado. Enviando correo de prueba …
+settings.mail.test_sent	Test mail sent to: {recipients}. Please check the mailbox (also the spam folder).	Testmail gesendet an: {recipients}. Bitte Postfach (auch Spam-Ordner) prüfen.	E-mail de test envoyé à : {recipients}. Vérifiez la boîte de réception (et les indésirables).	Correo de prueba enviado a: {recipients}. Revisar el buzón (también la carpeta de spam).
+settings.mail.test_failed	Test mail failed:	Testmail fehlgeschlagen:	Échec de l'e-mail de test :	Error en el correo de prueba:
+settings.mail.test_unreachable	Test mail failed: service unreachable.	Testmail fehlgeschlagen: Dienst nicht erreichbar.	Échec de l'e-mail de test : service inaccessible.	Error en el correo de prueba: servicio no accesible.
+
+# Settings: database
+settings.db	Database	Datenbank	Base de données	Base de datos
+settings.db.path	Path of the database file	Pfad der Datenbankdatei	Chemin du fichier de base de données	Ruta del archivo de base de datos
+settings.db.path_default	empty = default in the settings folder	leer = Standard im Einstellungsordner	vide = par défaut dans le dossier des réglages	vacío = predeterminado en la carpeta de ajustes
+settings.db.check	Check path	Pfad prüfen	Vérifier le chemin	Comprobar ruta
+settings.db.checking	Checking …	Prüfe …	Vérification …	Comprobando …
+settings.db.writable	✔ Writable: {path}	✔ Beschreibbar: {path}	✔ Accessible en écriture : {path}	✔ Se puede escribir: {path}
+settings.db.volumes_hint	Mounted drives (click to enter a suggestion):	Eingehängte Laufwerke (anklicken, um einen Vorschlag einzutragen):	Disques montés (cliquer pour insérer une proposition) :	Unidades montadas (clic para insertar una propuesta):
+settings.db.no_volumes	No drives found under {root}.	Keine Laufwerke unter {root} gefunden.	Aucun disque trouvé sous {root}.	No se han encontrado unidades en {root}.
+settings.db.not_writable	{name} (not writable)	{name} (nicht beschreibbar)	{name} (en lecture seule)	{name} (sin permiso de escritura)
+settings.acdb	Aircraft database	Flugzeugdatenbank	Base de données des avions	Base de datos de aviones
+settings.acdb.count	{total} aircraft ({unknown} unknown)	{total} Flugzeuge (davon {unknown} unbekannt)	{total} avions (dont {unknown} inconnus)	{total} aviones ({unknown} desconocidos)
+settings.acdb.last_added	last addition {time}	zuletzt ergänzt {time}	dernier ajout {time}	última adición {time}
+settings.acdb.source_error	Receiver database unreachable: {error}	Datenbank des Empfängers nicht erreichbar: {error}	Base de données du récepteur inaccessible : {error}	Base de datos del receptor no accesible: {error}
+settings.acdb.backup	Back up	Sichern	Sauvegarder	Copia de seguridad
+settings.acdb.backing_up	Backing up …	Sichere …	Sauvegarde …	Copiando …
+settings.acdb.hint	Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.	Typ, Beschreibung und Land je Flugzeug (Typ aus der Datenbank des Empfängers, Land aus der Hex-Adresse); liegt als aircraft.db neben der Überflugdatenbank und bleibt auch bei „Neue Datenbank“ erhalten. „Sichern“ legt eine ZIP-Datei im selben Ordner an.	Type, description et pays de chaque avion (type issu de la base du récepteur, pays issu de l'adresse hex). Enregistrée sous aircraft.db à côté de la base des survols et conservée lors d'une nouvelle base. « Sauvegarder » crée un fichier ZIP dans le même dossier.	Tipo, descripción y país de cada avión (tipo de la base de datos del receptor, país de la dirección hex). Se guarda como aircraft.db junto a la base de sobrevuelos y se conserva al empezar una base nueva. «Copia de seguridad» crea un archivo ZIP en la misma carpeta.
+settings.archive	Archive the overflight database	Überflugdatenbank archivieren	Archiver la base des survols	Archivar la base de sobrevuelos
+settings.archive.current	Current database: {size}	Aktuelle Datenbank: {size}	Base actuelle : {size}	Base actual: {size}
+settings.passes.one	{n} overflight	{n} Überflug	{n} survol	{n} sobrevuelo
+settings.passes.other	{n} overflights	{n} Überflüge	{n} survols	{n} sobrevuelos
+settings.archive.since	since {date}	seit {date}	depuis le {date}	desde el {date}
+settings.archive.packing	(packing …)	(wird gepackt …)	(compression …)	(comprimiendo …)
+settings.archive.none	No archives yet.	Noch keine Archive.	Pas encore d'archives.	Aún no hay archivos.
+settings.archive.new	Start new database …	Neue Datenbank beginnen …	Commencer une nouvelle base …	Empezar una base nueva …
+settings.archive.title	Start new database	Neue Datenbank beginnen	Commencer une nouvelle base	Empezar una base nueva
+settings.archive.confirm	The current database ({details}) is archived as a ZIP file in the same folder ({file}). After that, search and statistics show only new data. Continue?	Die bisherige Datenbank ({details}) wird als ZIP-Datei im selben Ordner archiviert ({file}). Suche und Statistik zeigen danach nur neue Daten. Fortfahren?	La base actuelle ({details}) est archivée en fichier ZIP dans le même dossier ({file}). Ensuite, la recherche et les statistiques n'affichent que les nouvelles données. Continuer ?	La base actual ({details}) se archiva como archivo ZIP en la misma carpeta ({file}). Después, la búsqueda y las estadísticas solo muestran datos nuevos. ¿Continuar?
+settings.archive.go	Archive and start new	Archivieren und neu beginnen	Archiver et recommencer	Archivar y empezar de nuevo
+settings.archive.go_help	The aircraft database stays unchanged. Packing runs in the background.	Die Flugzeugdatenbank bleibt unverändert. Das Packen läuft im Hintergrund.	La base des avions reste inchangée. La compression s'effectue en arrière-plan.	La base de aviones no cambia. La compresión se realiza en segundo plano.
+settings.archive.running	Archiving …	Wird archiviert …	Archivage …	Archivando …
+settings.archive.done	✔ New database is running. Archive: {name} (packing …)	✔ Neue Datenbank läuft. Archiv: {name} (wird gepackt …)	✔ Nouvelle base en service. Archive : {name} (compression …)	✔ La nueva base está en marcha. Archivo: {name} (comprimiendo …)
+settings.archive.hint	The current overflight database is archived as a ZIP file in the same folder (name adsbwatch-YYYYMMDD-HHMM.zip, opens with a double click), then an empty one starts. Search and statistics then show only new data. The aircraft database stays. To view an archive: unpack it and enter it as the path with “Use existing database”.	Die bisherige Überflugdatenbank wird als ZIP im selben Ordner archiviert (Name adsbwatch-JJJJMMTT-HHMM.zip, per Doppelklick zu öffnen), danach beginnt eine leere. Suche und Statistik zeigen dann nur neue Daten. Die Flugzeugdatenbank bleibt. Ein Archiv ansehen: entpacken und über „Vorhandene Datenbank verwenden“ als Pfad eintragen.	La base des survols actuelle est archivée en ZIP dans le même dossier (nom adsbwatch-AAAAMMJJ-HHMM.zip, s'ouvre par double-clic), puis une base vide démarre. La recherche et les statistiques n'affichent alors que les nouvelles données. La base des avions est conservée. Pour consulter une archive : la décompresser et saisir son chemin avec « Utiliser la base existante ».	La base de sobrevuelos actual se archiva como ZIP en la misma carpeta (nombre adsbwatch-AAAAMMDD-HHMM.zip, se abre con doble clic) y empieza una vacía. La búsqueda y las estadísticas muestran entonces solo datos nuevos. La base de aviones se conserva. Para ver un archivo: descomprimirlo e introducir su ruta con «Usar la base existente».
+settings.db.retention	Keep tracks (months, 0 = unlimited)	Spuren aufbewahren (Monate, 0 = unbegrenzt)	Conserver les traces (mois, 0 = illimité)	Conservar las trazas (meses, 0 = sin límite)
+settings.db.retention_hint	Overflights themselves are kept without limit. The path can be changed at any time without a restart. When you save a new path, you are asked whether to take the existing data with you; the old file always stays unchanged.	Überflüge selbst werden unbegrenzt behalten. Der Pfad ist jederzeit änderbar, ohne Neustart. Beim Speichern eines neuen Pfads wird gefragt, ob die bisherigen Daten mitgenommen werden; die alte Datei bleibt immer unverändert bestehen.	Les survols eux-mêmes sont conservés sans limite. Le chemin peut être modifié à tout moment, sans redémarrage. À l'enregistrement d'un nouveau chemin, il est demandé s'il faut reprendre les données existantes ; l'ancien fichier reste toujours inchangé.	Los sobrevuelos se conservan sin límite. La ruta se puede cambiar en cualquier momento sin reiniciar. Al guardar una ruta nueva se pregunta si se deben conservar los datos actuales; el archivo antiguo siempre queda sin cambios.
+
+# Settings: web, saving, database path dialog
+settings.web	Web	Web	Web	Web
+settings.web.port	Port	Port	Port	Puerto
+settings.web.hint	A change applies only after the service is restarted.	Eine Änderung gilt erst nach Neustart des Dienstes.	Une modification ne s'applique qu'après le redémarrage du service.	El cambio solo se aplica tras reiniciar el servicio.
+settings.dlg.apply	Apply	Übernehmen	Appliquer	Aplicar
+settings.load_failed	Settings could not be loaded (service unreachable).	Einstellungen konnten nicht geladen werden (Dienst nicht erreichbar).	Impossible de charger les réglages (service inaccessible).	No se han podido cargar los ajustes (servicio no accesible).
+settings.empty_field	Please fill in all fields (empty: {field}).	Bitte alle Felder ausfüllen (leer: {field}).	Veuillez remplir tous les champs (vide : {field}).	Hay que rellenar todos los campos (vacío: {field}).
+settings.bad_number	“{field}” is not a valid number.	„{field}“ ist keine gültige Zahl.	« {field} » n'est pas un nombre valide.	«{field}» no es un número válido.
+settings.please_fix	Please correct:	Bitte korrigieren:	Veuillez corriger :	Corregir lo siguiente:
+settings.not_saved	Not saved:	Nicht gespeichert:	Non enregistré :	No se ha guardado:
+settings.not_saved_unreachable	Not saved: service unreachable.	Nicht gespeichert: Dienst nicht erreichbar.	Non enregistré : service inaccessible.	No se ha guardado: servicio no accesible.
+settings.saved	Saved.	Gespeichert.	Enregistré.	Guardado.
+settings.saved_port	The new port applies only after the service is restarted.	Der neue Port gilt erst nach Neustart des Dienstes.	Le nouveau port ne s'applique qu'après le redémarrage du service.	El puerto nuevo solo se aplica tras reiniciar el servicio.
+settings.saved_no_home	Note: your home is not fully set yet (latitude and longitude).	Hinweis: Das Haus ist noch nicht vollständig gesetzt (Breite und Länge).	Remarque : le domicile n'est pas encore entièrement défini (latitude et longitude).	Aviso: la casa aún no está fijada por completo (latitud y longitud).
+settings.bad_response	Unexpected response.	Unerwartete Antwort.	Réponse inattendue.	Respuesta inesperada.
+settings.path.check_failed	The database path could not be checked.	Datenbankpfad konnte nicht geprüft werden.	Impossible de vérifier le chemin de la base.	No se ha podido comprobar la ruta de la base de datos.
+settings.path.unusable	Database path cannot be used:	Datenbankpfad nicht verwendbar:	Chemin de la base inutilisable :	La ruta de la base de datos no se puede usar:
+settings.path.not_ours	The file is not an ADSBWatch database.	Die Datei ist keine ADSBWatch-Datenbank.	Ce fichier n'est pas une base ADSBWatch.	El archivo no es una base de datos de ADSBWatch.
+settings.path.use	Use existing database	Vorhandene Datenbank verwenden	Utiliser la base existante	Usar la base existente
+settings.path.use_help	There is already an ADSBWatch database there. It will be filled from now on; the previous database stays unchanged.	Dort liegt schon eine ADSBWatch-Datenbank. Sie wird ab jetzt weiterbefüllt; die bisherige Datenbank bleibt unverändert.	Une base ADSBWatch s'y trouve déjà. Elle sera désormais complétée ; la base précédente reste inchangée.	Allí ya hay una base de datos de ADSBWatch. A partir de ahora se rellenará; la anterior no cambia.
+settings.path.use_help_count	There is already an ADSBWatch database there ({passes}). It will be filled from now on; the previous database stays unchanged.	Dort liegt schon eine ADSBWatch-Datenbank ({passes}). Sie wird ab jetzt weiterbefüllt; die bisherige Datenbank bleibt unverändert.	Une base ADSBWatch s'y trouve déjà ({passes}). Elle sera désormais complétée ; la base précédente reste inchangée.	Allí ya hay una base de datos de ADSBWatch ({passes}). A partir de ahora se rellenará; la anterior no cambia.
+settings.path.copy	Take existing data along (copy)	Bisherige Daten mitnehmen (kopieren)	Reprendre les données existantes (copie)	Conservar los datos actuales (copiar)
+settings.path.copy_help	All overflights, tracks and alerts are copied into the new file. The old file stays.	Alle Überflüge, Spuren und Alarme werden in die neue Datei kopiert. Die alte Datei bleibt bestehen.	Tous les survols, traces et alertes sont copiés dans le nouveau fichier. L'ancien fichier est conservé.	Todos los sobrevuelos, trazas y alertas se copian al archivo nuevo. El antiguo se conserva.
+settings.path.new	Start from scratch	Neu anfangen	Repartir de zéro	Empezar de cero
+settings.path.new_help	An empty database is created. The previous one stays unchanged.	Es wird eine leere Datenbank angelegt. Die bisherige bleibt unverändert bestehen.	Une base vide est créée. La précédente reste inchangée.	Se crea una base de datos vacía. La anterior no cambia.
+settings.path.new_help_nocopy	An empty database is created. The previous one stays unchanged. (The previous database is currently unreachable, so it cannot be copied.)	Es wird eine leere Datenbank angelegt. Die bisherige bleibt unverändert bestehen. (Die bisherige Datenbank ist gerade nicht erreichbar, Kopieren ist deshalb nicht möglich.)	Une base vide est créée. La précédente reste inchangée. (La base précédente est actuellement inaccessible, la copie est donc impossible.)	Se crea una base de datos vacía. La anterior no cambia. (La base anterior no está accesible en este momento, por lo que no se puede copiar.)
+settings.path.title	Change database path	Datenbankpfad ändern	Changer le chemin de la base	Cambiar la ruta de la base de datos
+settings.path.old	Previous: {path}	Bisher: {path}	Précédent : {path}	Anterior: {path}
+settings.path.new_path	New: {path}	Neu: {path}	Nouveau : {path}	Nuevo: {path}
+settings.path.unchanged	Not saved: the database path was not changed.	Nicht gespeichert: Der Datenbankpfad wurde nicht geändert.	Non enregistré : le chemin de la base n'a pas été modifié.	No se ha guardado: la ruta de la base de datos no se ha cambiado.
+settings.path.switch_failed	Database path not changed:	Datenbankpfad nicht geändert:	Chemin de la base non modifié :	Ruta de la base de datos no cambiada:
+
+# Common (continued)
+common.yes	yes	ja	oui	sí
+common.no	no	nein	non	no
+common.error_code	Error {code}	Fehler {code}	Erreur {code}	Error {code}
+common.details	Details	Details	Détails	Detalles
+
+# Alert log status (stored codes and old German values are translated)
+alarms.status.sent	sent	gesendet	envoyé	enviado
+alarms.status.error	error	Fehler	erreur	error
+alarms.status.gave_up	gave up	aufgegeben	abandonné	abandonado
+alarms.status.suppressed	suppressed	unterdrückt	supprimé	suprimido
+alarms.status.no_recipient	no recipient	kein Empfänger	aucun destinataire	sin destinatario
+
+# Alert log table
+alarms.col.time	Time	Zeit	Heure	Hora
+alarms.col.rule	Rule	Regel	Règle	Regla
+alarms.col.recipients	Recipients	Empfänger	Destinataires	Destinatarios
+alarms.col.status	Status	Status	État	Estado
+alarms.col.attempt	Attempt	Versuch	Essai	Intento
+alarms.col.error	Error	Fehler	Erreur	Error
+
+# Search page
+search.title	Search	Suche	Recherche	Búsqueda
+search.from	From (date)	Von (Datum)	Du (date)	Desde (fecha)
+search.to	To (date)	Bis (Datum)	Au (date)	Hasta (fecha)
+search.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
+search.hex	Hex	Hex	Hex	Hex
+search.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+search.type	Type	Typ	Type	Tipo
+search.example	e.g. {example}	z. B. {example}	p. ex. {example}	p. ej. {example}
+search.closer_than	Closer than ({unit})	Näher als ({unit})	À moins de ({unit})	A menos de ({unit})
+search.lower_than	Lower than ({unit} altitude)	Tiefer als ({unit} Flughöhe)	Plus bas que ({unit} d'altitude)	Por debajo de ({unit} de altitud)
+search.lower_than_hint	Applies to the lowest altitude of the overflight	Gilt für die niedrigste Flughöhe des Überflugs	S'applique à l'altitude la plus basse du survol	Se aplica a la altitud más baja del sobrevuelo
+search.mission	Mission	Einsatz	Mission	Misión
+search.mission_all	all	egal	indifférent	indiferente
+search.mission_any	all missions	alle Einsätze	toutes les missions	todas las misiones
+search.only_alarm	with alert only	nur mit Alarm	avec alerte seulement	solo con alerta
+search.only_emergency	emergencies only	nur Notfall	urgences seulement	solo emergencias
+search.submit	Search	Suchen	Rechercher	Buscar
+search.results	Overflights	Überflüge	Survols	Sobrevuelos
+search.prev	‹ Back	‹ Zurück	‹ Précédent	‹ Anterior
+search.next	Next ›	Weiter ›	Suivant ›	Siguiente ›
+search.csv	CSV export (all results)	CSV-Export (alle Treffer)	Export CSV (tous les résultats)	Exportar CSV (todos los resultados)
+search.none	No overflights found.	Keine Überflüge gefunden.	Aucun survol trouvé.	No se han encontrado sobrevuelos.
+search.count.one	{n} overflight	{n} Überflug	{n} survol	{n} sobrevuelo
+search.count.other	{n} overflights	{n} Überflüge	{n} survols	{n} sobrevuelos
+search.page	Page {page} of {pages}	Seite {page} von {pages}	Page {page} sur {pages}	Página {page} de {pages}
+search.alarm_sent	sent	gesendet	envoyée	enviada
+search.col.time	Time	Zeit	Heure	Hora
+search.col.min_dist	Min. dist. ({unit})	Min. Entf. ({unit})	Dist. min. ({unit})	Dist. mín. ({unit})
+search.col.min_alt	Min. altitude ({unit})	Min. Flughöhe ({unit})	Altitude min. ({unit})	Altitud mín. ({unit})
+search.col.max_alt	Max. altitude ({unit})	Max. Flughöhe ({unit})	Altitude max. ({unit})	Altitud máx. ({unit})
+search.col.positions	Pos.	Pos.	Pos.	Pos.
+search.col.alarm	Alert	Alarm	Alerte	Alerta
+
+# Detail page
+detail.overflight	Overflight	Überflug	Survol	Sobrevuelo
+detail.profile	Altitude profile	Höhenprofil	Profil d'altitude	Perfil de altitud
+detail.playback	Playback	Abspielen	Lecture	Reproducción
+detail.play	▶ Play	▶ Abspielen	▶ Lire	▶ Reproducir
+detail.pause	❚❚ Pause	❚❚ Pause	❚❚ Pause	❚❚ Pausa
+detail.slider	Time slider	Zeitregler	Curseur temporel	Control de tiempo
+detail.alarms	Alerts	Alarme	Alertes	Alertas
+detail.no_alarm	No alert was triggered for this overflight.	Für diesen Überflug wurde kein Alarm ausgelöst.	Aucune alerte n'a été déclenchée pour ce survol.	No se activó ninguna alerta para este sobrevuelo.
+detail.export	Export	Export	Export	Exportación
+detail.gpx	Track as GPX	Spur als GPX	Trace au format GPX	Traza como GPX
+detail.csv	Track as CSV	Spur als CSV	Trace au format CSV	Traza como CSV
+detail.no_pass_for_alarm	No overflight is stored for this alert (for example because the aircraft was outside the storage zone).	Zu diesem Alarm ist kein Überflug gespeichert (zum Beispiel, weil das Flugzeug außerhalb der Speicherzone war).	Aucun survol n'est enregistré pour cette alerte (par exemple parce que l'avion était hors de la zone d'enregistrement).	No hay ningún sobrevuelo guardado para esta alerta (por ejemplo, porque el avión estaba fuera de la zona de registro).
+detail.no_pass_given	No overflight specified.	Kein Überflug angegeben.	Aucun survol indiqué.	No se ha indicado ningún sobrevuelo.
+detail.not_found	Overflight not found.	Überflug nicht gefunden.	Survol introuvable.	Sobrevuelo no encontrado.
+detail.no_positions	No positions stored.	Keine Positionen gespeichert.	Aucune position enregistrée.	No hay posiciones guardadas.
+detail.no_altitude	No altitude data	Keine Höhendaten	Aucune donnée d'altitude	Sin datos de altitud
+detail.track_start	Start	Anfang	Début	Inicio
+detail.track_end	End	Ende	Fin	Fin
+detail.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
+detail.hex	Hex	Hex	Hex	Hex
+detail.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+detail.type	Type	Typ	Type	Tipo
+detail.operator	Operator	Betreiber	Exploitant	Operador
+detail.category	Category	Kategorie	Catégorie	Categoría
+detail.source	Source	Quelle	Source	Fuente
+detail.mission	Mission	Einsatz	Mission	Misión
+detail.first_seen	First contact	Erster Kontakt	Premier contact	Primer contacto
+detail.last_seen	Last contact	Letzter Kontakt	Dernier contact	Último contacto
+detail.in_zone	In the zone	In der Zone	Dans la zone	En la zona
+detail.still_open	still open	noch offen	en cours	aún abierto
+detail.min_dist	Closest distance	Geringste Entfernung	Distance minimale	Distancia mínima
+detail.altitude	Altitude	Flughöhe	Altitude	Altitud
+detail.range	{from} to {to}	{from} bis {to}	{from} à {to}	de {from} a {to}
+detail.squawk	Squawk	Squawk	Squawk	Squawk
+detail.emergency	Emergency	Notfall	Urgence	Emergencia
+detail.positions	Positions	Positionen	Positions	Posiciones
+detail.now_altitude	Altitude {value}	Flughöhe {value}	Altitude {value}	Altitud {value}
+detail.now_distance	Distance {value}	Entf. {value}	Distance {value}	Distancia {value}
+detail.now_speed	Speed {value}	Geschw. {value}	Vitesse {value}	Velocidad {value}
+detail.now_vrate	Vertical rate {value}	Steigrate {value}	Taux de montée {value}	Velocidad vertical {value}
+detail.now_squawk	Squawk {value}	Squawk {value}	Squawk {value}	Squawk {value}
+
+# Alert log page
+alarms.title	Alert log	Alarmprotokoll	Journal des alertes	Registro de alertas
+alarms.col.aircraft	Aircraft	Flugzeug	Avion	Avión
+alarms.empty	No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.	Noch keine Alarme. Sobald ein Flugzeug eine Regel auslöst (oder ein Systemalarm fällig ist), erscheint hier jeder Versandversuch.	Aucune alerte pour l'instant. Dès qu'un avion déclenche une règle (ou qu'une alerte système est due), chaque tentative d'envoi apparaît ici.	Aún no hay alertas. En cuanto un avión active una regla (o toque una alerta del sistema), aquí aparecerá cada intento de envío.
+alarms.unreachable	Alert log not reachable.	Alarmprotokoll nicht erreichbar.	Journal des alertes inaccessible.	Registro de alertas no accesible.
+
+# Statistics page
+stats.per_day	Overflights per day	Überflüge pro Tag	Survols par jour	Sobrevuelos por día
+stats.per_hour	Overflights per hour (time of first contact, Europe/Berlin)	Überflüge pro Stunde (Uhrzeit des ersten Kontakts, Europe/Berlin)	Survols par heure (heure du premier contact, Europe/Berlin)	Sobrevuelos por hora (hora del primer contacto, Europe/Berlin)
+stats.hour_range	{h}:00–{h}:59	{h}:00–{h}:59 Uhr	{h}:00–{h}:59	{h}:00–{h}:59
+stats.lowest	Lowest overflights	Tiefste Überflüge	Survols les plus bas	Sobrevuelos más bajos
+stats.top_types	Most frequent aircraft types	Häufigste Flugzeugtypen	Types d'avion les plus fréquents	Tipos de avión más frecuentes
+stats.top_operators	Most frequent operators	Häufigste Betreiber	Exploitants les plus fréquents	Operadores más frecuentes
+stats.note	Type and operator are only known with an aircraft database.	Typ und Betreiber sind erst mit einer Flugzeugdatenbank bekannt.	Le type et l'exploitant ne sont connus qu'avec une base de données des avions.	El tipo y el operador solo se conocen con una base de datos de aviones.
+stats.tile.passes.one	Overflights in {n} day	Überflüge in {n} Tag	Survols en {n} jour	Sobrevuelos en {n} día
+stats.tile.passes.other	Overflights in {n} days	Überflüge in {n} Tagen	Survols en {n} jours	Sobrevuelos en {n} días
+stats.tile.per_day	per day on average	pro Tag im Schnitt	par jour en moyenne	por día de media
+stats.tile.with_alarm	with alert	mit Alarm	avec alerte	con alerta
+stats.tile.emergency	with emergency squawk	mit Notfall-Squawk	avec squawk d'urgence	con squawk de emergencia
+stats.tile.missions	Missions	Einsätze	Missions	Misiones
+stats.tile.missions_split	military {mil} · government {gov}	davon Militär {mil} · Behörde {gov}	dont militaire {mil} · État {gov}	militar {mil} · gobierno {gov}
+stats.no_passes	No overflights yet.	Noch keine Überflüge.	Aucun survol pour l'instant.	Aún no hay sobrevuelos.
+stats.no_data	No data.	Keine Daten.	Aucune donnée.	Sin datos.
+stats.db_unreachable	Database not reachable.	Datenbank nicht erreichbar.	Base de données inaccessible.	Base de datos no accesible.
+
+# Status page
+status.service	Service	Dienst	Service	Servicio
+status.version	Version	Version	Version	Versión
+status.uptime	Uptime	Laufzeit	Durée de fonctionnement	Tiempo en marcha
+status.dur.days	{n} d	{n} Tg	{n} j	{n} d
+status.dur.hours	{n} h	{n} Std	{n} h	{n} h
+status.dur.minutes	{n} min	{n} Min	{n} min	{n} min
+status.memory	Memory (runtime total)	Speicher (Laufzeit gesamt)	Mémoire (total de l'environnement d'exécution)	Memoria (total del entorno de ejecución)
+status.memory_value	{total}, of which heap {heap}	{total}, davon Heap {heap}	{total}, dont tas {heap}	{total}, de los cuales heap {heap}
+status.state	State	Zustand	État	Estado
+status.online	Online	Online	En ligne	En línea
+status.offline	Offline	Offline	Hors ligne	Sin conexión
+status.address	Address	Adresse	Adresse	Dirección
+status.msg_rate	Messages/s	Nachrichten/s	Messages/s	Mensajes/s
+status.aircraft	Aircraft	Flugzeuge	Avions	Aviones
+status.aircraft_value	{total} ({pos} with position)	{total} ({pos} mit Position)	{total} ({pos} avec position)	{total} ({pos} con posición)
+status.polls	Polls / failures	Abfragen / Fehler	Interrogations / échecs	Consultas / fallos
+status.last_error	Last error	Letzter Fehler	Dernière erreur	Último error
+status.clock_skew	Clock offset to receiver	Zeitabweichung Pi	Décalage d'horloge du récepteur	Desfase de reloj del receptor
+status.unreachable	Not reachable	Nicht erreichbar	Inaccessible	No accesible
+status.path	Path	Pfad	Chemin	Ruta
+status.next_write	Next write	Nächstes Schreiben	Prochaine écriture	Próxima escritura
+status.buffered	Buffered (positions)	Im Puffer (Positionen)	En tampon (positions)	En búfer (posiciones)
+status.dropped	Dropped (buffer full)	Verworfen (Puffer voll)	Rejetées (tampon plein)	Descartadas (búfer lleno)
+status.no_db	No database connected	Keine Datenbank angebunden	Aucune base de données connectée	No hay base de datos conectada
+status.db_size	Database size	Größe der Datenbank	Taille de la base	Tamaño de la base de datos
+status.partition	Partition	Partition	Partition	Partición
+status.free_space	Free space	Freier Platz	Espace libre	Espacio libre
+status.free_value	{free} of {total}	{free} von {total}	{free} sur {total}	{free} de {total}
+status.acdb_error_since	Receiver database unreachable since {time}: {error}	Datenbank des Empfängers nicht erreichbar seit {time}: {error}	Base de données du récepteur inaccessible depuis {time} : {error}	Base de datos del receptor no accesible desde las {time}: {error}
+status.events	Recent system events	Letzte Systemereignisse	Derniers événements système	Últimos eventos del sistema
+status.no_events	No events stored.	Keine Ereignisse gespeichert.	Aucun événement enregistré.	No hay eventos guardados.
+status.events_error	Events cannot be read: {error}	Ereignisse nicht lesbar: {error}	Événements illisibles : {error}	No se pueden leer los eventos: {error}
+status.level	Level	Stufe	Niveau	Nivel
+status.event	Event	Ereignis	Événement	Evento
+status.level.error	Error	Fehler	Erreur	Error
+status.level.warn	Warning	Warnung	Avertissement	Aviso
+status.level.info	Info	Info	Info	Info
+
+# Go: number and date formats (Go time layouts)
+fmt.decimal	.	,	,	,
+fmt.datetime	02/01/2006 15:04:05	02.01.2006 15:04:05	02/01/2006 15:04:05	02/01/2006 15:04:05
+fmt.datetime_short	02/01 15:04:05	02.01. 15:04:05	02/01 15:04:05	02/01 15:04:05
+
+# Alarm mails
+mail.subject	ADS-B alert: {name} – {alt}, {dist}	ADS-B Alarm: {name} – {alt}, {dist}	Alerte ADS-B : {name} – {alt}, {dist}	Alerta ADS-B: {name} – {alt}, {dist}
+mail.compass	N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW	N NNO NO ONO O OSO SO SSO S SSW SW WSW W WNW NW NNW	N NNE NE ENE E ESE SE SSE S SSO SO OSO O ONO NO NNO	N NNE NE ENE E ESE SE SSE S SSO SO OSO O ONO NO NNO
+mail.unknown	unknown	unbekannt	inconnu	desconocido
+mail.rule	Rule	Regel	Règle	Regla
+mail.time	Time	Zeit	Heure	Hora
+mail.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
+mail.hex	Hex	Hex	Hex	Hex
+mail.reg_type	Registration/type	Kennzeichen/Typ	Immatriculation/type	Matrícula/tipo
+mail.altitude	Altitude	Flughöhe	Altitude	Altitud
+mail.distance	Distance	Entfernung	Distance	Distancia
+mail.bearing	Direction	Richtung	Direction	Dirección
+mail.bearing_value	{dir} ({deg}°) from home	{dir} ({deg}°) vom Haus	{dir} ({deg}°) depuis le domicile	{dir} ({deg}°) desde casa
+mail.speed	Speed	Geschwindigkeit	Vitesse	Velocidad
+mail.vrate	Vertical rate	Steigrate	Taux de montée	Velocidad vertical
+mail.climbing	Climbing {value}	Steigen {value}	Montée {value}	Ascenso {value}
+mail.descending	Descending {value}	Sinken {value}	Descente {value}	Descenso {value}
+mail.squawk	Squawk	Squawk	Squawk	Squawk
+mail.detail_link	Details page: {url}	Detailseite: {url}	Page de détail : {url}	Página de detalles: {url}
+mail.map_link	Map: {url}	Karte: {url}	Carte : {url}	Mapa: {url}
+
+# Summary mail after the hourly limit
+mail.summary.subject.one	ADS-B alert: {n} more alert suppressed	ADS-B Alarm: {n} weiterer Alarm unterdrückt	Alerte ADS-B : {n} autre alerte supprimée	Alerta ADS-B: {n} alerta más suprimida
+mail.summary.subject.other	ADS-B alert: {n} more alerts suppressed	ADS-B Alarm: {n} weitere Alarme unterdrückt	Alerte ADS-B : {n} autres alertes supprimées	Alerta ADS-B: {n} alertas más suprimidas
+mail.summary.intro.one	Because of the limit of {max} mails per hour, {n} alert was not sent individually:	Wegen der Begrenzung auf {max} Mails pro Stunde wurde {n} Alarm nicht einzeln gesendet:	En raison de la limite de {max} e-mails par heure, {n} alerte n'a pas été envoyée séparément :	Debido al límite de {max} correos por hora, {n} alerta no se ha enviado por separado:
+mail.summary.intro.other	Because of the limit of {max} mails per hour, {n} alerts were not sent individually:	Wegen der Begrenzung auf {max} Mails pro Stunde wurden {n} Alarme nicht einzeln gesendet:	En raison de la limite de {max} e-mails par heure, {n} alertes n'ont pas été envoyées séparément :	Debido al límite de {max} correos por hora, {n} alertas no se han enviado por separado:
+mail.summary.line	{time}  {name}  (rule: {rule})	{time}  {name}  (Regel: {rule})	{time}  {name}  (règle : {rule})	{time}  {name}  (regla: {rule})
+
+# System mails
+mail.offline.subject	ADS-B system: receiver offline	ADS-B System: Empfänger offline	Système ADS-B : récepteur hors ligne	Sistema ADS-B: receptor sin conexión
+mail.offline.body	The ADS-B receiver ({url}) has not delivered any data since {time}.	Der ADS-B-Empfänger ({url}) liefert seit {time} keine Daten mehr.	Le récepteur ADS-B ({url}) ne fournit plus de données depuis le {time}.	El receptor ADS-B ({url}) no entrega datos desde el {time}.
+mail.offline.last_error	Last error: {error}	Letzter Fehler: {error}	Dernière erreur : {error}	Último error: {error}
+mail.online.subject	ADS-B system: receiver back online	ADS-B System: Empfänger wieder online	Système ADS-B : récepteur de nouveau en ligne	Sistema ADS-B: receptor de nuevo en línea
+mail.online.body	The ADS-B receiver ({url}) is delivering data again ({time}).	Der ADS-B-Empfänger ({url}) liefert wieder Daten ({time}).	Le récepteur ADS-B ({url}) fournit de nouveau des données ({time}).	El receptor ADS-B ({url}) vuelve a entregar datos ({time}).
+mail.db_down.subject	ADS-B system: database not reachable	ADS-B System: Datenbank nicht erreichbar	Système ADS-B : base de données inaccessible	Sistema ADS-B: base de datos no accesible
+mail.db_down.body	The database has not been reachable since {time} (for example because a drive is not mounted).	Die Datenbank ist seit {time} nicht erreichbar (z. B. Laufwerk nicht eingehängt).	La base de données est inaccessible depuis le {time} (par exemple parce qu'un disque n'est pas monté).	La base de datos no está accesible desde el {time} (por ejemplo, porque una unidad no está montada).
+mail.db_down.error	Error: {error}	Fehler: {error}	Erreur : {error}	Error: {error}
+mail.db_down.buffer	The service keeps running and buffers up to {max} positions in memory; after that the oldest ones are dropped.	Der Dienst läuft weiter und puffert bis zu {max} Positionen im Speicher; danach werden die ältesten verworfen.	Le service continue de fonctionner et garde jusqu'à {max} positions en mémoire ; au-delà, les plus anciennes sont rejetées.	El servicio sigue funcionando y guarda en memoria hasta {max} posiciones; después se descartan las más antiguas.
+mail.db_up.subject	ADS-B system: database reachable again	ADS-B System: Datenbank wieder erreichbar	Système ADS-B : base de données de nouveau accessible	Sistema ADS-B: base de datos de nuevo accesible
+mail.db_up.body	The database is reachable again ({time}). Buffered positions are now being written.	Die Datenbank ist wieder erreichbar ({time}). Gepufferte Positionen werden nachgeschrieben.	La base de données est de nouveau accessible ({time}). Les positions en mémoire sont en cours d'écriture.	La base de datos vuelve a estar accesible ({time}). Las posiciones en búfer se están escribiendo.
+
+# Test mail
+mail.test.subject	ADSBWatch test mail	ADSBWatch Testmail	ADSBWatch – e-mail de test	ADSBWatch – correo de prueba
+mail.test.body	This is a test mail from ADSBWatch.\n\nIf you can read it, sending mail works.\nSent: {time}	Dies ist eine Testmail von ADSBWatch.\n\nKommt sie an, funktioniert der Mailversand.\nGesendet: {time}	Ceci est un e-mail de test d'ADSBWatch.\n\nSi vous pouvez le lire, l'envoi des e-mails fonctionne.\nEnvoyé : {time}	Este es un correo de prueba de ADSBWatch.\n\nSi llega, el envío de correo funciona.\nEnviado: {time}
+
+# Alert log: rule column for entries without an alert rule (old German values are translated too)
+alarms.rule.digest	Digest mail	Sammelmail	E-mail récapitulatif	Correo resumen
+alarms.rule.system	System	System	Système	Sistema
+
+# Mission reasons (codes stored with each overflight, value after ":")
+mission.reason.piaware_mil	PiAware: military	PiAware: militärisch	PiAware : militaire	PiAware: militar
+mission.reason.registration	registration	Kennzeichen	immatriculation	matrícula
+mission.reason.callsign	callsign {value}	Rufzeichen {value}	indicatif {value}	indicativo {value}
+mission.reason.operator	operator	Betreiber	exploitant	operador
+mission.reason.hexblock	hex range {value}	Hex-Bereich {value}	plage hex {value}	rango hex {value}
+mission.reason.piaware_interesting	PiAware: interesting	PiAware: interessant	PiAware : intéressant	PiAware: interesante
+mission.reason.squawk_0020	squawk 0020	Squawk 0020	squawk 0020	squawk 0020
+mission.reason.helicopter	helicopter	Hubschrauber	hélicoptère	helicóptero
+
+# Server errors: settings check
+err.cfg.language	Language: allowed are en, de, fr and es.	Sprache: erlaubt sind en, de, fr und es.	Langue : valeurs autorisées en, de, fr et es.	Idioma: se admiten en, de, fr y es.
+err.cfg.units	Units: allowed are metric, imperial and aviation.	Einheiten: erlaubt sind metric, imperial und aviation.	Unités : valeurs autorisées metric, imperial et aviation.	Unidades: se admiten metric, imperial y aviation.
+err.cfg.receiver_url	Receiver URL: please enter an address like http://192.168.1.10:8080/data/aircraft.json.	Empfänger-URL: bitte eine Adresse wie http://192.168.1.10:8080/data/aircraft.json angeben.	URL du récepteur : indiquez une adresse comme http://192.168.1.10:8080/data/aircraft.json.	URL del receptor: indicar una dirección como http://192.168.1.10:8080/data/aircraft.json.
+err.cfg.interval	Polling interval: allowed are 0.2 to 60 seconds.	Abfrageintervall: erlaubt sind 0,2 bis 60 Sekunden.	Intervalle d'interrogation : de 0,2 à 60 secondes.	Intervalo de consulta: de 0,2 a 60 segundos.
+err.cfg.offline	“Receiver offline after”: allowed are 1 to 1440 minutes.	„Empfänger offline nach“: erlaubt sind 1 bis 1440 Minuten.	« Récepteur hors ligne après » : de 1 à 1440 minutes.	«Receptor sin conexión tras»: de 1 a 1440 minutos.
+err.cfg.house_both	Home: latitude and longitude must both be given.	Haus: Breite und Länge müssen beide angegeben werden.	Domicile : la latitude et la longitude doivent être indiquées toutes les deux.	Casa: hay que indicar tanto la latitud como la longitud.
+err.cfg.house_lat	Home: latitude must be between -90 and 90.	Haus: Breite muss zwischen -90 und 90 liegen.	Domicile : la latitude doit être comprise entre -90 et 90.	Casa: la latitud debe estar entre -90 y 90.
+err.cfg.house_lon	Home: longitude must be between -180 and 180.	Haus: Länge muss zwischen -180 und 180 liegen.	Domicile : la longitude doit être comprise entre -180 et 180.	Casa: la longitud debe estar entre -180 y 180.
+err.cfg.house_elevation	Home elevation: please enter a value between -500 and 9000 m.	Haushöhe: bitte einen Wert zwischen -500 und 9000 m angeben.	Altitude du domicile : indiquez une valeur entre -500 et 9000 m.	Altitud de la casa: indicar un valor entre -500 y 9000 m.
+err.cfg.zone_radius	Storage zone: radius must be between 0.1 and 200 km.	Speicherzone: Radius muss zwischen 0,1 und 200 km liegen.	Zone d'enregistrement : le rayon doit être compris entre 0,1 et 200 km.	Zona de registro: el radio debe estar entre 0,1 y 200 km.
+err.cfg.zone_height	Storage zone: “Altitude from” must be lower than “Altitude to”.	Speicherzone: „Flughöhe von“ muss kleiner als „Flughöhe bis“ sein.	Zone d'enregistrement : « Altitude de » doit être inférieure à « Altitude à ».	Zona de registro: «Altitud desde» debe ser menor que «Altitud hasta».
+err.cfg.web_port	Web port: allowed are 1024 to 65535.	Web-Port: erlaubt sind 1024 bis 65535.	Port web : de 1024 à 65535.	Puerto web: de 1024 a 65535.
+err.cfg.db_abs	Database: the path must start with / (full path to the file, e.g. /Volumes/Data/adsbwatch.db or /mnt/data/adsbwatch.db).	Datenbank: Der Pfad muss mit / beginnen (vollständiger Pfad zur Datei, z. B. /Volumes/Daten/adsbwatch.db bzw. /mnt/daten/adsbwatch.db).	Base de données : le chemin doit commencer par / (chemin complet du fichier, p. ex. /Volumes/Donnees/adsbwatch.db ou /mnt/donnees/adsbwatch.db).	Base de datos: la ruta debe empezar por / (ruta completa del archivo, p. ej. /Volumes/Datos/adsbwatch.db o /mnt/datos/adsbwatch.db).
+err.cfg.db_invalid	Database: the path is invalid.	Datenbank: Der Pfad ist ungültig.	Base de données : le chemin n'est pas valide.	Base de datos: la ruta no es válida.
+err.cfg.db_dir	Database: the path must be a file, not a folder.	Datenbank: Der Pfad muss eine Datei sein, kein Ordner.	Base de données : le chemin doit désigner un fichier, pas un dossier.	Base de datos: la ruta debe ser un archivo, no una carpeta.
+err.cfg.retention	Database: track retention 0 (unlimited) to 600 months.	Datenbank: Aufbewahrung der Spuren: 0 (unbegrenzt) bis 600 Monate.	Base de données : conservation des traces de 0 (illimitée) à 600 mois.	Base de datos: conservación de trazas de 0 (ilimitada) a 600 meses.
+
+# Server errors: alert rules ({rule} is err.rule.number or err.rule.named)
+err.rule.number	Alert rule {n}	Alarmregel {n}	Règle d'alerte {n}	Regla de alerta {n}
+err.rule.named	Alert rule “{name}”	Alarmregel „{name}“	Règle d'alerte « {name} »	Regla de alerta «{name}»
+err.rule.name_missing	{rule}: please enter a name.	{rule}: bitte einen Namen angeben.	{rule} : indiquez un nom.	{rule}: falta el nombre.
+err.rule.name_twice	{rule}: the name is used more than once.	{rule}: der Name kommt mehrfach vor.	{rule} : ce nom est utilisé plusieurs fois.	{rule}: el nombre aparece más de una vez.
+err.rule.radius	{rule}: radius must be between 0.1 and 400 km.	{rule}: Radius muss zwischen 0,1 und 400 km liegen.	{rule} : le rayon doit être compris entre 0,1 et 400 km.	{rule}: el radio debe estar entre 0,1 y 400 km.
+err.rule.height	{rule}: “Altitude from” must be lower than “Altitude to”.	{rule}: „Flughöhe von“ muss kleiner als „Flughöhe bis“ sein.	{rule} : « Altitude de » doit être inférieure à « Altitude à ».	{rule}: «Altitud desde» debe ser menor que «Altitud hasta».
+err.rule.category	{rule}: category must look like A7 (letter A–D, digit 0–7).	{rule}: Kategorie muss wie A7 aussehen (Buchstabe A–D, Ziffer 0–7).	{rule} : la catégorie doit avoir la forme A7 (lettre A–D, chiffre 0–7).	{rule}: la categoría debe tener la forma A7 (letra A–D, cifra 0–7).
+err.rule.hex	{rule}: “{hex}” is not a valid hex code (6 characters, 0–9 and a–f).	{rule}: „{hex}“ ist kein gültiger Hex-Code (6 Zeichen, 0–9 und a–f).	{rule} : « {hex} » n'est pas un code hex valide (6 caractères, 0–9 et a–f).	{rule}: «{hex}» no es un código hex válido (6 caracteres, 0–9 y a–f).
+err.rule.callsign	{rule}: the callsign pattern may have at most 8 characters.	{rule}: Rufzeichen-Muster darf höchstens 8 Zeichen haben.	{rule} : le motif d'indicatif ne doit pas dépasser 8 caractères.	{rule}: el patrón de indicativo admite como máximo 8 caracteres.
+err.rule.lockout	{rule}: lockout time must be between 0 and 1440 minutes.	{rule}: Sperrzeit muss zwischen 0 und 1440 Minuten liegen.	{rule} : le délai de blocage doit être compris entre 0 et 1440 minutes.	{rule}: el tiempo de bloqueo debe estar entre 0 y 1440 minutos.
+
+# Server errors: mail settings
+err.mail.preset	Mail: preset must be web.de, gmx or custom.	Mail: Vorlage muss web.de, gmx oder custom sein.	E-mail : le modèle doit être web.de, gmx ou custom.	Correo: la plantilla debe ser web.de, gmx o custom.
+err.mail.server	Mail: please enter an SMTP server like smtp.web.de.	Mail: bitte einen SMTP-Server wie smtp.web.de angeben.	E-mail : indiquez un serveur SMTP comme smtp.web.de.	Correo: indicar un servidor SMTP como smtp.web.de.
+err.mail.port	Mail: port must be between 1 and 65535.	Mail: Port muss zwischen 1 und 65535 liegen.	E-mail : le port doit être compris entre 1 et 65535.	Correo: el puerto debe estar entre 1 y 65535.
+err.mail.security	Mail: security must be none, starttls or tls.	Mail: Sicherheit muss none, starttls oder tls sein.	E-mail : la sécurité doit être none, starttls ou tls.	Correo: la seguridad debe ser none, starttls o tls.
+err.mail.from	Mail: the sender is not a valid address.	Mail: Absender ist keine gültige Adresse.	E-mail : l'expéditeur n'est pas une adresse valide.	Correo: el remitente no es una dirección válida.
+err.mail.recipient	Mail: recipient “{address}” is not a valid address.	Mail: Empfänger „{address}“ ist keine gültige Adresse.	E-mail : le destinataire « {address} » n'est pas une adresse valide.	Correo: el destinatario «{address}» no es una dirección válida.
+err.mail.max_per_hour	Mail: allowed are 1 to 1000 mails per hour.	Mail: erlaubt sind 1 bis 1000 Mails pro Stunde.	E-mail : de 1 à 1000 e-mails par heure.	Correo: de 1 a 1000 correos por hora.
+err.mail.password	Mail: the password may have at most 200 characters and no line breaks.	Mail: Das Passwort darf höchstens 200 Zeichen und keine Zeilenumbrüche enthalten.	E-mail : le mot de passe ne doit pas dépasser 200 caractères ni contenir de saut de ligne.	Correo: la contraseña admite como máximo 200 caracteres y ningún salto de línea.
+err.mail.no_sender	no sender entered	kein Absender eingetragen	aucun expéditeur indiqué	no se ha indicado ningún remitente
+err.mailtest.no_recipient	Please enter at least one recipient and save.	Bitte mindestens einen Empfänger eintragen und speichern.	Indiquez au moins un destinataire et enregistrez.	Hay que indicar al menos un destinatario y guardar.
+err.mailtest.no_sender	Please enter a sender (or use the mail address as user name) and save.	Bitte einen Absender eintragen (oder als Benutzer die Mailadresse verwenden) und speichern.	Indiquez un expéditeur (ou utilisez l'adresse e-mail comme identifiant) et enregistrez.	Hay que indicar un remitente (o usar la dirección de correo como usuario) y guardar.
+err.mailtest.wait	Please wait a moment, the last test mail was sent just now.	Bitte kurz warten, die letzte Testmail wurde eben erst gesendet.	Patientez un instant, le dernier e-mail de test vient d'être envoyé.	Hay que esperar un momento: el último correo de prueba se acaba de enviar.
+
+# Server errors: sending mail
+err.smtp.no_recipient	No recipient entered.	Kein Empfänger eingetragen.	Aucun destinataire indiqué.	No se ha indicado ningún destinatario.
+err.smtp.bad_from	The sender address is invalid.	Absenderadresse ist ungültig.	L'adresse de l'expéditeur n'est pas valide.	La dirección del remitente no es válida.
+err.smtp.bad_recipient	Recipient address “{address}” is invalid.	Empfängeradresse „{address}“ ist ungültig.	L'adresse du destinataire « {address} » n'est pas valide.	La dirección del destinatario «{address}» no es válida.
+err.smtp.connect	Connection to {server} failed: {error}	Verbindung zu {server} fehlgeschlagen: {error}	Échec de la connexion à {server} : {error}	Error al conectar con {server}: {error}
+err.smtp.not_smtp	Server {server} does not answer like a mail server: {error}	Server {server} antwortet nicht wie ein Mailserver: {error}	Le serveur {server} ne répond pas comme un serveur de messagerie : {error}	El servidor {server} no responde como un servidor de correo: {error}
+err.smtp.no_starttls	The server does not offer STARTTLS. Please check the “Security” setting.	Der Server bietet kein STARTTLS an. Bitte die Einstellung „Sicherheit“ prüfen.	Le serveur ne propose pas STARTTLS. Vérifiez le réglage « Sécurité ».	El servidor no ofrece STARTTLS. Conviene comprobar el ajuste «Seguridad».
+err.smtp.starttls	Encryption (STARTTLS) failed: {error}	Verschlüsselung (STARTTLS) fehlgeschlagen: {error}	Échec du chiffrement (STARTTLS) : {error}	Error de cifrado (STARTTLS): {error}
+err.smtp.from_rejected	Sender rejected: {error}	Absender abgelehnt: {error}	Expéditeur refusé : {error}	Remitente rechazado: {error}
+err.smtp.recipient_rejected	Recipient {address} rejected: {error}	Empfänger {address} abgelehnt: {error}	Destinataire {address} refusé : {error}	Destinatario {address} rechazado: {error}
+err.smtp.send	Sending failed: {error}	Senden fehlgeschlagen: {error}	Échec de l'envoi : {error}	Error al enviar: {error}
+err.smtp.not_accepted	The server did not accept the mail: {error}	Der Server hat die Mail nicht angenommen: {error}	Le serveur n'a pas accepté l'e-mail : {error}	El servidor no ha aceptado el correo: {error}
+err.smtp.auth	Login to the mail server failed ({error}). {hint}	Anmeldung am Mailserver fehlgeschlagen ({error}). {hint}	Échec de la connexion au serveur de messagerie ({error}). {hint}	Error al iniciar sesión en el servidor de correo ({error}). {hint}
+err.smtp.auth_hint	With web.de/GMX, enable external access under POP3/IMAP in the mailbox settings.	Bei web.de/GMX in den Postfach-Einstellungen unter POP3/IMAP den externen Zugriff aktivieren.	Avec web.de/GMX, activez l'accès externe sous POP3/IMAP dans les réglages de la messagerie.	Con web.de/GMX hay que activar el acceso externo en POP3/IMAP en los ajustes del buzón.
+
+# Server errors: web requests
+err.web.bad_input	Invalid input	Ungültige Eingabe	Saisie non valide	Entrada no válida
+err.web.bad_input_detail	Invalid input: {error}	Ungültige Eingabe: {error}	Saisie non valide : {error}	Entrada no válida: {error}
+err.web.no_settings	Settings not available	Einstellungen nicht verfügbar	Réglages non disponibles	Ajustes no disponibles
+err.web.not_available	Not available.	Nicht verfügbar.	Non disponible.	No disponible.
+err.web.save_failed	Saving failed: {error}	Speichern fehlgeschlagen: {error}	Échec de l'enregistrement : {error}	Error al guardar: {error}
+err.web.password_save_failed	Saving the password failed: {error}	Passwort speichern fehlgeschlagen: {error}	Échec de l'enregistrement du mot de passe : {error}	Error al guardar la contraseña: {error}
+err.web.alarms_unreachable	Alert log not reachable	Alarmprotokoll nicht erreichbar	Journal des alertes inaccessible	Registro de alertas no accesible
+err.search.date	Invalid date “{value}” (expected: 2026-11-23 or 2026-11-23T14:30)	Ungültiges Datum „{value}“ (erwartet: 2026-11-23 oder 2026-11-23T14:30)	Date non valide « {value} » (attendu : 2026-11-23 ou 2026-11-23T14:30)	Fecha no válida «{value}» (se espera: 2026-11-23 o 2026-11-23T14:30)
+err.search.number	Invalid number “{value}”	Ungültige Zahl „{value}“	Nombre non valide « {value} »	Número no válido «{value}»
+err.search.no_match	No matching overflight stored	Kein passender Überflug gespeichert	Aucun survol correspondant enregistré	No hay ningún sobrevuelo correspondiente guardado
+err.search.not_found	Overflight not found	Überflug nicht gefunden	Survol introuvable	Sobrevuelo no encontrado
+
+# Server errors: database
+err.db.unreachable	Database not reachable	Datenbank nicht erreichbar	Base de données inaccessible	Base de datos no accesible
+err.db.error	Database error: {error}	Datenbankfehler: {error}	Erreur de base de données : {error}	Error de base de datos: {error}
+err.db.same_path	This is already the current database path.	Das ist bereits der aktuelle Datenbankpfad.	C'est déjà le chemin actuel de la base de données.	Esta ya es la ruta actual de la base de datos.
+err.db.none_there	There is no database there yet.	Dort gibt es noch keine Datenbank.	Il n'y a pas encore de base de données à cet endroit.	Todavía no hay ninguna base de datos ahí.
+err.db.file_exists	There is already a file there. Please choose “Use existing database” or enter another path.	Dort liegt schon eine Datei. Bitte „Vorhandene Datenbank verwenden“ wählen oder einen anderen Pfad eingeben.	Un fichier existe déjà à cet endroit. Choisissez « Utiliser la base existante » ou indiquez un autre chemin.	Ya hay un archivo ahí. Elegir «Usar la base existente» o indicar otra ruta.
+err.db.dir_unavailable	Folder for the database not available: {error}	Ordner für die Datenbank nicht verfügbar: {error}	Dossier de la base de données non disponible : {error}	Carpeta de la base de datos no disponible: {error}
+err.db.unreadable	Database not readable: {error}	Datenbank nicht lesbar: {error}	Base de données illisible : {error}	Base de datos no legible: {error}
+err.db.newer	The database comes from a newer program version (schema {schema}, known: {known}).	Die Datenbank stammt von einer neueren Programmversion (Schema {schema}, bekannt: {known}).	La base de données provient d'une version plus récente du programme (schéma {schema}, connu : {known}).	La base de datos procede de una versión más reciente del programa (esquema {schema}, conocido: {known}).
+err.db.migration	Migration to schema {schema} failed: {error}	Migration auf Schema {schema} fehlgeschlagen: {error}	Échec de la migration vers le schéma {schema} : {error}	Error en la migración al esquema {schema}: {error}
+err.db.path_abs	The path must start with /.	Der Pfad muss mit / beginnen.	Le chemin doit commencer par /.	La ruta debe empezar por /.
+err.db.path_is_dir	The path points to a folder, not a file.	Der Pfad zeigt auf einen Ordner, nicht auf eine Datei.	Le chemin désigne un dossier, pas un fichier.	La ruta apunta a una carpeta, no a un archivo.
+err.db.dir_missing	The folder {dir} does not exist (drive not mounted?).	Der Ordner {dir} existiert nicht (Laufwerk nicht eingehängt?).	Le dossier {dir} n'existe pas (disque non monté ?).	La carpeta {dir} no existe (¿unidad no montada?).
+err.db.dir_unreadable	The folder {dir} is not readable: {error}	Der Ordner {dir} ist nicht lesbar: {error}	Le dossier {dir} est illisible : {error}	La carpeta {dir} no es legible: {error}
+err.db.not_a_dir	{dir} is not a folder.	{dir} ist kein Ordner.	{dir} n'est pas un dossier.	{dir} no es una carpeta.
+err.db.dir_not_writable	Writing to the folder {dir} is not allowed: {error}	Im Ordner {dir} darf nicht geschrieben werden: {error}	Écriture interdite dans le dossier {dir} : {error}	No se permite escribir en la carpeta {dir}: {error}
+err.db.dir_unreachable	Folder not reachable (drive not mounted?)	Ordner nicht erreichbar (Laufwerk nicht eingehängt?)	Dossier inaccessible (disque non monté ?)	Carpeta no accesible (¿unidad no montada?)
+err.db.target_exists	The target file already exists.	Die Zieldatei existiert bereits.	Le fichier cible existe déjà.	El archivo de destino ya existe.
+err.db.pending_write	Pending data could not be written: {error}	Ausstehende Daten konnten nicht geschrieben werden: {error}	Les données en attente n'ont pas pu être écrites : {error}	No se han podido escribir los datos pendientes: {error}
+err.db.copy	Copying failed: {error}	Kopieren fehlgeschlagen: {error}	Échec de la copie : {error}	Error al copiar: {error}
+err.db.not_sqlite	Not a readable SQLite database.	Keine lesbare SQLite-Datenbank.	Pas une base SQLite lisible.	No es una base de datos SQLite legible.
+err.db.not_ours	The file is not an ADSBWatch database.	Die Datei ist keine ADSBWatch-Datenbank.	Le fichier n'est pas une base de données ADSBWatch.	El archivo no es una base de datos de ADSBWatch.
+err.db.locked	The database is locked right now.	Die Datenbank ist gerade gesperrt.	La base de données est verrouillée en ce moment.	La base de datos está bloqueada en este momento.
+err.archive.free_space	Free space cannot be determined: {error}	Freier Platz nicht ermittelbar: {error}	Impossible de déterminer l'espace libre : {error}	No se puede determinar el espacio libre: {error}
+err.archive.no_space	Not enough free space for the archive (about {need} MB needed, {free} MB free). Nothing was changed.	Zu wenig freier Platz für das Archiv (nötig etwa {need} MB, frei {free} MB). Es wurde nichts verändert.	Espace libre insuffisant pour l'archive (environ {need} Mo nécessaires, {free} Mo libres). Rien n'a été modifié.	Espacio libre insuficiente para el archivo (se necesitan unos {need} MB, hay {free} MB libres). No se ha cambiado nada.
+err.archive.exists	{name} already exists (please wait a minute).	{name} existiert schon (bitte eine Minute warten).	{name} existe déjà (patientez une minute).	{name} ya existe (esperar un minuto).
+err.archive.rename	Renaming failed: {error}	Umbenennen fehlgeschlagen: {error}	Échec du renommage : {error}	Error al cambiar el nombre: {error}
+err.archive.new_db	The new database could not be created: {error}	Neue Datenbank konnte nicht angelegt werden: {error}	La nouvelle base de données n'a pas pu être créée : {error}	No se ha podido crear la nueva base de datos: {error}
+
+# Server errors: aircraft database
+err.acdb.not_available	Aircraft database not available.	Flugzeugdatenbank nicht verfügbar.	Base de données des avions non disponible.	Base de datos de aviones no disponible.
+err.acdb.not_open	Aircraft database not open	Flugzeugdatenbank nicht geöffnet	Base de données des avions non ouverte	Base de datos de aviones no abierta
+err.acdb.http	PiAware database: HTTP {code}	PiAware-Datenbank: HTTP {code}	Base de données PiAware : HTTP {code}	Base de datos de PiAware: HTTP {code}
+err.acdb.file	PiAware database {file}: {error}	PiAware-Datenbank {file}: {error}	Base de données PiAware {file} : {error}	Base de datos de PiAware {file}: {error}
+err.acdb.types	PiAware type file: {error}	PiAware-Typendatei: {error}	Fichier des types PiAware : {error}	Archivo de tipos de PiAware: {error}
+err.acdb.newer	Aircraft database {path} comes from a newer version	Flugzeugdatenbank {path} stammt von einer neueren Version	La base de données des avions {path} provient d'une version plus récente	La base de datos de aviones {path} procede de una versión más reciente
+err.acdb.copy	Aircraft database could not be copied to {path}: {error}	Flugzeugdatenbank konnte nicht nach {path} kopiert werden: {error}	La base de données des avions n'a pas pu être copiée vers {path} : {error}	No se ha podido copiar la base de datos de aviones a {path}: {error}
+
+# System events (status page); stored language-neutral, translated when shown
+event.db_opened	Database opened: {path}	Datenbank geöffnet: {path}	Base de données ouverte : {path}	Base de datos abierta: {path}
+event.db_path_changed	Database path changed to {path}	Datenbankpfad geändert auf {path}	Chemin de la base de données changé en {path}	Ruta de la base de datos cambiada a {path}
+event.db_back	Database reachable again, {n} positions written afterwards	Datenbank wieder erreichbar, {n} Positionen nachgeschrieben	Base de données de nouveau accessible, {n} positions écrites après coup	Base de datos accesible de nuevo, {n} posiciones escritas con retraso
+event.db_unreachable	Database not reachable: {error}	Datenbank nicht erreichbar: {error}	Base de données inaccessible : {error}	Base de datos no accesible: {error}
+event.buffer_full	Buffer full: {n} oldest positions discarded	Puffer voll: {n} älteste Positionen verworfen	Mémoire tampon pleine : {n} positions les plus anciennes supprimées	Búfer lleno: {n} posiciones más antiguas descartadas
+event.vacuumed	Database compacted ({percent} % free)	Datenbank verkleinert ({percent} % frei)	Base de données compactée ({percent} % libre)	Base de datos compactada ({percent} % libre)
+event.maintenance	Maintenance finished: {n} positions deleted	Wartung abgeschlossen: {n} Positionen gelöscht	Maintenance terminée : {n} positions supprimées	Mantenimiento terminado: {n} posiciones eliminadas
+event.maintenance_vacuum	Maintenance finished: {n} positions deleted, database compacted	Wartung abgeschlossen: {n} Positionen gelöscht, Datenbank verkleinert	Maintenance terminée : {n} positions supprimées, base de données compactée	Mantenimiento terminado: {n} posiciones eliminadas, base de datos compactada
+event.mission_reevaluated	Mission re-evaluated for {n} overflights ({changed} changed, detection version {version})	Einsatz für {n} Überflüge neu bewertet ({changed} geändert, Erkennung Version {version})	Mission réévaluée pour {n} survols ({changed} modifiés, version de détection {version})	Misión reevaluada para {n} sobrevuelos ({changed} cambiados, versión de detección {version})
+event.alarmlog_imported	Old alert log imported: {n} entries	Altes Alarmprotokoll übernommen: {n} Einträge	Ancien journal des alertes importé : {n} entrées	Registro de alertas antiguo importado: {n} entradas
+event.archive_started	New database started, the previous one is being archived: {name}	Neue Datenbank begonnen, bisherige wird archiviert: {name}	Nouvelle base de données commencée, la précédente est en cours d'archivage : {name}	Nueva base de datos iniciada, la anterior se está archivando: {name}
+event.archive_failed	Archiving failed, {name} is kept: {error}	Archivieren fehlgeschlagen, {name} bleibt erhalten: {error}	Échec de l'archivage, {name} est conservé : {error}	Error al archivar, se conserva {name}: {error}
+event.archive_done	Archive finished: {name}	Archiv fertig: {name}	Archive terminée : {name}	Archivo terminado: {name}

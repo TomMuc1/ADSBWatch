@@ -1,0 +1,302 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/alarm"
+	"adsbwatch/internal/config"
+	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/logx"
+	"adsbwatch/internal/poller"
+	"adsbwatch/internal/record"
+	"adsbwatch/internal/safe"
+	"adsbwatch/internal/store"
+	"adsbwatch/internal/tracker"
+	"adsbwatch/internal/web"
+	"adsbwatch/internal/zone"
+)
+
+// cmdServe runs poller, tracker and the web server.
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	url := fs.String("url", defaultURL, "URL of aircraft.json (overrides the setting)")
+	cfgDir := fs.String("config-dir", "", "folder containing config.json (default: the user's settings folder)")
+	replay := fs.String("replay", "", "replay a recording (.ndjson) instead of polling the receiver")
+	port := fs.Int("port", 8090, "web port (overrides the setting)")
+	logDir := fs.String("log-dir", "", "folder for log files (default: the user's log folder)")
+	logLevel := fs.String("log-level", "info", "log level: info or debug")
+	fs.Parse(args)
+	ld := *logDir
+	if ld == "" {
+		d, err := logx.DefaultDir()
+		if err != nil {
+			return err
+		}
+		ld = d
+	}
+	closeLog, err := logx.Setup(ld, *logLevel)
+	if err != nil {
+		return fmt.Errorf("log: %w", err)
+	}
+	defer closeLog()
+	log.Printf("adsbwatchd %s starting (log: %s, level %s)", version, ld, *logLevel)
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+
+	dir := *cfgDir
+	if dir == "" {
+		d, err := config.DefaultDir()
+		if err != nil {
+			return err
+		}
+		dir = d
+	}
+	cs, err := config.Open(dir)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	cfg := cs.Get()
+	if !given["url"] {
+		*url = cfg.Receiver.URL
+	}
+	if !given["port"] {
+		*port = cfg.Web.Port
+	}
+
+	tr := tracker.New(tracker.Config{})
+	h := func(s *adsb.Snapshot, recv time.Time) { tr.Update(s, recv) }
+	var p *poller.Poller
+	if *replay != "" {
+		f, err := os.Open(*replay)
+		if err != nil {
+			return err
+		}
+		es, err := record.Read(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		p = poller.New(record.NewReplayFetcher(es), h)
+	} else {
+		p = poller.NewHTTP(*url, h)
+		p.SetInterval(time.Duration(cfg.Receiver.IntervalSec * float64(time.Second)))
+		cs.Subscribe(func(old, n config.Config) {
+			if n.Receiver.URL != old.Receiver.URL {
+				p.SetURL(n.Receiver.URL)
+			}
+			if n.Receiver.IntervalSec != old.Receiver.IntervalSec {
+				p.SetInterval(time.Duration(n.Receiver.IntervalSec * float64(time.Second)))
+			}
+		})
+	}
+
+	// In-memory copy of the newest alarms, used while the database is unreachable. The durable
+	// log is the `alarms` table; the old alarmlog.ndjson is imported once by the writer.
+	proto, _ := alarm.OpenProtocol("", 1000)
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
+	if err != nil {
+		return fmt.Errorf("port %d not available: %w", *port, err)
+	}
+	// Aircraft database (aircraft.db next to adsbwatch.db): type/country per hex, looked up at the receiver.
+	ac := acdb.New(func() string { return filepath.Join(filepath.Dir(cs.DBPath()), acdb.FileName) },
+		func() string { return acdb.BaseFromReceiverURL(cs.Get().Receiver.URL) }, store.FlushEvery)
+	if err := ac.Load(); err != nil {
+		log.Printf("aircraft database: %v (polling continues in memory)", err)
+	}
+	ac.Start()
+	// Database writer (SPEC 8): a missing database never stops the service. It opens the
+	// database only after the aircraft database is loaded: opening starts the mission
+	// re-evaluation of old passes, which needs Peek.
+	wr := store.NewWriter(cs.DBPath)
+	wr.Logf = log.Printf
+	wr.Legacy = filepath.Join(dir, "alarmlog.ndjson")
+	wr.Enrich = func(hex string) (string, string, string, string, string) {
+		in := ac.Get(hex)
+		d := in.TypeDesc
+		if d == "" {
+			d = in.ICAODesc
+		}
+		return in.Registration, in.TypeCode, d, in.Operator, in.Flags
+	}
+	wr.Peek = func(hex string) (string, string, string) {
+		in := ac.Peek(hex)
+		return in.Registration, in.Operator, in.Flags
+	}
+	if err := wr.Flush(time.Now()); err != nil {
+		log.Printf("database: %v (the service keeps running and buffers)", err)
+	}
+	machine := zone.New()
+	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
+	srv := &http.Server{
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+			DBRotate: func() (string, error) {
+				info, err := wr.Rotate(time.Now())
+				if err != nil {
+					return "", err
+				}
+				return filepath.Base(info.Archive), nil
+			}, AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr) }, Version: version, Started: time.Now(),
+			InZone: func() int { return int(inZone.Load()) },
+			DBStatus: func() web.DBStatusDTO {
+				st := wr.Status()
+				return web.DBStatusDTO{OK: st.OK, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush)}
+			}}).Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	safe.Go("poller", func() { p.Run(ctx) })
+	eng := alarm.NewEngine(cs)
+	defer eng.Close()
+	if h, err := os.Hostname(); err == nil {
+		eng.BaseURL = fmt.Sprintf("http://%s:%d", h, *port)
+	}
+	eng.Log = func(e alarm.Entry) {
+		proto.Add(e)
+		wr.AddAlarm(store.AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time, Trigger: e.Trigger,
+			Recipients: e.Recipients, Status: e.Status, Attempt: e.Attempt, Error: e.Error})
+		log.Printf("Alarm [%s] %s (%s): %s %s", e.Rule, e.Aircraft, strings.Join(e.Recipients, ","), e.Status, i18n.Unpack(i18n.Default, e.Error))
+	}
+	tickDone := make(chan struct{})
+	go func() {
+		defer close(tickDone)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				safe.Do("tick", func() {
+					all := tr.All()
+					eng.Tick(all, now)
+					for _, a := range all { // fills aircraft.db in the background (shown from K5 on)
+						ac.Get(a.Hex)
+					}
+					if zp, ok := zone.ParamsFrom(cs.Get()); ok {
+						wr.Add(machine.Tick(all, now, zp))
+					}
+					dbs := wr.Status()
+					eng.DBTick(dbs.Failing, dbs.Since, dbs.Error, now)
+					st := p.Status()
+					eng.SystemTick(st.Online, st.OfflineSince, st.LastError, now)
+				})
+			}
+		}
+	}()
+	// Nightly maintenance at 03:30 (SPEC 8): retention, optimize, checkpoint, monthly VACUUM.
+	maintDone := make(chan struct{})
+	go func() {
+		defer close(maintDone)
+		berlin, err := time.LoadLocation("Europe/Berlin")
+		if err != nil {
+			berlin = time.Local
+		}
+		last := store.MaintInitial(time.Now(), berlin)
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				safe.Do("maintenance", func() {
+					if !store.MaintDue(now, last, berlin) {
+						return
+					}
+					res, err := wr.Maintain(now, cs.Get().Database.RetentionMonths)
+					if err == store.ErrNoDB {
+						return // database unreachable: try again next minute
+					}
+					last = now
+					if err != nil {
+						log.Printf("maintenance failed: %v", err)
+					} else {
+						log.Printf("maintenance: %d positions deleted, vacuumed: %v", res.DeletedPositions, res.Vacuumed)
+					}
+				})
+			}
+		}
+	}()
+	flushDone := make(chan struct{})
+	go func() {
+		defer close(flushDone)
+		t := time.NewTicker(store.TickInterval())
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				safe.Do("flush", func() {
+					if err := wr.Tick(now); err != nil {
+						log.Printf("database: %v", err)
+					}
+					if err := ac.Tick(now); err != nil {
+						log.Printf("aircraft database: %v", err)
+					}
+					logx.Debugf("Schreibtakt: %d Positionen gepuffert", wr.Status().Buffered)
+				})
+			}
+		}
+	}()
+	safe.Go("web", func() {
+		if err := srv.Serve(ln); err != http.ErrServerClosed {
+			log.Printf("web server: %v", err)
+		}
+	})
+	log.Printf("ADSBWatch running: http://localhost:%d (settings: %s)", *port, filepath.Join(dir, config.FileName))
+	<-ctx.Done()
+	sctx, c := context.WithTimeout(context.Background(), 3*time.Second)
+	defer c()
+	err = srv.Shutdown(sctx)
+	// Clean shutdown (SPEC 11): end open passes and write the buffer.
+	<-flushDone
+	<-maintDone
+	<-tickDone // the zone machine is single-goroutine: wait before touching it
+	now := time.Now()
+	wr.Add(machine.CloseAll(now))
+	if e := ac.Close(now); e != nil {
+		log.Printf("aircraft database on shutdown: %v", e)
+	}
+	if e := wr.Close(now); e != nil {
+		log.Printf("database on shutdown: %v (%d positions were lost)", e, wr.Status().Buffered)
+	}
+	return err
+}
+
+// listAlarms reads the alarm log from the database as protocol entries.
+func listAlarms(wr *store.Writer) ([]alarm.Entry, error) {
+	recs, err := wr.ListAlarms(1000)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]alarm.Entry, len(recs))
+	for i, r := range recs {
+		out[i] = alarm.Entry{Time: r.TS, Trigger: r.Trigger, PassID: r.PassID, Rule: r.Rule, Aircraft: r.Aircraft, Hex: r.Hex,
+			Recipients: r.Recipients, Status: r.Status, Attempt: r.Attempt, Error: r.Error}
+	}
+	return out, nil
+}
+
+// nextMS converts a time to UTC milliseconds (0 for the zero time).
+func nextMS(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}

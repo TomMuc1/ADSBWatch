@@ -1,0 +1,83 @@
+/* ADSBWatch shared styles: dark "card panel" look (own design, inspired by Klipper web UIs). */
+:root, html[data-theme="dark"] {
+  --page:#121212; --bg:#1e1e1e; --hd:#272727; --inp:#151515; --line:#333; --fg:#e0e0e0; --mut:#9e9e9e;
+  --acc:#d41216; --accfg:#fff; --ok:#4caf50; --warn:#ff9800; --bad:#f44336; --bar:#2196f3;
+  --shadow:0 2px 6px rgba(0,0,0,.45); color-scheme:dark;
+}
+html[data-theme="light"] {
+  --page:#eceff1; --bg:#fff; --hd:#f3f4f6; --inp:#fff; --line:#d9dce1; --fg:#1d1d1f; --mut:#6e6e73;
+  --acc:#d41216; --accfg:#fff; --ok:#1a8f3c; --warn:#b26a00; --bad:#c62828; --bar:#1e88e5;
+  --shadow:0 1px 4px rgba(0,0,0,.18); color-scheme:light;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; font:14px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; background:var(--page); color:var(--fg); }
+a { color:var(--fg); }
+a:hover { color:var(--acc); }
+
+/* top navigation (all pages except the live page, which has it in its side column) */
+/* hidden until i18n.js has put the texts in */
+html.i18n-wait body { visibility:hidden; }
+header.nav, .top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; }
+header.nav { padding:8px 14px; background:var(--bg); border-bottom:1px solid var(--line); box-shadow:var(--shadow); }
+header.nav h1, .top h1 { font-size:16px; margin:0 6px 0 0; letter-spacing:.3px; }
+header.nav a, .top a { text-decoration:none; font-size:13px; color:var(--mut); }
+header.nav a:hover, .top a:hover { color:var(--fg); }
+header.nav > span:not(.sp) { font-size:13px; font-weight:600; border-bottom:2px solid var(--acc); padding-bottom:1px; }
+#themeBtn { padding:2px 8px; font-size:13px; line-height:1.2; }
+
+/* panels ("cards") with a title bar */
+.panel { background:var(--bg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); margin:0 0 12px; overflow:hidden; }
+.panel > h2, .panel > fieldset > legend.ph, .ph { margin:0; padding:7px 12px; background:var(--hd); border-bottom:1px solid var(--line); font-size:13px; font-weight:600; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
+.panel .pb { padding:10px 12px; }
+.panel .ph .sp, .sp { flex:1; }
+
+/* form controls */
+button, select, input, textarea { font:inherit; color:var(--fg); }
+button { padding:4px 12px; border:1px solid var(--line); border-radius:5px; background:var(--hd); cursor:pointer; }
+button:hover { border-color:var(--mut); }
+button:disabled { opacity:.5; cursor:default; }
+button.primary { background:var(--acc); border-color:var(--acc); color:var(--accfg); }
+button.primary:hover { filter:brightness(1.1); }
+input[type=text], input[type=date], input[type=password], input[type=number], input:not([type]), select, textarea {
+  padding:4px 8px; border:1px solid var(--line); border-radius:5px; background:var(--inp); color:var(--fg); }
+input[type=checkbox], input[type=radio] { accent-color:var(--acc); }
+input:focus, select:focus, textarea:focus, button:focus-visible { outline:2px solid var(--acc); outline-offset:0; border-color:var(--acc); }
+input.err, select.err, textarea.err { border-color:var(--bad); }
+input[readonly] { opacity:.65; }
+
+/* tables */
+table { border-collapse:collapse; }
+th { background:var(--hd); font-weight:600; }
+th, td { border-bottom:1px solid var(--line); }
+tbody tr:hover td { background:rgba(128,128,128,.10); }
+
+/* small helpers shared by the pages */
+.ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .mut { color:var(--mut); }
+.dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--mut); margin-right:6px; }
+.dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+main.page { padding:14px; }
+/* K6-7: same 12 px text as the live aircraft table on all other pages */
+.t12 { font-size:12px; }
+
+/* maps: dim the OpenStreetMap tiles only (not markers, rings or controls) */
+html[data-map="dark"] .leaflet-tile { filter:invert(1) hue-rotate(180deg) brightness(.88) contrast(.9) saturate(.8); }
+html[data-map="dark"] .leaflet-container { background:#1a1a1a; }
+html[data-map="dark"] .ac .lbl { color:#f0f0f0 !important; text-shadow:0 0 3px #000,0 0 3px #000,0 0 3px #000 !important; }
+.leaflet-container { font-family:inherit; }
+.leaflet-bar a, .leaflet-bar button, .leaflet-control-layers { background-color:var(--bg) !important; color:var(--fg) !important; border-color:var(--line) !important; }
+.leaflet-bar a:hover { background-color:var(--hd) !important; }
+.leaflet-bar button { padding:3px 8px; border:0; border-radius:0; display:block; width:100%; text-align:left; }
+.leaflet-control-attribution { background:var(--bg) !important; color:var(--mut) !important; }
+.leaflet-control-attribution a { color:var(--mut) !important; }
+.leaflet-tooltip { background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:var(--shadow); }
+.leaflet-tooltip-top:before { border-top-color:var(--line); } .leaflet-tooltip-bottom:before { border-bottom-color:var(--line); }
+.leaflet-tooltip-left:before { border-left-color:var(--line); } .leaflet-tooltip-right:before { border-right-color:var(--line); }
+.legend, #info { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 9px; font-size:12px; box-shadow:var(--shadow); }
+.legend i { display:inline-block; width:12px; height:12px; margin-right:6px; vertical-align:-2px; border-radius:2px; }
+html[data-map="light"] .leaflet-container { background:#ddd; }
+
+/* mission badge (Einsatz): military reddish, government bluish; translucent so it works in both themes */
+.ein { display:inline-block; padding:0 5px; border-radius:3px; cursor:help; }
+.ein.mil { background:rgba(229,57,53,.25); }
+.ein.gov { background:rgba(33,150,243,.25); }

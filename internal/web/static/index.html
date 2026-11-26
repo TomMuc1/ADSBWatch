@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADSBWatch</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<style>
+  html, body { height:100%; }
+  body { display:flex; flex-direction:column; }
+  #banner { display:none; padding:8px 14px; background:var(--bad); color:#fff; }
+  main { flex:1; min-height:0; display:flex; }
+  #map { flex:1; min-width:0; position:relative; }
+  #split { width:6px; cursor:col-resize; background:var(--page); border-left:1px solid var(--line); flex:none; touch-action:none; }
+  #split:hover, #split.drag { background:var(--line); }
+  .side { width:var(--sidew,420px); flex:none; display:flex; flex-direction:column; min-width:0; min-height:0; padding:8px; gap:8px; background:var(--page); }
+  .side .panel { margin:0; }
+  /* smaller type in the side column (K5-5) */
+  .side th, .side td { font-size:12px; padding:3px 8px; }
+  .side .ph, .side .pb, .side .tag, .side input, .side button, .side select, .side label { font-size:12px; }
+  .side .stat td { padding:4px 12px !important; }
+  .top { padding:8px 12px; }
+  .listp { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .listp > .ph button { padding:2px 10px; }
+  body.sidehidden .side, body.sidehidden #split { display:none; }
+  .stat { margin:0; font-size:12px; width:100%; } .stat td { padding:4px 12px !important; }
+  .stat td { border:0; padding:1px 8px 1px 0; } .stat td:first-child { color:var(--mut); width:1%; white-space:nowrap; }
+  #filter { display:none; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+  #filter.open { display:flex; }
+  #colsP { display:none; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
+  #colsP.open { display:flex; }
+  #filter input[type=text] { width:5em; }
+  .wrap { flex:1; min-height:0; overflow:auto; }
+  #sideTog { position:absolute; right:10px; top:10px; z-index:1000; padding:2px 8px; box-shadow:0 1px 5px rgba(0,0,0,.35); }
+  #help { position:fixed; inset:0; z-index:3000; background:rgba(0,0,0,.45); display:none; align-items:center; justify-content:center; }
+  #help.open { display:flex; }
+  #help .box { background:var(--bg); color:var(--fg); max-width:520px; margin:12px; padding:14px 18px; border-radius:8px; box-shadow:0 4px 20px rgba(0,0,0,.5); font-size:13px; }
+  #help h2 { margin:0 0 8px; font-size:15px; }
+  /* map buttons in one horizontal bar at the top (K5-6) */
+  .leaflet-top.leaflet-left { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px; right:70px; padding-left:10px; box-sizing:border-box; }
+  .leaflet-left .leaflet-control { float:none; clear:none; margin:10px 0 0 0; }
+  /* + / − look like the other map buttons (K6-4) */
+  .leaflet-left .leaflet-control-zoom { display:flex; gap:6px; border:0; box-shadow:none; background:none; }
+  .leaflet-left .leaflet-control-zoom a { box-sizing:border-box; width:28px; height:28px; line-height:25px; font-size:18px; text-indent:0; border:1px solid var(--line) !important; border-radius:5px !important; background-color:var(--hd) !important; }
+  .leaflet-left .leaflet-control-zoom a:hover { background-color:var(--line) !important; }
+  .leaflet-left .leaflet-bar button:disabled { opacity:.45; cursor:default; }
+  .leaflet-left .leaflet-bar button { width:auto; white-space:nowrap; }
+  .legend { font-size:10.8px; padding:5px 7px; }
+  .legend i { width:10px; height:10px; margin-right:5px; }
+  .legend h4 { margin:0; font-size:10.8px; cursor:pointer; user-select:none; }
+  @media (max-width:900px) { main { flex-direction:column; } #map { flex:none; height:45vh; } #split, #sideTog { display:none; } .side, body.sidehidden .side { display:flex; width:auto; flex:1; } }
+  .ac { position:relative; width:0; height:0; }
+  .ac svg { position:absolute; left:-12px; top:-12px; width:24px; height:24px; overflow:visible; }
+  .ac.sel svg path[class="cls-2"] { stroke:#ffeb3b; stroke-width:.8px; }
+  #map .ac .lbl { display:none; }
+  #map.lab-all .ac .lbl, #map.lab-sel .ac.sel .lbl { display:block; }
+  .ringlbl { color:#000; font:10px "Helvetica Neue",Helvetica,Arial,sans-serif; white-space:nowrap; text-align:center; pointer-events:none; }
+  html[data-map="dark"] .ringlbl { color:#fff; }
+  .ac .lbl { position:absolute; left:16px; top:-8px; white-space:nowrap; font-size:11px; font-weight:600; color:#111; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; }
+  .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
+  #info { position:absolute; right:10px; bottom:24px; z-index:1000; min-width:230px; max-width:320px; display:none; }
+  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; } #info td { border:0; padding:1px 4px 1px 0; } #info td:first-child { color:#555; }
+  #info .x { float:right; cursor:pointer; padding:0 4px; }
+  tbody tr { cursor:pointer; } tr.sel td { background:rgba(255,215,0,.25); }
+  table { border-collapse:collapse; width:100%; white-space:nowrap; }
+  th, td { padding:4px 10px; text-align:left; border-bottom:1px solid var(--line); }
+  th { position:sticky; top:0; background:var(--hd); cursor:pointer; user-select:none; font-weight:600; }
+  th.num, td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  th .arr { color:var(--mut); font-size:11px; }
+  tr.stale td { color:var(--mut); }
+  tr.inalarm td { background:rgba(255,152,0,.22); }
+  .ac.inalarm svg { filter:drop-shadow(0 0 3px #f57c00) drop-shadow(0 0 5px #f57c00); }
+  tr.emerg td { color:var(--bad); font-weight:700; }
+  .tag { font-size:11px; color:var(--mut); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+</style>
+</head>
+<body>
+<div id="banner"></div>
+<main>
+<div id="map"><div id="info"></div><button id="sideTog" type="button" title="Show/hide side column" data-i18n-title="map.side_toggle">◂ ▸</button></div>
+<div id="split" title="Drag to change the width" data-i18n-title="map.split"></div>
+<aside class="side">
+  <div class="top panel">
+    <h1>ADSBWatch</h1>
+    <a href="search.html" data-i18n="nav.search">Search</a> <a href="alarms.html" data-i18n="nav.alarms">Alerts</a> <a href="stats.html" data-i18n="nav.stats">Statistics</a> <a href="status.html" data-i18n="nav.status">Status</a> <a href="settings.html" data-i18n="nav.settings">Settings</a>
+  </div>
+  <div class="panel">
+    <h2 data-i18n="map.status">Status</h2>
+    <table class="stat">
+      <tr><td data-i18n="map.receiver">Receiver</td><td><span id="dot" class="dot"></span><span id="recv" data-i18n="map.connecting">Connecting …</span></td></tr>
+      <tr><td data-i18n="map.aircraft">Aircraft</td><td><span id="count"></span> · <span id="rate"></span></td></tr>
+      <tr><td data-i18n="map.database">Database</td><td><span id="dbInfo"></span></td></tr>
+    </table>
+  </div>
+  <div class="panel listp">
+    <div class="ph">
+      <span data-i18n="list.title">Aircraft</span>
+      <span id="fInfo" style="color:var(--mut);font-size:12px;font-weight:400"></span>
+      <span class="sp"></span>
+      <button id="cBtn" type="button" data-i18n="list.columns">Columns</button>
+      <button id="fBtn" type="button" data-i18n="list.filter">Filter</button>
+      <button id="helpBtn" type="button" title="Help" data-i18n-title="list.help">?</button>
+    </div>
+    <div id="colsP"></div>
+    <div id="filter">
+      <label><input type="radio" name="fmode" value="all" checked> <span data-i18n="list.filter_all">All</span></label>
+      <label><input type="radio" name="fmode" value="zone"> <span data-i18n="list.filter_zone">Storage zone only</span></label>
+      <label><input type="radio" name="fmode" value="rule"> <span data-i18n="list.filter_rule">Alert rule only:</span></label>
+      <select id="fRule"><option value="" data-i18n="list.no_rules">(no rules)</option></select>
+      <label><span data-i18n="list.filter_radius">Radius</span> <span data-unit="dist">km</span> <input id="fRad" type="text" inputmode="decimal" placeholder="any" data-i18n-placeholder="list.filter_radius_any"></label>
+      <label title="Filter by altitude (as sent by the transponder)" data-i18n-title="list.filter_alt_hint"><span data-i18n="list.filter_alt_from">Altitude from</span> <input id="fFrom" type="text" inputmode="decimal"> <span data-i18n="list.filter_alt_to">to</span> <input id="fTo" type="text" inputmode="decimal"> <span data-unit="alt">m</span></label>
+      <button id="fReset" type="button" data-i18n="common.reset">Reset</button>
+    </div>
+    <div class="wrap">
+      <table>
+        <thead><tr id="head"></tr></thead>
+        <tbody id="body"></tbody>
+      </table>
+    </div>
+  </div>
+</aside>
+</main>
+<div id="help"><div class="box">
+  <h2 data-i18n="map.help.title">Help</h2>
+  <p data-i18n="map.help.altitude">Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your home with the “Set home” button on the map. The “Altitude from/to” filter applies at any distance.</p>
+  <p data-i18n="map.help.colors">Grey = position older than 15 s, red = emergency, orange background = inside an alert zone (red circles).</p>
+  <p data-i18n="map.help.column">The right column can be resized at the divider and shown or hidden with “◂ ▸” on the map.</p>
+  <p data-i18n="map.help.credit">Map © OpenStreetMap contributors.</p>
+  <button id="helpClose" type="button" data-i18n="common.close">Close</button>
+</div></div>
+<script src="vendor/leaflet.js"></script>
+<script src="smoothzoom.js"></script>
+<script src="icons.js"></script>
+<script src="einsatz.js"></script>
+<script>
+"use strict";
+I18N.ready.then(function() {
+function flag(cc) {
+  if (!/^[A-Z]{2}$/.test(cc || "")) return cc || "";
+  return String.fromCodePoint(0x1F1E6 + cc.charCodeAt(0) - 65, 0x1F1E6 + cc.charCodeAt(1) - 65) + " " + cc;
+}
+function vArrow(a) { return a.vrate_ms == null ? "" : a.vrate_ms > 1.524 ? " ▲" : a.vrate_ms < -1.524 ? " ▼" : ""; }   // 300 ft/min
+var COLS = [
+  { k:"country", title:t("list.col.country"), v:function(a){return a.country||"";}, f:function(a){return flag(a.country);} },
+  { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";} },
+  { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
+  { k:"reg", title:t("list.col.registration"), opt:1, v:function(a){return a.reg||"";} },
+  { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
+  { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
+  { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
+  { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : "FL"+String(a.fl).padStart(3,"0");} },
+  { k:"vr", title:t("list.col.vrate", {unit:U.sym("vrate")}), num:1, v:function(a){return a.vrate_ms;}, f:function(a){return a.vrate_ms==null ? "–" : (a.vrate_ms>0?"+":"")+U.num("vrate", a.vrate_ms);} },
+  { k:"gs", title:U.sym("speed"), num:1, v:function(a){return a.gs_kmh;}, f:function(a){return U.num("speed", a.gs_kmh);} },
+  { k:"gskt", title:"kt", num:1, v:function(a){return a.gs_kt;}, f:function(a){return fmt(a.gs_kt,0);} },
+  { k:"dist", title:t("list.col.distance", {unit:U.sym("dist")}), num:1, v:function(a){return a.dist_km;}, f:function(a){return U.num("dist", a.dist_km);} },
+  { k:"brg", title:t("list.col.bearing"), v:function(a){return a.bearing;}, f:function(a){return a.bearing==null ? "–" : compass(a.bearing)+" "+fmt(a.bearing,0)+"°";} },
+  { k:"track", title:t("list.col.heading"), num:1, v:function(a){return a.track;}, f:function(a){return a.track==null ? "–" : fmt(a.track,0)+"°";} },
+  { k:"squawk", title:t("list.col.squawk"), v:function(a){return a.squawk||"";} },
+  { k:"rssi", title:t("list.col.signal"), num:1, v:function(a){return a.rssi;}, f:function(a){return a.rssi==null ? "–" : fmt(a.rssi,1);} },
+  { k:"seen", title:t("list.col.age"), num:1, v:function(a){return a.seen_s;}, f:function(a){return fmt(a.seen_s,0);} },
+  { k:"src", title:t("list.col.source"), v:function(a){return a.source||"";} },
+  { k:"cat", title:t("list.col.category"), v:function(a){return a.category||"";} },
+  { k:"einsatz", title:t("list.col.mission"), v:function(a){return einsatzLabel(a.einsatz);}, node:function(a){return einsatzNode(a.einsatz, a.einsatz_grund);} }
+];
+/* the extra knots column is redundant when speeds are already shown in knots; the saved selection keeps it */
+function offered(c) { return !(c.k === "gskt" && U.sym("speed") === "kt"); }
+var DEF_COLS = ["country","flight","reg","type","einsatz","src","altm","gs","dist"];
+var colSel = (function() {
+  try { var v = JSON.parse(localStorage.getItem("adsbw.cols"));
+    if (Array.isArray(v)) { var cv = +localStorage.getItem("adsbw.colsV") || 0;
+      if (cv < 6 && v.indexOf("src") < 0) v.push("src");
+      if (cv < 7 && v.indexOf("einsatz") < 0) { var ti = v.indexOf("type"); if (ti >= 0) v.splice(ti + 1, 0, "einsatz"); else v.push("einsatz"); }
+      if (cv < 7) localStorage.setItem("adsbw.colsV", "7");
+      var hi = v.indexOf("h"); if (hi >= 0) { if (v.indexOf("altm") < 0) v[hi] = "altm"; else v.splice(hi, 1); }
+    return v.filter(function(k, i){ return COLS.some(function(c){ return c.k===k; }) && v.indexOf(k) === i; }); } } catch (e) {}
+  localStorage.setItem("adsbw.colsV", "7"); return DEF_COLS.slice();
+})();
+var FILT = { mode:"all", rad:null, from:null, to:null }, allData = [];
+function globMatch(p, s) {
+  p = String(p).trim().toUpperCase(); s = String(s || "").trim().toUpperCase();
+  var parts = p.split("*");
+  if (parts.length === 1) return p === s;
+  if (s.indexOf(parts[0]) !== 0) return false;
+  s = s.slice(parts[0].length);
+  for (var i = 1; i < parts.length - 1; i++) { var j = s.indexOf(parts[i]); if (j < 0) return false; s = s.slice(j + parts[i].length); }
+  var last = parts[parts.length - 1];
+  return s.length >= last.length && s.slice(s.length - last.length) === last;
+}
+/* mirrors alarm.Match on the server (without lockout); uses only data from the stream */
+function matchRule(r, a) {
+  if (!a.has_pos || !a.pos_fresh || a.ground || a.alt_m == null || a.dist_km == null) return false;
+  if (a.alt_m < r.height_from_m || a.alt_m > r.height_to_m || a.dist_km > r.radius_km) return false;
+  if (r.category && r.category.toUpperCase() !== String(a.category || "").toUpperCase()) return false;
+  if (r.hex && r.hex.length && r.hex.map(function(x){ return String(x).toLowerCase(); }).indexOf(String(a.hex).toLowerCase()) < 0) return false;
+  if (r.callsign && !globMatch(r.callsign, a.flight)) return false;
+  if (r.emergency_only && !a.emergency) return false;
+  return true;
+}
+function activeRules() { return cfg && cfg.alarm && cfg.alarm.rules ? cfg.alarm.rules.filter(function(r){ return r.enabled; }) : []; }
+function inAlarmZone(a) { return activeRules().some(function(r){ return matchRule(r, a); }); }
+function passes(a) {
+  if (FILT.mode === "rule") {
+    var rr = activeRules().filter(function(r){ return r.name === $("fRule").value; })[0];
+    if (!rr || !matchRule(rr, a)) return false;
+  }
+  var rad = FILT.rad, from = FILT.from, to = FILT.to;
+  if (FILT.mode === "zone" && cfg) {
+    rad = cfg.zone.radius_km; from = cfg.zone.height_from_m; to = cfg.zone.height_to_m;
+  }
+  if (rad != null && (a.dist_km == null || a.dist_km > rad)) return false;
+  if ((from != null || to != null) && a.alt_m == null) return false;
+  if (from != null && a.alt_m < from) return false;
+  if (to != null && a.alt_m > to) return false;
+  return true;
+}
+function readFilter() {
+  FILT.mode = document.querySelector('input[name="fmode"]:checked').value;
+  var r = U.fromInput("dist", $("fRad").value), f = U.fromInput("alt", $("fFrom").value), u = U.fromInput("alt", $("fTo").value);
+  var bad = [r, f, u].some(function(x){ return x !== x; });
+  $("fInfo").style.color = bad ? "var(--bad)" : "var(--mut)";
+  if (bad) { $("fInfo").textContent = t("list.filter_numbers"); return; }
+  FILT.rad = r; FILT.from = f; FILT.to = u;
+  var nAct = (FILT.mode !== "all" ? 1 : 0) + (r != null ? 1 : 0) + (f != null || u != null ? 1 : 0);
+  $("fBtn").textContent = nAct ? t("list.filter_active", {n:nAct}) : t("list.filter");
+  var needHouse = (FILT.mode === "zone" || FILT.mode === "rule" || r != null || f != null || u != null) && !(cfg && cfg.house.lat != null);
+  refilter(needHouse ? t("list.filter_no_home") : "");
+}
+function refilter(msg) {
+  data = allData.filter(passes);
+  $("fInfo").style.color = msg ? "var(--bad)" : "var(--mut)";
+  $("fInfo").textContent = msg || (data.length !== allData.length ? t("list.visible", {n:data.length, total:allData.length}) : "");
+  render(); updateMap();
+}
+var sortKey = "dist", sortDir = 1, data = [], failures = 0;
+try { var sv = JSON.parse(localStorage.getItem("adsbw.sort")); if (sv && COLS.some(function(c){ return c.k===sv.k; })) { sortKey = sv.k; sortDir = sv.d === -1 ? -1 : 1; } } catch (e) {}
+if (sortKey === "gskt" && !offered(colByKey("gskt"))) sortKey = "gs";
+function saveSort() { localStorage.setItem("adsbw.sort", JSON.stringify({ k:sortKey, d:sortDir })); }
+
+function fmt(n, d) { return n==null ? "–" : I18N.num(Number(n), d); }
+var DIRS = t("map.compass").split(",");
+document.querySelectorAll("[data-unit]").forEach(function(e) { e.textContent = U.sym(e.getAttribute("data-unit")); });
+function compass(deg) { return DIRS[Math.round(deg / 22.5) % 16]; }
+function $(id) { return document.getElementById(id); }
+
+var haveReg = false; // the "Kennzeichen" column only appears once the database knows any registration
+function colByKey(k) { for (var i = 0; i < COLS.length; i++) if (COLS[i].k === k) return COLS[i]; return null; }
+/* column order = order of colSel (K5-7) */
+function visCols() { return colSel.map(colByKey).filter(function(c){ return c && offered(c) && (!c.opt || haveReg); }); }
+function buildHead() {
+  var tr = $("head"); tr.textContent = "";
+  visCols().forEach(function(c) {
+    var th = document.createElement("th");
+    if (c.num) th.className = "num";
+    th.textContent = c.title + " ";
+    var s = document.createElement("span"); s.className = "arr";
+    s.textContent = c.k===sortKey ? (sortDir>0 ? "▲" : "▼") : "";
+    th.appendChild(s);
+    th.onclick = function() { if (sortKey===c.k) sortDir = -sortDir; else { sortKey=c.k; sortDir=1; } saveSort(); buildHead(); render(); };
+    tr.appendChild(th);
+  });
+}
+
+function render() {
+  var col = COLS.filter(function(c){return c.k===sortKey;})[0];
+  var rows = data.slice().sort(function(a,b) {
+    var x = col.v(a), y = col.v(b);
+    if (x==null && y==null) return 0;
+    if (x==null) return 1;          // missing values always last
+    if (y==null) return -1;
+    if (typeof x === "string") return sortDir * x.localeCompare(y);
+    return sortDir * (x - y);
+  });
+  var body = $("body"); body.textContent = "";
+  rows.forEach(function(a) {
+    var tr = document.createElement("tr");
+    tr.onclick = function() { selectAc(a.hex, true); };
+    if (a.hex===selected) tr.className = "sel ";
+    if (a.emergency) tr.className += "emerg"; else if (a.has_pos && !a.pos_fresh) tr.className += "stale";
+    if (inAlarmZone(a)) tr.className += " inalarm";
+    visCols().forEach(function(c) {
+      var td = document.createElement("td");
+      if (c.num) td.className = "num";
+      var n = c.node ? c.node(a) : null;
+      if (n) td.appendChild(n);
+      else { var v = c.f ? c.f(a) : c.v(a); td.textContent = (v==null || v==="") ? "–" : v; }
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+function setBanner(msg) { var b = $("banner"); b.style.display = msg ? "block" : "none"; b.textContent = msg || ""; }
+
+var lastEvent = 0, es = null;
+function apply(r) {
+  failures = 0; lastEvent = Date.now(); setBanner(null);
+  allData = r.aircraft || []; var st = r.status;
+  var hr = allData.some(function(a){ return a.reg; }); if (hr !== haveReg) { haveReg = hr; buildHead(); }
+  $("dot").className = "dot " + (st.online ? "ok" : "bad");
+  $("recv").textContent = (st.online ? t("map.receiver_online") : t("map.receiver_offline") + (st.last_error ? " (" + st.last_error + ")" : "")) +
+    (Math.abs(st.clock_skew_s) > 30 ? " · " + t("map.clock_skew", {s:fmt(st.clock_skew_s, 0)}) : "");
+  $("count").textContent = tn("map.count", st.aircraft, {pos:st.with_position});
+  $("rate").textContent = t("map.rate", {n:fmt(st.msg_per_sec, 0)});
+  var di = $("dbInfo");
+  if (st.db) {
+    di.textContent = st.db.ok ? t("map.db_ok") : st.db.buffered ? t("map.db_down_buffered", {n:st.db.buffered}) : t("map.db_down");
+    di.style.color = st.db.ok ? "" : "#ff6b6b"; di.title = st.db.error || st.db.path || "";
+  } else di.textContent = "";
+  readFilter();
+}
+function connect() {
+  es = new EventSource("/api/stream");
+  es.addEventListener("update", function(e) { try { apply(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+  es.onerror = function() { $("dot").className = "dot bad"; $("recv").textContent = t("map.no_connection"); };
+}
+// watchdog: a silent (stalled) connection is restarted; EventSource itself reconnects after errors
+setInterval(function() {
+  if (Date.now() - lastEvent > 5000) {
+    if (lastEvent) setBanner(t("map.retrying"));
+    if (es && es.readyState === 2) connect();      // CLOSED: reconnect manually
+  }
+}, 2000);
+
+
+
+/* ---------- map ---------- */
+var BANDS = [ // flight altitude in m
+  { max:300, c:"#d32f2f" }, { max:1000, c:"#f57c00" }, { max:2000, c:"#fbc02d" }, { max:4000, c:"#43a047" },
+  { max:8000, c:"#1e88e5" }, { max:1e9, c:"#8e24aa" } ];
+BANDS.forEach(function(b, i) { b.label = b.max < 1e9 ? "< " + U.alt(b.max) : "≥ " + U.alt(BANDS[i - 1].max); });
+var GREY = "#8a8a8a", selected = null, firstFit = true, markers = {}, trails = {}, TRAIL_MS = 120000;
+var map = L.map("map", { preferCanvas:true, zoomControl:true, scrollWheelZoom:false, zoomSnap:0, zoomDelta:0.25 }).setView([50.5, 9.0], 7);
+ADSBSmoothZoom.attach(map);
+/* remember the map view per device (K6-5): restored on load, so switching pages keeps the position */
+var savedView = (function() { try { var v = JSON.parse(localStorage.getItem("adsbw.view")); if (v && isFinite(v.lat) && isFinite(v.lon) && isFinite(v.z)) return v; } catch (e) {} return null; })();
+var viewReady = false;
+if (savedView) { map.setView([savedView.lat, savedView.lon], savedView.z, { animate:false }); viewReady = true; }
+map.on("moveend", function() { if (!viewReady) return; var c = map.getCenter(); localStorage.setItem("adsbw.view", JSON.stringify({ lat:c.lat, lon:c.lng, z:map.getZoom() })); });
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:20, maxNativeZoom:19,
+  attribution:"© " + t("map.osm_contributors", {osm:'<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}) }).addTo(map);
+var legend = L.control({ position:"bottomleft" });
+legend.onAdd = function() {
+  var d = L.DomUtil.create("div", "legend");
+  var ttl = document.createElement("h4"); d.appendChild(ttl);
+  var body = document.createElement("div"); d.appendChild(body);
+  function setLeg(open) { ttl.textContent = t("map.legend") + " " + (open ? "▾" : "▸"); body.style.display = open ? "" : "none"; localStorage.setItem("adsbw.legend", open ? "1" : "0"); }
+  ttl.onclick = function() { setLeg(body.style.display === "none"); };
+  var d0 = d; d = body;
+  BANDS.forEach(function(b) { var r = document.createElement("div"); var i = document.createElement("i"); i.style.background = b.c; r.appendChild(i); r.appendChild(document.createTextNode(b.label)); d.appendChild(r); });
+  var g = document.createElement("div"); var gi = document.createElement("i"); gi.style.background = GREY; g.appendChild(gi); g.appendChild(document.createTextNode(t("map.legend_ground"))); d.appendChild(g);
+  setLeg(localStorage.getItem("adsbw.legend") !== "0");
+  L.DomEvent.disableClickPropagation(d0);
+  return d0;
+};
+legend.addTo(map);
+/* fixed start view (K6-4, zoom and shift measured on a real screen): fractional zoom, house centred horizontally and CENTER_SHIFT_PX below the map centre */
+var CENTER_ZOOM = 6.59, CENTER_SHIFT_PX = 52;
+function centerView() {
+  if (!cfg || cfg.house.lat == null || cfg.house.lon == null) { fitAll(); return; }
+  var p = map.project(L.latLng(cfg.house.lat, cfg.house.lon), CENTER_ZOOM).subtract([0, CENTER_SHIFT_PX]);
+  map.setView(map.unproject(p, CENTER_ZOOM), CENTER_ZOOM, { animate:false });
+}
+var centerCtl = L.control({ position:"topleft" });
+centerCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.center"); b.id = "centerBtn"; b.onclick = function(e) { e.stopPropagation(); centerView(); }; return b; };
+centerCtl.addTo(map);
+var zoneCtl = L.control({ position:"topleft" });
+zoneCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.zone_btn"); b.id = "zoneBtn"; b.disabled = true;
+  b.onclick = function(e) { e.stopPropagation(); if (zoneCircle) map.fitBounds(zoneCircle.getBounds(), { padding:[40,40] }); }; return b; };
+zoneCtl.addTo(map);
+map.on("click", function() { selectAc(null); });
+
+function colorFor(a) {
+  if (a.ground || (a.has_pos && !a.pos_fresh)) return GREY;
+  var h = a.alt_m;
+  if (h == null) return GREY;
+  for (var i = 0; i < BANDS.length; i++) if (h < BANDS[i].max) return BANDS[i].c;
+  return GREY;
+}
+
+/* house marker + storage zone circle; click on the map sets the house */
+function ringColor() { return document.documentElement.getAttribute("data-map") === "dark" ? "#fff" : "#000"; }
+new MutationObserver(function() { if (ringLayer) ringLayer.eachLayer(function(l) { if (l.setStyle) l.setStyle({ color:ringColor() }); }); })
+  .observe(document.documentElement, { attributes:true, attributeFilter:["data-map"] });
+var ringLayer = L.layerGroup(), cfg = null, houseMarker = null, zoneCircle = null, setHouseMode = false, ruleCircles = [];
+function drawHouse() {
+  if (houseMarker) { map.removeLayer(houseMarker); houseMarker = null; }
+  if (zoneCircle) { map.removeLayer(zoneCircle); zoneCircle = null; }
+  ruleCircles.forEach(function(c){ map.removeLayer(c); }); ruleCircles = [];
+  ringLayer.clearLayers();
+  fillRules();
+  var zb = $("zoneBtn"); if (zb) zb.disabled = !(cfg && cfg.house.lat != null && cfg.house.lon != null);
+  if (!cfg || cfg.house.lat == null || cfg.house.lon == null) return;
+  var ll = [cfg.house.lat, cfg.house.lon];
+  houseMarker = L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon:L.divIcon({ className:"", iconSize:[24,24], iconAnchor:[12,12],
+    html:'<div style="font-size:20px;line-height:24px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff">\u{1F3E0}</div>' }) }).addTo(map);
+  // round distances in the displayed unit: 50…450 km, else 25…250 mi or NM
+  var unitKm = U.size("dist"), step = unitKm === 1 ? 50 : 25, last = unitKm === 1 ? 450 : 250;
+  for (var n = step; n <= last; n += step) {
+    var km = n * unitKm;
+    L.circle(ll, { radius:km * 1000, color:ringColor(), weight:1, opacity:1, fill:false, interactive:false }).addTo(ringLayer);
+    L.marker([ll[0] - km / 111.32, ll[1]], { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ringlbl" style="transform:translate(-50%,calc(-50% - 8px))">' + U.dist(km, 0) + '</div>' }) }).addTo(ringLayer);
+  }
+  zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
+  activeRules().forEach(function(r) {
+    ruleCircles.push(L.circle(ll, { radius:r.radius_km * 1000, color:"#e53935", weight:2, fill:false, interactive:false })
+      .bindTooltip(escapeHtml(r.name) + " (" + U.num("alt", r.height_from_m) + "–" + U.alt(r.height_to_m) + ")", { sticky:true }).addTo(map));
+  });
+}
+function escapeHtml(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+function fillRules() {
+  var sel = $("fRule"), old = sel.value, rules = activeRules();
+  sel.textContent = "";
+  if (!rules.length) { var o0 = document.createElement("option"); o0.value = ""; o0.textContent = t("list.no_active_rules"); sel.appendChild(o0); return; }
+  rules.forEach(function(r) { var o = document.createElement("option"); o.value = r.name; o.textContent = r.name; sel.appendChild(o); });
+  if (rules.some(function(r){ return r.name === old; })) sel.value = old;
+}
+function loadConfig() {
+  return fetch("/api/config").then(function(r){ return r.json(); }).then(function(c){ var first = !cfg; cfg = c; drawHouse(); if (first) startView(); }).catch(function(){});
+}
+var houseCtl = L.control({ position:"topleft" });
+houseCtl.onAdd = function() {
+  var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.set_home"); b.id = "houseBtn";
+  b.onclick = function(e) { e.stopPropagation(); setHouseMode = !setHouseMode; b.textContent = setHouseMode ? t("map.set_home_cancel") : t("map.set_home"); map.getContainer().style.cursor = setHouseMode ? "crosshair" : ""; };
+  return b;
+};
+houseCtl.addTo(map);
+ADSBTheme.addMapToggle(map);
+var LABEL_MODES = [["off", t("map.labels_off")], ["sel", t("map.labels_sel")], ["all", t("map.labels_all")]];
+var labMode = localStorage.getItem("adsbw.labels") || "sel";
+function applyLabels() { var m = $("map"); m.classList.toggle("lab-all", labMode === "all"); m.classList.toggle("lab-sel", labMode === "sel"); }
+var labCtl = L.control({ position:"topleft" });
+labCtl.onAdd = function() {
+  var b = document.createElement("button"); b.type = "button";
+  function lab() { b.textContent = LABEL_MODES.filter(function(x){ return x[0] === labMode; })[0][1]; }
+  b.onclick = function(e) { e.stopPropagation(); var i = LABEL_MODES.map(function(x){ return x[0]; }).indexOf(labMode); labMode = LABEL_MODES[(i + 1) % 3][0]; localStorage.setItem("adsbw.labels", labMode); lab(); applyLabels(); };
+  lab(); L.DomEvent.disableClickPropagation(b); return b;
+};
+labCtl.addTo(map); applyLabels();
+ADSBIcons.setZoom(map.getZoom());
+/* redraw the aircraft only once a zoom series has settled (K6-6), not on every intermediate step */
+var zoomRedraw = 0;
+map.on("zoomend", function() { clearTimeout(zoomRedraw); zoomRedraw = setTimeout(function() { ADSBIcons.setZoom(map.getZoom()); updateMap(); }, 120); });
+var ringsOn = localStorage.getItem("adsbw.rings") !== "0";
+var ringCtl = L.control({ position:"topleft" });
+ringCtl.onAdd = function() {
+  var b = document.createElement("button"); b.type = "button";
+  function lab() { b.textContent = ringsOn ? t("map.rings_on") : t("map.rings_off"); if (ringsOn) ringLayer.addTo(map); else map.removeLayer(ringLayer); }
+  b.onclick = function(e) { e.stopPropagation(); ringsOn = !ringsOn; localStorage.setItem("adsbw.rings", ringsOn ? "1" : "0"); lab(); };
+  setTimeout(lab, 0); L.DomEvent.disableClickPropagation(b); return b;
+};
+ringCtl.addTo(map);
+map.on("click", function(e) {
+  if (!setHouseMode || !cfg) return;
+  setHouseMode = false; $("houseBtn").textContent = t("map.set_home"); map.getContainer().style.cursor = "";
+  var lat = Math.round(e.latlng.lat * 1e6) / 1e6, lon = Math.round(e.latlng.lng * 1e6) / 1e6;
+  if (!confirm(t("map.confirm_home", {lat:lat.toFixed(5), lon:lon.toFixed(5)}))) return;
+  fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ house:{ lat:lat, lon:lon } }) })
+    .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
+    .then(function(x) {
+      if (!x.ok) { alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
+      return loadConfig();
+    });
+});
+function labelFor(a) {
+  var h = a.ground ? t("map.ground") : (a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "");
+  return (a.flight || a.hex) + (h ? " " + h : "");
+}
+function makeMarker(a) {
+  var m = L.marker([a.lat, a.lon], { icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ac"><svg viewBox="0 0 32 32"></svg><span class="lbl"></span></div>' }), keyboard:false });
+  m.bindTooltip("", { direction:"top", offset:[0,-14] });
+  m.on("click", function(e) { L.DomEvent.stopPropagation(e); selectAc(a.hex); });
+  m.addTo(map); return m;
+}
+function updateMap() {
+  var now = Date.now(), seen = {};
+  data.forEach(function(a) {
+    if (!a.has_pos) return;
+    seen[a.hex] = true;
+    var m = markers[a.hex] || (markers[a.hex] = makeMarker(a));
+    m.setLatLng([a.lat, a.lon]);
+    var el = m.getElement(); if (!el) return;
+    var ac = el.firstChild, svg = ac.firstChild;
+    var info = ADSBIcons.classify(a);
+    ADSBIcons.apply(svg, info);
+    svg.style.transform = info.noRotate ? "" : "rotate(" + (a.track || 0) + "deg)";
+    ADSBIcons.setColor(svg, a.emergency ? "#ff1744" : colorFor(a));
+    ac.lastChild.textContent = labelFor(a); m.setTooltipContent(labelFor(a));
+    ac.className = "ac" + (a.hex === selected ? " sel" : "") + (inAlarmZone(a) ? " inalarm" : "");
+    el.style.zIndex = a.hex === selected ? 100000 : Math.round(a.alt_baro_ft || 0);
+    // client-side trail of the last 2 minutes (only when the position changes)
+    var tl = trails[a.hex] || (trails[a.hex] = { pts:[], line:null }), last = tl.pts[tl.pts.length-1];
+    if (!last || last[0] !== a.lat || last[1] !== a.lon) tl.pts.push([a.lat, a.lon, now]);
+    while (tl.pts.length && now - tl.pts[0][2] > TRAIL_MS) tl.pts.shift();
+    if (a.hex !== selected) {   // trail only for the selected aircraft (points are still collected)
+      if (tl.line) { map.removeLayer(tl.line); tl.line = null; }
+    } else if (tl.pts.length > 1) {
+      var ll = tl.pts.map(function(p){ return [p[0], p[1]]; });
+      if (!tl.line) tl.line = L.polyline(ll, { weight:2, opacity:.7, interactive:false }).addTo(map); else tl.line.setLatLngs(ll);
+      tl.line.setStyle({ color: a.emergency ? "#ff1744" : colorFor(a) });
+    }
+  });
+  Object.keys(markers).forEach(function(h) {   // aircraft gone or lost position
+    if (seen[h]) return;
+    map.removeLayer(markers[h]); delete markers[h];
+    if (trails[h] && trails[h].line) map.removeLayer(trails[h].line);
+    delete trails[h];
+  });
+  if (firstFit && !savedView && (!cfg || cfg.house.lat == null) && Object.keys(markers).length) { firstFit = false; viewReady = true; fitAll(); }
+  if (selected) showInfo();
+}
+/* first view once the configuration is loaded (K6-5 adds the saved view here) */
+function startView() {
+  if (savedView) { firstFit = false; return; }
+  if (cfg.house.lat == null || cfg.house.lon == null) return;
+  firstFit = false; viewReady = true; centerView();
+}
+function fitAll() {
+  var pts = Object.keys(markers).map(function(h){ return markers[h].getLatLng(); });
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding:[30,30], maxZoom:10 });
+}
+function selectAc(hex, center) {
+  selected = (hex === selected && !center) ? null : hex;
+  if (center && selected && markers[selected]) map.setView(markers[selected].getLatLng(), Math.max(map.getZoom(), 9));
+  showInfo(); render(); updateMap();
+}
+/* the details add the aviation units in brackets, unless they already are the displayed ones */
+function altText(a) {
+  var fl = a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "";
+  if (a.alt_baro_ft == null) return U.alt(a.alt_m) + " (GPS)";
+  var extra = U.sym("alt") === "ft" ? [fl] : [fmt(a.alt_baro_ft,0) + " ft", fl];
+  extra = extra.filter(Boolean).join(", ");
+  return U.alt(a.alt_m) + (extra ? " (" + extra + ")" : "");
+}
+function showInfo() {
+  var box = $("info"), a = data.filter(function(x){ return x.hex === selected; })[0];
+  if (!a) { box.style.display = "none"; if (selected) selected = null; return; }
+  box.textContent = "";
+  var x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; x.onclick = function() { selectAc(null); };
+  var h = document.createElement("h2"); h.textContent = (a.flight || "–") + " · " + a.hex;
+  box.appendChild(x); box.appendChild(h);
+  var rows = [
+    [t("map.info.registration"), a.reg || "–"], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
+    [t("map.info.altitude"), a.ground ? t("map.ground") : a.alt_m == null ? "–" : altText(a)],
+    [t("map.info.distance"), a.dist_km == null ? "–" : t("map.info.dist_slant", {dist:U.dist(a.dist_km, 2), slant:U.dist(a.slant_km, 2)})],
+    [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + fmt(a.bearing,0) + "°)"],
+    [t("map.info.gps_alt"), a.alt_geom_ft == null ? "–" : U.sym("alt") === "ft" ? U.alt(a.alt_geom_ft*0.3048) : fmt(a.alt_geom_ft,0) + " ft (" + U.alt(a.alt_geom_ft*0.3048) + ")"],
+    [t("map.info.speed"), a.gs_kmh == null ? "–" : U.speed(a.gs_kmh) + (U.sym("speed") === "kt" ? "" : " (" + fmt(a.gs_kt,0) + " kt)")],
+    [t("map.info.heading"), a.track == null ? "–" : fmt(a.track,0) + "°"],
+    [t("map.info.vrate"), a.vrate_ms == null ? "–" : (a.vrate_ms>0?"+":"") + U.vrate(a.vrate_ms)],
+    [t("map.info.squawk"), (a.squawk || "–") + (a.emergency ? "  " + t("map.info.emergency") : "")],
+    [t("map.info.category"), a.category || "–"], [t("map.info.source"), a.source],
+    [t("map.info.position"), a.has_pos ? fmt(a.lat,4) + (I18N.num(1.5, 1).indexOf(",") < 0 ? ", " : "; ") + fmt(a.lon,4) + (a.pos_fresh ? "" : " " + t("map.info.pos_stale")) : t("map.info.pos_none")],
+    [t("map.info.signal"), a.rssi == null ? "–" : fmt(a.rssi,1) + " dBFS"], [t("map.info.last_seen"), fmt(a.seen_s,0) + " s"] ];
+  var tb = document.createElement("table");
+  rows.forEach(function(r) { var tr = document.createElement("tr"), c1 = document.createElement("td"), c2 = document.createElement("td"); c1.textContent = r[0]; c2.textContent = r[1]; tr.appendChild(c1); tr.appendChild(c2); tb.appendChild(tr); });
+  box.appendChild(tb); box.style.display = "block";
+}
+
+document.querySelectorAll("#filter input").forEach(function(i){ i.addEventListener("input", readFilter); });
+$("fRule").addEventListener("change", function() { document.querySelector('input[name="fmode"][value="rule"]').checked = true; readFilter(); });
+$("fReset").onclick = function() { document.querySelector('input[name="fmode"][value="all"]').checked = true; $("fRad").value = $("fFrom").value = $("fTo").value = ""; readFilter(); };
+/* layout: filter panel, help, draggable splitter, collapsible side column */
+function buildColsPanel() {
+  var p = $("colsP"); p.textContent = "";
+  function save() { localStorage.setItem("adsbw.cols", JSON.stringify(colSel)); buildColsPanel(); buildHead(); render(); }
+  function shown() { return colSel.filter(function(k){ return offered(colByKey(k)); }); }
+  function move(k, d) { var s = shown(), other = s[s.indexOf(k) + d], i = colSel.indexOf(k), j = colSel.indexOf(other); if (i < 0 || j < 0) return; colSel.splice(i, 1); colSel.splice(j, 0, k); save(); }
+  // visible columns first (in their order), then the hidden ones
+  var order = colSel.map(colByKey).concat(COLS.filter(function(c){ return colSel.indexOf(c.k) < 0; }));
+  order.filter(offered).forEach(function(c) {
+    var l = document.createElement("label"), i = document.createElement("input"), vis = colSel.indexOf(c.k) >= 0;
+    i.type = "checkbox"; i.checked = vis;
+    i.onchange = function() {
+      if (i.checked) colSel.push(c.k); else colSel.splice(colSel.indexOf(c.k), 1);
+      save();
+    };
+    l.appendChild(i); l.appendChild(document.createTextNode(" " + (c.opt ? t("list.if_known", {name:c.title}) : c.title)));
+    [["◀", -1, t("list.move_left")], ["▶", 1, t("list.move_right")]].forEach(function(m) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = m[0]; b.title = m[2];
+      b.style.cssText = "margin-left:4px;padding:0 5px;";
+      b.disabled = !vis || shown()[shown().indexOf(c.k) + m[1]] === undefined;
+      b.onclick = function(e) { e.preventDefault(); move(c.k, m[1]); };
+      l.appendChild(b);
+    });
+    p.appendChild(l);
+  });
+  var b = document.createElement("button"); b.type = "button"; b.textContent = t("list.default_cols");
+  b.onclick = function() { colSel = DEF_COLS.slice(); sortKey = "dist"; sortDir = 1; saveSort(); save(); };
+  p.appendChild(b);
+}
+buildColsPanel();
+$("cBtn").onclick = function() { $("colsP").classList.toggle("open"); };
+function setFilterOpen(o) { $("filter").classList.toggle("open", o); localStorage.setItem("adsbw.filterOpen", o ? "1" : "0"); }
+$("fBtn").onclick = function() { setFilterOpen(!$("filter").classList.contains("open")); };
+setFilterOpen(localStorage.getItem("adsbw.filterOpen") === "1");
+$("helpBtn").onclick = function() { $("help").classList.add("open"); };
+$("helpClose").onclick = function() { $("help").classList.remove("open"); };
+$("help").onclick = function(e) { if (e.target === this) this.classList.remove("open"); };
+document.addEventListener("keydown", function(e) { if (e.key === "Escape") $("help").classList.remove("open"); });
+function sideLimits() { var w = document.querySelector("main").clientWidth; return [300, Math.max(300, Math.floor(w * 0.7))]; }
+function setSideW(px) { var l = sideLimits(); px = Math.min(l[1], Math.max(l[0], px)); document.documentElement.style.setProperty("--sidew", px + "px"); return px; }
+function resized() { map.invalidateSize(); }
+(function() {
+  var w = parseInt(localStorage.getItem("adsbw.sidew"), 10); if (w) setSideW(w);
+  var drag = false;
+  $("split").addEventListener("pointerdown", function(e) { drag = true; this.classList.add("drag"); this.setPointerCapture(e.pointerId); e.preventDefault(); });
+  $("split").addEventListener("pointermove", function(e) {
+    if (!drag) return;
+    var r = document.querySelector("main").getBoundingClientRect();
+    setSideW(r.right - e.clientX); resized();
+  });
+  function end() { if (!drag) return; drag = false; $("split").classList.remove("drag"); localStorage.setItem("adsbw.sidew", String(parseInt(getComputedStyle(document.querySelector(".side")).width, 10))); resized(); }
+  $("split").addEventListener("pointerup", end); $("split").addEventListener("pointercancel", end);
+  function setHidden(h) { document.body.classList.toggle("sidehidden", h); localStorage.setItem("adsbw.sidehidden", h ? "1" : "0"); resized(); }
+  $("sideTog").onclick = function(e) { e.stopPropagation(); setHidden(!document.body.classList.contains("sidehidden")); };
+  document.body.classList.toggle("sidehidden", localStorage.getItem("adsbw.sidehidden") === "1");
+  window.addEventListener("resize", function() { var w2 = parseInt(localStorage.getItem("adsbw.sidew"), 10); if (w2) setSideW(w2); resized(); });
+  resized();
+})();
+buildHead(); connect(); loadConfig();
+});
+</script>
+</body>
+</html>

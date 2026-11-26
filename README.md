@@ -1,0 +1,142 @@
+# ADSBWatch
+
+**English** · [Deutsch](README.de.md)
+
+Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090 receiver.
+
+![Live map and aircraft list](docs/screenshots/map.png)
+
+*All screenshots show simulated data.*
+
+## Features
+
+- **Live map and list** of all received aircraft in your browser, updated every second, with trail, altitude colours,
+  distance rings and filters.
+- **Overflight log:** define a zone around your house (radius and altitude range). Every flight that enters it is stored
+  in a local SQLite database.
+- **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
+- **Statistics:** overflights per day and hour, the lowest overflights, most frequent aircraft types and operators.
+- **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
+  plus system alerts when the receiver or the database is unreachable.
+- **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
+  heuristic and deliberately generous, so expect some false hits.
+- **Four languages** (English, German, French, Spanish) and **metric, imperial or aviation units**.
+- **One static binary**, no database server, no cloud account. Easy on SD cards: the Raspberry Pi version writes to disk
+  once an hour.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Overflight detail](docs/screenshots/detail.png) | ![Search](docs/screenshots/search.png) |
+| Overflight detail with track, altitude profile and replay | Search with CSV export |
+| ![Statistics](docs/screenshots/stats.png) | ![Settings](docs/screenshots/settings.png) |
+| Statistics | Settings |
+| ![Status page](docs/screenshots/status.png) | ![German interface with aviation units](docs/screenshots/map-de-aviation.png) |
+| Status page | German interface with aviation units |
+
+The aircraft type comes from your receiver's aircraft database. Registration, type description and operator, as seen in
+the screenshots, appear only if that database provides them; a standard PiAware database may only know the type.
+
+## Requirements
+
+- A receiver that serves `aircraft.json` over HTTP: PiAware / dump1090-fa, or another decoder with a compatible file
+  such as readsb.
+- To run ADSBWatch: a Raspberry Pi 4 with **64-bit** Raspberry Pi OS (or another arm64 Linux with systemd and `dpkg`).
+  It can be the receiver itself or a separate computer in the same network.
+- The map background is loaded from OpenStreetMap, so the browser needs internet access.
+
+**Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
+port to the internet.
+
+## Install on a Raspberry Pi
+
+1. Check the system. This must print `arm64`:
+
+   ```bash
+   dpkg --print-architecture
+   ```
+
+2. Download `adsbwatch-pi-<version>.tar.gz` from the [releases page](https://github.com/TomMuc1/ADSBWatch/releases) and
+   copy it to the Pi.
+3. Unpack and install (run as your normal user, with `sudo`):
+
+   ```bash
+   tar xzf adsbwatch-pi-<version>.tar.gz
+   cd adsbwatch-installer
+   sudo bash install.sh
+   ```
+
+4. Open the address printed by the installer (port 8090) in a browser.
+5. In **Settings**, set your home position, check the receiver address and, if you like, set up mail and alert rules.
+   The default address `http://localhost:8080/data/aircraft.json` fits if ADSBWatch runs on the receiver itself.
+   Otherwise use the receiver's address, for example `http://192.168.1.10:8080/data/aircraft.json`.
+
+**Update:** unpack the new package and run `sudo bash install.sh` again. Settings and data are kept.
+
+**Uninstall:** `sudo bash install.sh --uninstall` keeps settings, database and logs. `sudo bash install.sh --purge`
+also deletes the data in `/var/lib/adsbwatch` and the logs, after asking. Your folder `~/ADSBWatch` (settings and
+database) is never deleted automatically.
+
+`~/ADSBWatch/config.json` contains your mail password in plain text. Do not share this file.
+
+The package also contains a short manual (`MANUAL.pdf`, German: `ANLEITUNG.de.pdf`) and notes on backups, logs and
+external drives (`README.txt`).
+
+## Build from source
+
+You need Go 1.20 (the last Go version that supports macOS 10.14). No cgo, no web build step.
+
+```bash
+make test       # go vet and all tests
+make build-pi   # build/linux-arm64/adsbwatchd
+```
+
+To try the interface without a receiver, replay the short sample recording (about one minute of anonymised data with
+invented aircraft addresses and callsigns, played once) and open http://localhost:8090:
+
+```bash
+go run ./cmd/adsbwatchd serve --replay testdata/sample.ndjson
+```
+
+This uses your normal settings folder; add `--config-dir <folder>` to keep it separate. Set the home position to
+50.0 / 8.0 to match the sample. Because the sample has old timestamps, the page shows a clock offset notice.
+
+`make pi VERSION=x.y.z` builds the Pi package. It needs Google Chrome on macOS to create the PDF manuals (set `CHROME`
+to the path of another Chrome or Chromium binary).
+
+## Help translate
+
+All texts of the web interface and the mails are in one tab-separated file,
+[`internal/i18n/texts.tsv`](internal/i18n/texts.tsv): one line per text, one column per language. French and Spanish
+have not been checked by native speakers, so **corrections are very welcome**.
+
+To add a language (example: Italian, `it`):
+
+1. In `texts.tsv`, add a new **last** column with `it` in the header line and a translation in every line. Keep
+   placeholders such as `{name}` and the line break marker `\n`. Use real TAB characters between columns.
+2. In [`internal/i18n/i18n.go`](internal/i18n/i18n.go), add `"it"` at the end of `Langs` and `"it": "it-IT"` to
+   `locales`.
+3. In [`internal/web/static/settings.html`](internal/web/static/settings.html), add
+   `<option value="it">Italiano</option>` to the language list.
+4. Run `make test`. It lists every missing text and every placeholder that does not match the English one.
+
+Plural texts have two forms (`.one` and `.other`). A language with other plural rules also needs a change in the
+function `N` in `i18n.go` and in `internal/web/static/i18n.js`.
+
+## Status
+
+This is a **release candidate**. Please [report problems as issues](https://github.com/TomMuc1/ADSBWatch/issues).
+
+The repository also contains a macOS menu bar app (`menubar/`, `dmg/`). It is experimental, currently not maintained,
+only in German and not part of the releases.
+
+## License and credits
+
+ADSBWatch is free software under the **GPL-2.0-or-later**, see [`LICENSE`](LICENSE) and
+[`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+- Aircraft symbols from [dump1090-fa](https://github.com/flightaware/dump1090) (GPL).
+- Map library [Leaflet](https://leafletjs.com) (BSD-2-Clause).
+- SQLite through [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite).
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
