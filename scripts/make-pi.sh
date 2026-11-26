@@ -17,8 +17,7 @@ install -m 0755 build/linux-arm64/adsbwatchd "$STAGE/adsbwatchd"
 install -m 0755 pi/install.sh "$STAGE/install.sh"
 install -m 0644 pi/adsbwatchd.service "$STAGE/adsbwatchd.service"
 install -m 0644 pi/README.txt "$STAGE/README.txt"
-install -m 0644 pi/ANLEITUNG.de.txt "$STAGE/ANLEITUNG.de.txt"
-# Short manuals: PDF created from HTML at build time (not tracked in git).
+# Short manual: PDF created from HTML at build time (not tracked in git).
 make_pdf() {
 	rm -f "$2"
 	"$CHROME" --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf="$2" "file://$PWD/$1" >/dev/null 2>&1 || true
@@ -26,7 +25,6 @@ make_pdf() {
 	chmod 0644 "$2"
 }
 make_pdf pi/MANUAL.html "$STAGE/MANUAL.pdf"
-make_pdf pi/ANLEITUNG.de.html "$STAGE/ANLEITUNG.de.pdf"
 # COPYFILE_DISABLE: no macOS "._" files in the archive.
 # --no-xattrs (bsdtar): no LIBARCHIVE.xattr.* warnings on the Pi.
 COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -czf "dist/$NAME.tar.gz" -C "dist/$NAME" adsbwatch-installer

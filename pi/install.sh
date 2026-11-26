@@ -123,6 +123,15 @@ mkdir -p "$DATADIR"
 chown "$USER_NAME:$USER_GROUP" "$DATADIR"
 chmod 2770 "$DATADIR"
 
+# Manual in the data folder, replaced on every install and update.
+manual_note=""
+if [ -f "$HERE/MANUAL.pdf" ]; then
+  install -m 0644 -o "$USER_NAME" -g "$USER_GROUP" "$HERE/MANUAL.pdf" "$DATADIR/MANUAL.pdf"
+  manual_note="Manual:      $DATADIR/MANUAL.pdf"
+else
+  echo "Warning: MANUAL.pdf not found next to the script, the manual was not copied." >&2
+fi
+
 OLDCFG="$DATA/config.json"
 NEWCFG="$DATADIR/config.json"
 # An old config.json without a database path meant "database next to config.json" ($DATA).
@@ -181,7 +190,7 @@ chmod 0644 "$DROPIN"
 # No settings yet: start file with the database in the data folder. An existing
 # config.json (also a backup copied in by hand) stays unchanged.
 if [ ! -f "$NEWCFG" ]; then
-  printf '{"database":{"path":"%s/adsbwatch.db"}}\n' "$DATADIR" > "$NEWCFG"
+  printf '{"language":"en","database":{"path":"%s/adsbwatch.db"}}\n' "$DATADIR" > "$NEWCFG"
   db_note="New: the database is $DATADIR/adsbwatch.db."
 else
   db_note="The database path is unchanged (Settings -> Database)."
@@ -228,6 +237,7 @@ echo
 echo "Installed:   $("$BIN" version 2>/dev/null | head -n1)"
 echo "Address:     http://${ip:-<pi-ip>}:$P"
 echo "Data folder: $DATADIR (group $USER_GROUP may read/write)"
+[ -n "$manual_note" ] && echo "$manual_note"
 [ -n "${cfg_note:-}" ] && echo "$cfg_note"
 echo "Settings:    $NEWCFG (contains the mail password; backup: see README.txt)"
 echo "$db_note"

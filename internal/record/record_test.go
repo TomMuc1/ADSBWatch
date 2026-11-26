@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,15 +17,22 @@ const sampleJSON = `{"now":1700000000.5,"messages":10,"aircraft":[
  {"hex":"abcdef"}]}`
 
 func TestCandidates(t *testing.T) {
-	got := Candidates("http://192.168.1.10:8080/data/aircraft.json")
-	want := []string{
-		"http://192.168.1.10:8080/data/aircraft.json",
-		"http://192.168.1.10:8080/skyaware/data/aircraft.json",
-		"http://192.168.1.10/skyaware/data/aircraft.json",
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("candidate %d = %q, want %q", i, got[i], want[i])
+	for in, want := range map[string][]string{
+		"http://192.168.1.10:8080/data/aircraft.json": {
+			"http://192.168.1.10:8080/data/aircraft.json",
+			"http://192.168.1.10:8080/skyaware/data/aircraft.json",
+			"http://192.168.1.10/skyaware/data/aircraft.json",
+			"http://192.168.1.10:8080/tar1090/data/aircraft.json",
+			"http://192.168.1.10/tar1090/data/aircraft.json",
+		},
+		"http://192.168.1.10/tar1090/data/aircraft.json": { // no port: no duplicates
+			"http://192.168.1.10/tar1090/data/aircraft.json",
+			"http://192.168.1.10/skyaware/data/aircraft.json",
+		},
+		"nonsense": {"nonsense"},
+	} {
+		if got := Candidates(in); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got  %q\n want %q", in, got, want)
 		}
 	}
 }

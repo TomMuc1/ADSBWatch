@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -32,19 +33,27 @@ type Options struct {
 	Logf     func(format string, args ...interface{})
 }
 
-// Candidates returns the URLs to try for a configured aircraft.json URL:
-// the URL itself, then /skyaware/data/aircraft.json and port 80 (SPEC 3).
+// Candidates returns the URLs to try for a configured aircraft.json URL: the URL
+// itself, then the dump1090-fa (/skyaware) and readsb (/tar1090) locations, each
+// with the given port and with port 80 (SPEC 3). No URL appears twice.
 func Candidates(raw string) []string {
 	out := []string{raw}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return out
 	}
-	alt := *u
-	alt.Path = "/skyaware/data/aircraft.json"
-	out = append(out, alt.String())
-	alt.Host = u.Hostname() // drops explicit port -> port 80
-	out = append(out, alt.String())
+	seen := map[string]bool{raw: true}
+	for _, path := range []string{"/skyaware/data/aircraft.json", "/tar1090/data/aircraft.json"} {
+		alt := *u
+		alt.Path = path
+		for _, host := range []string{u.Host, strings.TrimSuffix(u.Host, ":"+u.Port())} { // second: port 80
+			alt.Host = host
+			if c := alt.String(); !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+	}
 	return out
 }
 

@@ -17,7 +17,17 @@ Check in a terminal:  dpkg --print-architecture   (must print "arm64")
 
 3. Open the web interface (from any computer or the Pi itself) and open Settings:
    set your home, the receiver URL, mail and alert rules.
+   Receiver: PiAware/dump1090-fa or readsb/tar1090. Typical addresses:
+     http://192.168.1.10:8080/data/aircraft.json     (PiAware)
+     http://192.168.1.10/tar1090/data/aircraft.json  (tar1090)
+   Use the receiver's IP address, or localhost if ADSBWatch runs on it.
+   With readsb, registration and aircraft type appear only if readsb runs
+   with an aircraft database.
    The Pi menu also has an "ADSBWatch" entry under "Internet".
+
+Manual
+   The installer puts MANUAL.pdf into ~/ADSBWatch/ and replaces it on every
+   update.
 
 Update
    Unpack the new package and run "sudo bash install.sh" again.

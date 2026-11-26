@@ -37,6 +37,7 @@ I18N.ready.then(function() {
 function $(id) { return document.getElementById(id); }
 function bytes(n) { if (n == null) return "–"; var u = ["B", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return I18N.short(n) + " " + u[i]; }
 function dur(s) { var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? t("status.dur.days", {n:d}) + " " : "") + (d || h ? t("status.dur.hours", {n:h}) + " " : "") + t("status.dur.minutes", {n:m}); }
+function decoder(source) { return source === "readsb" ? "readsb/tar1090" : source ? t("status.decoder.fa_compatible") : "–"; }
 function rows(table, list) {
   table.textContent = "";
   list.forEach(function(r) {
@@ -50,7 +51,8 @@ function refresh() {
     rows($("svc"), [[t("status.version"), st.version || "–"], ["Go", sy.go_version], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), t("status.memory_value", {total:bytes(sy.mem_sys_bytes), heap:bytes(sy.mem_heap_bytes)})]]);
     rows($("rcv"), [
       [t("status.state"), st.online ? t("status.online") : t("status.offline"), st.online ? "ok" : "bad"],
-      [t("status.address"), st.url || "–"], [t("status.msg_rate"), I18N.num(st.msg_per_sec)], [t("status.aircraft"), t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],
+      [t("status.address"), st.url || "–"], [t("status.decoder"), decoder(st.source)], [t("status.msg_rate"), I18N.num(st.msg_per_sec)], [t("status.aircraft"), t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],
+      [t("status.in_zone"), st.house_set ? I18N.num(st.in_zone) : "–"],
       [t("status.polls"), I18N.num(st.polls) + " / " + I18N.num(st.failures)], [t("status.last_error"), st.last_error || "–"],
       [t("status.clock_skew"), I18N.short(st.clock_skew_s) + " s"]
     ]);

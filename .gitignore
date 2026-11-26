@@ -1,9 +1,10 @@
 .toolchain/
 dist/
 build/
-# full recordings are large; only the small sample is tracked
+# full recordings are large; only the small samples are tracked
 testdata/*.ndjson
 !testdata/sample.ndjson
+!testdata/sample-readsb.ndjson
 .DS_Store
 # private search patterns for scripts/check-private.sh
 .private-patterns

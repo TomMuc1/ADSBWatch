@@ -390,8 +390,9 @@ func TestLanguage(t *testing.T) {
 		t.Error("invalid language accepted")
 	}
 	for file, want := range map[string]string{
-		`{"web": {"port": 8090}}`:                   "de", // existing file from before the setting
-		`{"language": "fr", "web": {"port": 8090}}`: "fr",
+		`{"web": {"port": 8090}}`:                                   "de", // existing file from before the setting
+		`{"language": "fr", "web": {"port": 8090}}`:                 "fr",
+		`{"language":"en","database":{"path":"/srv/adsbwatch.db"}}`: "en", // start file written by pi/install.sh
 	} {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, FileName), []byte(file), 0o600)

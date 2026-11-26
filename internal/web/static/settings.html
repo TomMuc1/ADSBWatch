@@ -52,6 +52,7 @@
 <fieldset class="panel"><div class="ph" data-i18n="settings.receiver">Receiver</div><div class="pb">
   <label for="receiver.url" data-i18n="settings.receiver_url">Address of aircraft.json</label>
   <input id="receiver.url" data-t="str" inputmode="url">
+  <small id="rcvdetected" style="display:block"></small>
   <div class="row">
     <div><label for="receiver.interval_sec" data-i18n="settings.interval">Polling interval (s)</label><input id="receiver.interval_sec" data-t="num" inputmode="decimal"></div>
     <div><label for="receiver.offline_minutes" data-i18n="settings.offline_after">Offline after (minutes)</label><input id="receiver.offline_minutes" data-t="int" inputmode="numeric"></div>
@@ -170,6 +171,14 @@ $("acbackup").addEventListener("click", function() {
     .catch(function() { out.textContent = "✘ " + t("common.unreachable"); });
 });
 loadAC();
+// The decoder is detected from the data; "–" before the first poll and while offline.
+function loadDetected() {
+  function show(source) {
+    $("rcvdetected").textContent = t("settings.receiver_detected", {source: source === "readsb" ? "readsb/tar1090" : source ? t("status.decoder.fa_compatible") : "–"});
+  }
+  fetch("/api/status").then(function(r) { return r.json(); }).then(function(st) { show(st.online && st.source); }).catch(function() { show(""); });
+}
+loadDetected(); setInterval(loadDetected, 5000);
 function fmtSize(b) { return b >= 1073741824 ? I18N.num(b / 1073741824, 1) + " GB" : b >= 1048576 ? I18N.num(b / 1048576, 1) + " MB" : I18N.num(Math.max(1, Math.round(b / 1024))) + " KB"; }
 // fileList fills ul with "name – size · Download" per file (no link while a file is still packed).
 function fileList(ul, files, noneKey) {

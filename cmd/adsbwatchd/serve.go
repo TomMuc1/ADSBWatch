@@ -191,11 +191,18 @@ func cmdServe(args []string) error {
 				safe.Do("tick", func() {
 					all := tr.All()
 					eng.Tick(all, now)
-					for _, a := range all { // fills aircraft.db in the background (shown from K5 on)
-						ac.Get(a.Hex)
+					for _, a := range all { // fills aircraft.db from aircraft.json or in the background
+						if in, ok := acdb.InfoFromAircraft(a.Aircraft); ok {
+							ac.Offer(a.Hex, in)
+						} else {
+							ac.Get(a.Hex)
+						}
 					}
 					if zp, ok := zone.ParamsFrom(cs.Get()); ok {
 						wr.Add(machine.Tick(all, now, zp))
+						inZone.Store(int32(machine.InZone()))
+					} else {
+						inZone.Store(0)
 					}
 					dbs := wr.Status()
 					eng.DBTick(dbs.Failing, dbs.Since, dbs.Error, now)

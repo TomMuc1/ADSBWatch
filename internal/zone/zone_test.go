@@ -463,3 +463,26 @@ func TestAddSource(t *testing.T) {
 		t.Errorf("mlat only: %q", got)
 	}
 }
+
+func TestInZoneCount(t *testing.T) {
+	r := newRig(t)
+	want := func(step string, n int) {
+		t.Helper()
+		if got := r.m.InZone(); got != n {
+			t.Errorf("%s: InZone() = %d, want %d", step, got, n)
+		}
+	}
+	r.seconds(3, ac("a", 10, 500)) // pending, never in the zone yet
+	want("before entry", 0)
+	r.seconds(3, ac("a", 1, 500), ac("b", 2, 500), ac("c", 10, 500))
+	want("two inside", 2)
+	r.seconds(3, ac("a", 10, 500), ac("b", 2, 500))
+	want("one left", 1)
+	if r.m.Open() != 2 {
+		t.Errorf("the pass of the aircraft that left stays open: %d", r.m.Open())
+	}
+	r.seconds(3, ac("a", 1, 500), ac("b", 2, 500))
+	want("back again", 2)
+	r.step(LostAfter + time.Second)
+	want("lost", 0)
+}

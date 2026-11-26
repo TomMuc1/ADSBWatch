@@ -9,8 +9,8 @@ set -euo pipefail
 # Allow list: directories and files that are published. Everything else stays private.
 ALLOW=(
 	cmd internal pi scripts menubar dmg docs
-	testdata/sample.ndjson
-	Makefile go.mod go.sum .gitignore LICENSE THIRD_PARTY.md README.md README.de.md
+	testdata/sample.ndjson testdata/sample-readsb.ndjson
+	Makefile go.mod go.sum .gitignore LICENSE THIRD_PARTY.md README.md
 )
 
 [ $# -eq 1 ] || { echo "usage: $0 <target-dir>" >&2; exit 2; }

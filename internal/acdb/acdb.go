@@ -3,6 +3,7 @@
 // (http://<receiver>/db/…) and kept forever, including a history of changed values.
 // The PiAware database only knows the type code (no registration/operator); richer
 // entries (fields r, t, d, f, op) are used if a receiver provides them.
+// readsb sends these values in aircraft.json itself; they arrive through Offer.
 package acdb
 
 import (
@@ -23,6 +24,7 @@ import (
 
 	_ "modernc.org/sqlite" // pure-Go driver
 
+	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/i18n"
 )
 
@@ -67,6 +69,7 @@ type rec struct {
 	firstSeen, lastSeen, fetched int64
 	dirty                        bool
 	queued                       bool
+	offered                      bool // data came with aircraft.json: no receiver lookup
 	retryAt                      time.Time
 }
 
@@ -199,12 +202,7 @@ func (l *Lookup) Get(hex string) Info {
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	r := l.cache[hex]
-	if r == nil {
-		r = &rec{Info: Info{Hex: hex, Country: CountryFromHex(hex)}, firstSeen: now.UnixMilli()}
-		l.cache[hex] = r
-	}
-	r.lastSeen = now.UnixMilli()
+	r := l.entry(hex, now)
 	r.dirty = r.dirty || r.Status != ""
 	stale := r.Status == "" || now.UnixMilli()-r.fetched > recheckAfter.Milliseconds()
 	if stale && !r.queued && !now.Before(r.retryAt) {
@@ -217,7 +215,68 @@ func (l *Lookup) Get(hex string) Info {
 	return r.Info
 }
 
+// entry (mu held) returns the cache entry for hex, creating it, and marks it as seen.
+func (l *Lookup) entry(hex string, now time.Time) *rec {
+	r := l.cache[hex]
+	if r == nil {
+		r = &rec{Info: Info{Hex: hex, Country: CountryFromHex(hex)}, firstSeen: now.UnixMilli()}
+		l.cache[hex] = r
+	}
+	r.lastSeen = now.UnixMilli()
+	return r
+}
+
+// InfoFromAircraft returns the database fields sent with an aircraft.json entry
+// (readsb). ok is false without registration and type code.
+func InfoFromAircraft(a adsb.Aircraft) (in Info, ok bool) {
+	if a.Registration == "" && a.TypeCode == "" {
+		return Info{}, false
+	}
+	in = Info{Registration: a.Registration, TypeCode: a.TypeCode, TypeDesc: a.TypeDesc, Operator: a.Operator}
+	if a.DBFlags != nil {
+		// PiAware notation: first character military, second interesting.
+		flags := []byte("00")
+		if *a.DBFlags&1 != 0 {
+			flags[0] = '1'
+		}
+		if *a.DBFlags&2 != 0 {
+			flags[1] = '1'
+		}
+		in.Flags = string(flags)
+	}
+	return in, true
+}
+
+// Offer stores data that is already known about hex. Empty fields never erase known
+// values; changes are recorded in the history. No receiver lookup is queued.
+func (l *Lookup) Offer(hex string, in Info) {
+	hex = strings.ToLower(strings.TrimSpace(hex))
+	if len(hex) != 6 {
+		return
+	}
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.entry(hex, now)
+	for _, c := range []struct {
+		val   *string
+		known string
+	}{
+		{&in.Registration, r.Registration}, {&in.TypeCode, r.TypeCode}, {&in.TypeDesc, r.TypeDesc},
+		{&in.ICAODesc, r.ICAODesc}, {&in.WTC, r.WTC}, {&in.Operator, r.Operator}, {&in.Flags, r.Flags},
+	} {
+		if *c.val == "" {
+			*c.val = c.known
+		}
+	}
+	r.offered = true
+	l.apply(r, in, true, now)
+}
+
 func (l *Lookup) process(hex string) {
+	if l.dropIfOffered(hex) {
+		return
+	}
 	base := ""
 	if l.baseURL != nil {
 		base = l.baseURL()
@@ -240,6 +299,9 @@ func (l *Lookup) process(hex string) {
 		return
 	}
 	r.queued = false
+	if r.offered { // offered while the request was running
+		return
+	}
 	if err != nil {
 		r.retryAt = now.Add(retryAfter)
 		l.lastErr = i18n.Pack(err) // translated when shown
@@ -250,6 +312,17 @@ func (l *Lookup) process(hex string) {
 	}
 	l.lastErr, l.errSince = "", time.Time{}
 	l.apply(r, e, found, now)
+}
+
+func (l *Lookup) dropIfOffered(hex string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r := l.cache[hex]
+	if r == nil || !r.offered {
+		return false
+	}
+	r.queued = false
+	return true
 }
 
 // apply stores a lookup result, recording changes of known values in the history.

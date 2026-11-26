@@ -1,8 +1,6 @@
 # ADSBWatch
 
-**English** · [Deutsch](README.de.md)
-
-Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090 receiver.
+Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or readsb/tar1090 receiver.
 
 ![Live map and aircraft list](docs/screenshots/map.png)
 
@@ -32,16 +30,17 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090 recei
 | Overflight detail with track, altitude profile and replay | Search with CSV export |
 | ![Statistics](docs/screenshots/stats.png) | ![Settings](docs/screenshots/settings.png) |
 | Statistics | Settings |
-| ![Status page](docs/screenshots/status.png) | ![German interface with aviation units](docs/screenshots/map-de-aviation.png) |
-| Status page | German interface with aviation units |
+| ![Status page](docs/screenshots/status.png) | |
+| Status page | |
 
 The aircraft type comes from your receiver's aircraft database. Registration, type description and operator, as seen in
 the screenshots, appear only if that database provides them; a standard PiAware database may only know the type.
+With readsb/tar1090, registration and type appear only if readsb runs with an aircraft database.
 
 ## Requirements
 
-- A receiver that serves `aircraft.json` over HTTP: PiAware / dump1090-fa, or another decoder with a compatible file
-  such as readsb.
+- A receiver that serves `aircraft.json` over HTTP: PiAware/dump1090-fa or readsb/tar1090 (or another decoder with a
+  compatible file). ADSBWatch detects which one it is.
 - To run ADSBWatch: a Raspberry Pi 4 with **64-bit** Raspberry Pi OS (or another arm64 Linux with systemd and `dpkg`).
   It can be the receiver itself or a separate computer in the same network.
 - The map background is loaded from OpenStreetMap, so the browser needs internet access.
@@ -71,7 +70,9 @@ databases, archives and backups; never `config.json`).
 4. Open the address printed by the installer (port 8090) in a browser.
 5. In **Settings**, set your home position, check the receiver address and, if you like, set up mail and alert rules.
    The default address `http://localhost:8080/data/aircraft.json` fits if ADSBWatch runs on the receiver itself.
-   Otherwise use the receiver's address, for example `http://192.168.1.10:8080/data/aircraft.json`.
+   Otherwise use the receiver's address. Typical addresses are
+   `http://192.168.1.10:8080/data/aircraft.json` (PiAware) and `http://192.168.1.10/tar1090/data/aircraft.json`
+   (tar1090).
 
 **Update:** unpack the new package and run `sudo bash install.sh` again. Settings and data are kept.
 
@@ -81,8 +82,9 @@ database) is never deleted automatically.
 
 `~/ADSBWatch/config.json` contains your mail password in plain text. Do not share this file.
 
-The package also contains a short manual (`MANUAL.pdf`, German: `ANLEITUNG.de.pdf`) and notes on backups, logs and
-external drives (`README.txt`).
+The package also contains a short manual (`MANUAL.pdf`) and notes on backups, logs and
+external drives (`README.txt`). The installer also copies the manual to `~/ADSBWatch/MANUAL.pdf` and replaces it on
+every update.
 
 ## Build from source
 
@@ -127,7 +129,7 @@ function `N` in `i18n.go` and in `internal/web/static/i18n.js`.
 
 ## Status
 
-This is a **release candidate**. Please [report problems as issues](https://github.com/TomMuc1/ADSBWatch/issues).
+Version 1.0.0 is the first full release. Please [report problems as issues](https://github.com/TomMuc1/ADSBWatch/issues).
 
 The repository also contains a macOS menu bar app (`menubar/`, `dmg/`). It is experimental, currently not maintained,
 only in German and not part of the releases.

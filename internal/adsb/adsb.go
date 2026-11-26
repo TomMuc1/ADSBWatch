@@ -1,4 +1,4 @@
-// Package adsb parses dump1090-fa aircraft.json robustly (SPEC section 3):
+// Package adsb parses dump1090-fa and readsb aircraft.json robustly (SPEC section 3):
 // every field is optional and a field of unexpected type is ignored instead
 // of failing the whole document.
 package adsb
@@ -28,7 +28,23 @@ type Aircraft struct {
 	RSSI      *float64
 	MLAT      bool // any field derived from MLAT
 	TISB      bool // any field derived from TIS-B
+
+	// Aircraft database fields, only sent by readsb running with a database.
+	Registration string // "r"
+	TypeCode     string // "t", e.g. "A320"
+	TypeDesc     string // "desc"
+	Operator     string // "ownOp"
+	DBFlags      *int   // "dbFlags" bit field: 1 military, 2 interesting
 }
+
+// Decoder families reported in Snapshot.Source.
+const (
+	SourceDump1090 = "dump1090-fa" // also anything without readsb features
+	SourceReadsb   = "readsb"
+)
+
+// readsbKeys are entry keys that dump1090-fa never sends.
+var readsbKeys = []string{"r", "t", "dbFlags", "lastPosition", "rr_lat"}
 
 // HasPos reports whether the aircraft carries a position.
 func (a *Aircraft) HasPos() bool { return a.Lat != nil && a.Lon != nil }
@@ -38,6 +54,7 @@ type Snapshot struct {
 	Now      float64 // receiver time, unix seconds
 	Messages int64
 	Aircraft []Aircraft
+	Source   string // SourceReadsb if any entry has a readsb-only key
 }
 
 func num(m map[string]json.RawMessage, k string) *float64 {
@@ -78,12 +95,20 @@ func Parse(data []byte) (*Snapshot, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	s := &Snapshot{Now: doc.Now, Messages: doc.Messages}
+	s := &Snapshot{Now: doc.Now, Messages: doc.Messages, Source: SourceDump1090}
 	for _, raw := range doc.Aircraft {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil {
 			continue
 		}
+		for _, k := range readsbKeys {
+			if _, ok := m[k]; ok {
+				s.Source = SourceReadsb
+				break
+			}
+		}
+		// Only lat/lon count as a position. readsb's lastPosition (outdated) and
+		// rr_lat/rr_lon (rough range estimate) are deliberately ignored.
 		a := Aircraft{
 			Hex:       strings.ToLower(str(m, "hex")),
 			Flight:    str(m, "flight"),
@@ -103,6 +128,15 @@ func Parse(data []byte) (*Snapshot, error) {
 			RSSI:      num(m, "rssi"),
 			MLAT:      nonEmptyList(m, "mlat"),
 			TISB:      nonEmptyList(m, "tisb"),
+
+			Registration: str(m, "r"),
+			TypeCode:     str(m, "t"),
+			TypeDesc:     str(m, "desc"),
+			Operator:     str(m, "ownOp"),
+		}
+		if f := num(m, "dbFlags"); f != nil {
+			n := int(*f)
+			a.DBFlags = &n
 		}
 		if a.Hex == "" {
 			continue

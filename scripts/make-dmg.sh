@@ -10,8 +10,8 @@ VERSION="${1:-0.0.0-dev}"
 rm -rf dist/dmg-staging
 mkdir -p dist/dmg-staging
 cp -R dist/ADSBWatch.app dist/dmg-staging/ADSBWatch.app
-ln -s /Applications dist/dmg-staging/Programme
-cp dmg/ANLEITUNG.txt dist/dmg-staging/ANLEITUNG.txt
+ln -s /Applications dist/dmg-staging/Applications
+cp dmg/README.txt dist/dmg-staging/README.txt
 
 OUT="dist/ADSBWatch-$VERSION.dmg"
 rm -f "$OUT"

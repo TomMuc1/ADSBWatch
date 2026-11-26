@@ -164,6 +164,7 @@ type StatusDTO struct {
 	Online       bool    `json:"online"`
 	LastError    string  `json:"last_error,omitempty"`
 	URL          string  `json:"url,omitempty"`
+	Source       string  `json:"source,omitempty"` // detected decoder
 	MsgPerSec    float64 `json:"msg_per_sec"`
 	Aircraft     int     `json:"aircraft"`
 	WithPosition int     `json:"with_position"`
@@ -171,7 +172,8 @@ type StatusDTO struct {
 	Polls        int64   `json:"polls"`
 	Failures     int64   `json:"failures"`
 	ServerTimeMs int64   `json:"server_time_ms"`
-	InZone       int     `json:"in_zone"` // aircraft currently in the storage zone
+	InZone       int     `json:"in_zone"`   // aircraft currently in the storage zone
+	HouseSet     bool    `json:"house_set"` // without a house there is no zone
 	// DB is the database state; omitted when no database is attached.
 	DB *DBStatusDTO `json:"db,omitempty"`
 }
@@ -206,9 +208,9 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 	if s.InZone != nil {
 		inZone = s.InZone()
 	}
-	return StatusDTO{DB: db, InZone: inZone,
+	return StatusDTO{DB: db, InZone: inZone, HouseSet: s.home() != nil,
 		Version: s.Version, UptimeS: int64(now.Sub(s.Started).Seconds()),
-		Online: st.Online, LastError: st.LastError, URL: st.URL,
+		Online: st.Online, LastError: st.LastError, URL: st.URL, Source: st.Source,
 		MsgPerSec: st.MsgPerSec, Aircraft: len(all), WithPosition: withPos,
 		ClockSkewS: st.ClockSkew.Seconds(), Polls: st.Polls, Failures: st.Failures,
 		ServerTimeMs: now.UnixMilli(),

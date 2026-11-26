@@ -142,6 +142,18 @@ func New() *Machine {
 // Open returns the number of passes currently open (in zone or outside again).
 func (m *Machine) Open() int { return len(m.active) }
 
+// InZone returns the number of aircraft currently in the storage zone: open passes
+// that have not left it. Like Tick it belongs to the tick goroutine.
+func (m *Machine) InZone() int {
+	n := 0
+	for _, a := range m.active {
+		if a.ph == inZone {
+			n++
+		}
+	}
+	return n
+}
+
 // Pending returns the number of aircraft whose positions are kept before a zone entry.
 func (m *Machine) Pending() int { return len(m.pending) }
 

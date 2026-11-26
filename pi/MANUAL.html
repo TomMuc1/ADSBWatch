@@ -13,13 +13,14 @@
   pre { font: 9pt/1.4 Menlo, Consolas, monospace; background: #f3f3f3; border: 1px solid #ddd; border-radius: 3px; padding: 2mm 3mm; margin: 0 0 2mm; white-space: pre-wrap; break-inside: avoid; }
   code { font: 9pt Menlo, Consolas, monospace; background: #f3f3f3; padding: 0 1mm; }
   figure { margin: 2mm 0 1mm; break-inside: avoid; }
-  img { width: 100%; border: 1px solid #bbb; }
+  img { width: 85%; margin: 0 auto; display: block; border: 1px solid #bbb; }
   figcaption { font-size: 8.5pt; color: #555; }
 </style>
 </head>
 <body>
 <h1>ADSBWatch – Short manual</h1>
-<p>Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090 receiver.</p>
+<p>Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or readsb/tar1090 receiver.</p>
+<p>This manual is also in <code>~/ADSBWatch/MANUAL.pdf</code>.</p>
 
 <h2>1. Install on the Raspberry Pi</h2>
 <p>You need a Raspberry Pi 4 with 64-bit Raspberry Pi OS. This must print <code>arm64</code>:</p>
@@ -34,8 +35,13 @@ Open it in a browser on any computer in your network. There is no login, so neve
 <h2>2. First settings</h2>
 <ol>
 <li><b>Language and units:</b> English, German, French or Spanish; metric, imperial or aviation units.</li>
-<li><b>Receiver:</b> the address of <code>aircraft.json</code>. If ADSBWatch runs on the receiver itself, keep
-<code>http://localhost:8080/data/aircraft.json</code>; otherwise enter the receiver's address.</li>
+<li><b>Receiver:</b> the address of <code>aircraft.json</code>. ADSBWatch works with PiAware/dump1090-fa or
+readsb/tar1090 and detects which one it is. Typical addresses:
+<code>http://192.168.1.10:8080/data/aircraft.json</code> (PiAware) and
+<code>http://192.168.1.10/tar1090/data/aircraft.json</code> (tar1090). Replace the IP address with your receiver's.
+If ADSBWatch runs on the receiver itself, use <code>localhost</code> instead (the default is
+<code>http://localhost:8080/data/aircraft.json</code>). With readsb, registration and aircraft type appear only if
+readsb runs with an aircraft database.</li>
 <li><b>Home:</b> latitude and longitude, or click “Set home” on the map and then your house.</li>
 <li><b>Storage zone:</b> radius and altitude range. Every flight that enters this zone is stored as a whole flight.</li>
 <li>Save.</li>

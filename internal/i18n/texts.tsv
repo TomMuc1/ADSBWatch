@@ -157,6 +157,7 @@ settings.units.imperial	Imperial (mi, ft, mph)	Imperial (mi, ft, mph)	Impérial 
 settings.units.aviation	Aviation (NM, ft, kt)	Luftfahrt (NM, ft, kt)	Aéronautique (NM, ft, kt)	Aviación (NM, ft, kt)
 settings.receiver	Receiver	Empfänger	Récepteur	Receptor
 settings.receiver_url	Address of aircraft.json	Adresse der aircraft.json	Adresse de aircraft.json	Dirección de aircraft.json
+settings.receiver_detected	Detected: {source}	Erkannt: {source}	Détecté : {source}	Detectado: {source}
 settings.interval	Polling interval (s)	Abfrageintervall (s)	Intervalle d'interrogation (s)	Intervalo de consulta (s)
 settings.offline_after	Offline after (minutes)	Offline nach (Minuten)	Hors ligne après (minutes)	Sin conexión tras (minutos)
 settings.receiver_hint	Address and interval apply immediately.	Adresse und Intervall gelten sofort.	L'adresse et l'intervalle s'appliquent immédiatement.	La dirección y el intervalo se aplican de inmediato.
@@ -418,9 +419,12 @@ status.state	State	Zustand	État	Estado
 status.online	Online	Online	En ligne	En línea
 status.offline	Offline	Offline	Hors ligne	Sin conexión
 status.address	Address	Adresse	Adresse	Dirección
+status.decoder	Decoder	Decoder	Décodeur	Decodificador
+status.decoder.fa_compatible	dump1090-fa (or compatible)	dump1090-fa (oder kompatibel)	dump1090-fa (ou compatible)	dump1090-fa (o compatible)
 status.msg_rate	Messages/s	Nachrichten/s	Messages/s	Mensajes/s
 status.aircraft	Aircraft	Flugzeuge	Avions	Aviones
 status.aircraft_value	{total} ({pos} with position)	{total} ({pos} mit Position)	{total} ({pos} avec position)	{total} ({pos} con posición)
+status.in_zone	In the zone now	Gerade in der Zone	Dans la zone actuellement	Ahora en la zona
 status.polls	Polls / failures	Abfragen / Fehler	Interrogations / échecs	Consultas / fallos
 status.last_error	Last error	Letzter Fehler	Dernière erreur	Último error
 status.clock_skew	Clock offset to receiver	Zeitabweichung Pi	Décalage d'horloge du récepteur	Desfase de reloj del receptor
@@ -498,19 +502,19 @@ alarms.rule.digest	Digest mail	Sammelmail	E-mail récapitulatif	Correo resumen
 alarms.rule.system	System	System	Système	Sistema
 
 # Mission reasons (codes stored with each overflight, value after ":")
-mission.reason.piaware_mil	PiAware: military	PiAware: militärisch	PiAware : militaire	PiAware: militar
+mission.reason.piaware_mil	Receiver database: military	Empfänger-Datenbank: militärisch	Base du récepteur : militaire	Base de datos del receptor: militar
 mission.reason.registration	registration	Kennzeichen	immatriculation	matrícula
 mission.reason.callsign	callsign {value}	Rufzeichen {value}	indicatif {value}	indicativo {value}
 mission.reason.operator	operator	Betreiber	exploitant	operador
 mission.reason.hexblock	hex range {value}	Hex-Bereich {value}	plage hex {value}	rango hex {value}
-mission.reason.piaware_interesting	PiAware: interesting	PiAware: interessant	PiAware : intéressant	PiAware: interesante
+mission.reason.piaware_interesting	Receiver database: interesting	Empfänger-Datenbank: interessant	Base du récepteur : intéressant	Base de datos del receptor: interesante
 mission.reason.squawk_0020	squawk 0020	Squawk 0020	squawk 0020	squawk 0020
 mission.reason.helicopter	helicopter	Hubschrauber	hélicoptère	helicóptero
 
 # Server errors: settings check
 err.cfg.language	Language: allowed are en, de, fr and es.	Sprache: erlaubt sind en, de, fr und es.	Langue : valeurs autorisées en, de, fr et es.	Idioma: se admiten en, de, fr y es.
 err.cfg.units	Units: allowed are metric, imperial and aviation.	Einheiten: erlaubt sind metric, imperial und aviation.	Unités : valeurs autorisées metric, imperial et aviation.	Unidades: se admiten metric, imperial y aviation.
-err.cfg.receiver_url	Receiver URL: please enter an address like http://192.168.1.10:8080/data/aircraft.json.	Empfänger-URL: bitte eine Adresse wie http://192.168.1.10:8080/data/aircraft.json angeben.	URL du récepteur : indiquez une adresse comme http://192.168.1.10:8080/data/aircraft.json.	URL del receptor: indicar una dirección como http://192.168.1.10:8080/data/aircraft.json.
+err.cfg.receiver_url	Receiver URL: please enter an address like http://192.168.1.10:8080/data/aircraft.json or http://192.168.1.10/tar1090/data/aircraft.json.	Empfänger-URL: bitte eine Adresse wie http://192.168.1.10:8080/data/aircraft.json oder http://192.168.1.10/tar1090/data/aircraft.json angeben.	URL du récepteur : indiquez une adresse comme http://192.168.1.10:8080/data/aircraft.json ou http://192.168.1.10/tar1090/data/aircraft.json.	URL del receptor: indicar una dirección como http://192.168.1.10:8080/data/aircraft.json o http://192.168.1.10/tar1090/data/aircraft.json.
 err.cfg.interval	Polling interval: allowed are 0.2 to 60 seconds.	Abfrageintervall: erlaubt sind 0,2 bis 60 Sekunden.	Intervalle d'interrogation : de 0,2 à 60 secondes.	Intervalo de consulta: de 0,2 a 60 segundos.
 err.cfg.offline	“Receiver offline after”: allowed are 1 to 1440 minutes.	„Empfänger offline nach“: erlaubt sind 1 bis 1440 Minuten.	« Récepteur hors ligne après » : de 1 à 1440 minutes.	«Receptor sin conexión tras»: de 1 a 1440 minutos.
 err.cfg.house_both	Home: latitude and longitude must both be given.	Haus: Breite und Länge müssen beide angegeben werden.	Domicile : la latitude et la longitude doivent être indiquées toutes les deux.	Casa: hay que indicar tanto la latitud como la longitud.

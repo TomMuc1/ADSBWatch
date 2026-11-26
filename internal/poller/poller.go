@@ -8,7 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +31,7 @@ type Status struct {
 	LastOK       time.Time
 	LastError    string
 	URL          string  // currently used URL (HTTP fetcher only)
+	Source       string  // detected decoder (adsb.Source…); "" before the first data
 	MsgPerSec    float64 // receiver message rate
 	Polls        int64
 	Failures     int64
@@ -52,6 +55,7 @@ type Poller struct {
 	fails    int
 	lastMsgs int64
 	lastNow  float64
+	urlGen   int // counts address changes
 }
 
 // New creates a Poller.
@@ -141,6 +145,10 @@ func (p *Poller) SetInterval(d time.Duration) {
 func (p *Poller) SetURL(u string) {
 	if p.setURL != nil {
 		p.setURL(u)
+		p.mu.Lock()
+		p.st.Source = "" // detected again with the next data
+		p.urlGen++
+		p.mu.Unlock()
 	}
 }
 
@@ -184,6 +192,12 @@ func (p *Poller) delay() time.Duration {
 	return d
 }
 
+// isTar1090 reports whether the path of an aircraft.json URL belongs to tar1090.
+func isTar1090(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && strings.Contains(u.Path, "tar1090")
+}
+
 // iteration performs one poll; returns true if the data source is exhausted.
 func (p *Poller) iteration(ctx context.Context) (end bool) {
 	defer func() {
@@ -193,6 +207,9 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	}()
 	rctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
+	p.mu.Lock()
+	gen := p.urlGen
+	p.mu.Unlock()
 	body, err := p.fetch(rctx)
 	if err == record.ErrEnd {
 		return true
@@ -203,6 +220,13 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	var snap *adsb.Snapshot
 	if err == nil {
 		snap, err = adsb.Parse(body)
+	}
+	source := ""
+	if err == nil {
+		source = snap.Source
+		if p.urlFn != nil && isTar1090(p.urlFn()) {
+			source = adsb.SourceReadsb // tar1090 is the readsb web interface
+		}
 	}
 	recv := p.Now()
 	p.mu.Lock()
@@ -219,6 +243,11 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 		return false
 	}
 	p.fails = 0
+	// readsb stays detected until the address changes: without its database a single
+	// document may lack every readsb-only key. Data of an old address does not count.
+	if gen == p.urlGen && p.st.Source != adsb.SourceReadsb {
+		p.st.Source = source
+	}
 	p.st.Online, p.st.OfflineSince, p.st.LastError, p.st.LastOK = true, time.Time{}, "", recv
 	if snap.Now > 0 {
 		p.st.ClockSkew = time.Duration((snap.Now - float64(recv.UnixNano())/1e9) * float64(time.Second))
