@@ -502,10 +502,10 @@ function updateMap() {
   if (selected) showInfo();
   syncTrail(); // after showInfo, which drops the selection of a vanished aircraft
 }
-/* Track of the selected aircraft since first reception, one at a time; hidden with labels "off".
+/* Track of the selected aircraft since first reception, one at a time, independent of the labels button.
    The server delivers the past, each update appends the current position. */
 function syncTrail() {
-  var a = labMode !== "off" && selected ? data.filter(function(x){ return x.hex === selected && x.has_pos; })[0] : null;
+  var a = selected ? data.filter(function(x){ return x.hex === selected && x.has_pos; })[0] : null;
   if (selTrail && (!a || selTrail.hex !== a.hex)) { map.removeLayer(selTrail.layer); selTrail = null; }
   if (!a) return;
   if (!selTrail) { loadTrail(a.hex); return; }

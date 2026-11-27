@@ -43,7 +43,7 @@ map.confirm_home	Set home here? ({lat}, {lon})	Haus hier setzen? ({lat}, {lon})	
 map.map_light	Light map	Karte hell	Carte claire	Mapa claro
 map.map_dark	Dark map	Karte dunkel	Carte sombre	Mapa oscuro
 map.labels_off	Labels: off	Label: aus	Noms : non	Nombres: no
-map.labels_sel	Labels: 1	Label: 1	Noms : 1	Nombres: 1
+map.labels_sel	Labels: selected	Label: Auswahl	Noms : sélection	Nombres: selección
 map.labels_all	Labels: all	Label: alle	Noms : tous	Nombres: todos
 map.rings_on	Rings: on	Ringe: an	Cercles : oui	Anillos: sí
 map.rings_off	Rings: off	Ringe: aus	Cercles : non	Anillos: no
