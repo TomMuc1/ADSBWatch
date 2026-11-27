@@ -9,7 +9,7 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or
 ## Features
 
 - **Live map and list** of all received aircraft in your browser, updated every second, with trail, altitude colours,
-  distance rings and filters.
+  distance rings and filters. Works on desktop, tablet and phone.
 - **Overflight log:** define a zone around your house (radius and altitude range). Every flight that enters it is stored
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
@@ -32,6 +32,13 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or
 | Statistics | Settings |
 | ![Status page](docs/screenshots/status.png) | |
 | Status page | |
+
+On tablet and phone:
+
+| | |
+|---|---|
+| <img src="docs/screenshots/tablet.png" alt="Tablet" width="560"> | <img src="docs/screenshots/phone.png" alt="Phone" width="180"> |
+| Tablet | Phone |
 
 The aircraft type comes from your receiver's aircraft database. Registration, type description and operator, as seen in
 the screenshots, appear only if that database provides them; a standard PiAware database may only know the type.

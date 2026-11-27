@@ -20,7 +20,7 @@ cd "$DIR"
 # grep exits 1 without matches (xargs then reports non-zero), so decide by the output.
 hits="$(find . \( -path ./.git -o -path ./.toolchain -o -path ./dist -o -path ./build -o -path ./privat \
 	-o -path ./.claude \) -prune -o -type f \
-	! -path './testdata/real-*.ndjson' ! -name .DS_Store -print0 |
+	! -name .DS_Store -print0 |
 	xargs -0 grep -nHIiE -f "$ACTIVE" -- || true)"
 if [ -n "$hits" ]; then
 	printf '%s\n' "$hits" | cut -c1-200

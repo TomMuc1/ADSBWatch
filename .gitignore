@@ -6,8 +6,6 @@ testdata/*.ndjson
 !testdata/sample.ndjson
 !testdata/sample-readsb.ndjson
 .DS_Store
-# private search patterns for scripts/check-private.sh
-.private-patterns
 # PDF manuals are created by "make pi"
 pi/*.pdf
 # local private data (devices, addresses, search patterns): never commit
