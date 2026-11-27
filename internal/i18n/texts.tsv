@@ -409,6 +409,7 @@ stats.db_unreachable	Database not reachable.	Datenbank nicht erreichbar.	Base de
 # Status page
 status.service	Service	Dienst	Service	Servicio
 status.version	Version	Version	Version	Versión
+status.version_bits	{version} ({bits}-bit)	{version} ({bits}-Bit)	{version} ({bits} bits)	{version} ({bits} bits)
 status.uptime	Uptime	Laufzeit	Durée de fonctionnement	Tiempo en marcha
 status.dur.days	{n} d	{n} Tg	{n} j	{n} d
 status.dur.hours	{n} h	{n} Std	{n} h	{n} h

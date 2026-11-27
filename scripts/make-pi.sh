@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/adsbwatch-pi-<version>.tar.gz (linux/arm64 binary + installer).
+# Build dist/adsbwatch-pi-<version>.tar.gz (arm64 and armhf binaries + installer).
 set -euo pipefail
 VERSION="${1:?usage: make-pi.sh <version>}"
 cd "$(dirname "$0")/.."
@@ -13,7 +13,9 @@ fi
 STAGE="dist/$NAME/adsbwatch-installer"
 rm -rf "dist/$NAME" "dist/$NAME.tar.gz"
 mkdir -p "$STAGE"
-install -m 0755 build/linux-arm64/adsbwatchd "$STAGE/adsbwatchd"
+for a in arm64 armhf; do
+	install -m 0755 "build/linux-$a/adsbwatchd" "$STAGE/adsbwatchd-$a"
+done
 install -m 0755 pi/install.sh "$STAGE/install.sh"
 install -m 0644 pi/adsbwatchd.service "$STAGE/adsbwatchd.service"
 install -m 0644 pi/README.txt "$STAGE/README.txt"

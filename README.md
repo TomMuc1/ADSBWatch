@@ -48,8 +48,9 @@ With readsb/tar1090, registration and type appear only if readsb runs with an ai
 
 - A receiver that serves `aircraft.json` over HTTP: PiAware/dump1090-fa or readsb/tar1090 (or another decoder with a
   compatible file). ADSBWatch detects which one it is.
-- To run ADSBWatch: a Raspberry Pi 4 with **64-bit** Raspberry Pi OS (or another arm64 Linux with systemd and `dpkg`).
-  It can be the receiver itself or a separate computer in the same network.
+- To run ADSBWatch: a Raspberry Pi Zero, 2, 3 or 4 with Raspberry Pi OS (64-bit recommended on Pi 3 and 4, 32-bit works
+  on all), or another arm64 or armhf Linux with systemd and `dpkg`. It can be
+  the receiver itself or a separate computer in the same network.
 - The map background is loaded from OpenStreetMap, so the browser needs internet access.
 
 **Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
@@ -58,7 +59,7 @@ databases, archives and backups; never `config.json`).
 
 ## Install on a Raspberry Pi
 
-1. Check the system. This must print `arm64`:
+1. Check the system. This must print `arm64` or `armhf`:
 
    ```bash
    dpkg --print-architecture
@@ -99,7 +100,7 @@ You need Go 1.20 (the last Go version that supports macOS 10.14). No cgo, no web
 
 ```bash
 make test       # go vet and all tests
-make build-pi   # build/linux-arm64/adsbwatchd
+make build-pi   # build/linux-arm64/adsbwatchd and build/linux-armhf/adsbwatchd
 ```
 
 To try the interface without a receiver, replay the short sample recording (about one minute of anonymised data with

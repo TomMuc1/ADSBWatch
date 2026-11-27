@@ -1,8 +1,9 @@
 ADSBWatch on the Raspberry Pi
 =============================
 
-Requirement: Raspberry Pi 4 with 64-bit Raspberry Pi OS.
-Check in a terminal:  dpkg --print-architecture   (must print "arm64")
+Requirement: Raspberry Pi Zero, 2, 3 or 4 with Raspberry Pi OS
+(64-bit recommended on Pi 3 and 4, 32-bit works on all).
+Check in a terminal:  dpkg --print-architecture   (must print "arm64" or "armhf")
 
 1. Copy the package to the Pi
    - with a USB stick, or

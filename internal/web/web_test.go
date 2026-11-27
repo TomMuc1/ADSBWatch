@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestStatus(t *testing.T) {
 	h := s.Handler()
 	var st StatusDTO
 	json.Unmarshal(get(h, "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
-	if st.Aircraft != 3 || st.WithPosition != 1 || st.UptimeS != 3603 || st.Version != "test" {
+	if st.Aircraft != 3 || st.WithPosition != 1 || st.UptimeS != 3603 || st.Version != "test" || st.Bits != strconv.IntSize {
 		t.Errorf("%+v", st)
 	}
 	// The pause function was removed (K2-1): old clients must not be able to stop polling.

@@ -30,15 +30,19 @@ build:
 	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -trimpath \
 		-ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/adsbwatchd
 
-# Raspberry Pi (64-bit Raspberry Pi OS): static linux/arm64 binary.
+# Raspberry Pi OS: static binaries for 64-bit (linux/arm64) and 32-bit (linux/arm,
+# ARMv6, so that it also runs on the Pi Zero and Pi 1).
 build-pi:
-	mkdir -p build/linux-arm64
+	mkdir -p build/linux-arm64 build/linux-armhf
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath \
 		-ldflags "-s -w -X main.version=$(VERSION)" -o build/linux-arm64/adsbwatchd ./cmd/adsbwatchd
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 $(GO) build -trimpath \
+		-ldflags "-s -w -X main.version=$(VERSION)" -o build/linux-armhf/adsbwatchd ./cmd/adsbwatchd
 
-# Vet for linux/arm64 (also compiles *_linux.go files and tests).
+# Vet for both Pi architectures (also compiles *_linux.go files and tests).
 vet-pi:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) vet ./...
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 $(GO) vet ./...
 
 check-minos: build
 	./scripts/check-minos.sh 10.14 $(BIN)

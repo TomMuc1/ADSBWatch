@@ -23,7 +23,8 @@
 <p>This manual is also in <code>~/ADSBWatch/MANUAL.pdf</code>.</p>
 
 <h2>1. Install on the Raspberry Pi</h2>
-<p>You need a Raspberry Pi 4 with 64-bit Raspberry Pi OS. This must print <code>arm64</code>:</p>
+<p>You need a Raspberry Pi Zero, 2, 3 or 4 with Raspberry Pi OS (64-bit recommended on Pi 3 and 4, 32-bit works on all).
+This must print <code>arm64</code> or <code>armhf</code>:</p>
 <pre>dpkg --print-architecture</pre>
 <p>Copy the package to the Pi, then run as your normal user:</p>
 <pre>tar xzf adsbwatch-pi-&lt;version&gt;.tar.gz

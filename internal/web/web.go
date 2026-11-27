@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +161,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 // StatusDTO is returned by /api/status.
 type StatusDTO struct {
 	Version      string  `json:"version"`
+	Bits         int     `json:"bits"` // 32 or 64: which of the binaries is running
 	UptimeS      int64   `json:"uptime_s"`
 	Online       bool    `json:"online"`
 	LastError    string  `json:"last_error,omitempty"`
@@ -209,7 +211,7 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 		inZone = s.InZone()
 	}
 	return StatusDTO{DB: db, InZone: inZone, HouseSet: s.home() != nil,
-		Version: s.Version, UptimeS: int64(now.Sub(s.Started).Seconds()),
+		Version: s.Version, Bits: strconv.IntSize, UptimeS: int64(now.Sub(s.Started).Seconds()),
 		Online: st.Online, LastError: st.LastError, URL: st.URL, Source: st.Source,
 		MsgPerSec: st.MsgPerSec, Aircraft: len(all), WithPosition: withPos,
 		ClockSkewS: st.ClockSkew.Seconds(), Polls: st.Polls, Failures: st.Failures,

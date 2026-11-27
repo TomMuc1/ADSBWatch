@@ -48,7 +48,7 @@ function rows(table, list) {
 function refresh() {
   Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
     var st = x[0], sy = x[1]; $("err").textContent = "";
-    rows($("svc"), [[t("status.version"), st.version || "–"], ["Go", sy.go_version], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), t("status.memory_value", {total:bytes(sy.mem_sys_bytes), heap:bytes(sy.mem_heap_bytes)})]]);
+    rows($("svc"), [[t("status.version"), st.version ? t("status.version_bits", {version:st.version, bits:st.bits}) : "–"], ["Go", sy.go_version], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), t("status.memory_value", {total:bytes(sy.mem_sys_bytes), heap:bytes(sy.mem_heap_bytes)})]]);
     rows($("rcv"), [
       [t("status.state"), st.online ? t("status.online") : t("status.offline"), st.online ? "ok" : "bad"],
       [t("status.address"), st.url || "–"], [t("status.decoder"), decoder(st.source)], [t("status.msg_rate"), I18N.num(st.msg_per_sec)], [t("status.aircraft"), t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],

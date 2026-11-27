@@ -1,5 +1,5 @@
 #!/bin/bash
-# ADSBWatch installer for 64-bit Raspberry Pi OS (install / update / --uninstall / --purge).
+# ADSBWatch installer for 64-bit and 32-bit Raspberry Pi OS (install / update / --uninstall / --purge).
 set -euo pipefail
 
 BIN=/usr/local/bin/adsbwatchd
@@ -11,6 +11,17 @@ DROPIN=$DROPIN_DIR/datadir.conf
 LOGS=/var/log/adsbwatch
 USER_NAME=adsbwatch
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# >>> arch
+# Prints the binary in this package for a Debian architecture. dpkg is asked, not uname -m:
+# 32-bit Raspberry Pi OS often runs a 64-bit kernel.
+arch_binary() {
+  case "$1" in
+    arm64|armhf) echo "adsbwatchd-$1" ;;
+    *) echo "This package needs Raspberry Pi OS (arm64 or armhf). Found: $1." >&2; return 1 ;;
+  esac
+}
+# <<< arch
 
 usage() {
   cat <<EOF
@@ -90,12 +101,8 @@ fi
 
 # ---- install / update ----
 arch="$(dpkg --print-architecture 2>/dev/null || echo unknown)"
-if [ "$arch" != "arm64" ]; then
-  echo "This package needs 64-bit Raspberry Pi OS (arm64). Found: $arch." >&2
-  echo "Please install the 64-bit image." >&2
-  exit 1
-fi
-for f in adsbwatchd adsbwatchd.service; do
+SRC_BIN="$(arch_binary "$arch")" || exit 1
+for f in "$SRC_BIN" adsbwatchd.service; do
   [ -f "$HERE/$f" ] || { echo "File missing next to the script: $f" >&2; exit 1; }
 done
 
@@ -173,7 +180,7 @@ PY
   cfg_note="Settings are now in $NEWCFG (old files: $DATA/alt/)."
 fi
 
-install -m 0755 "$HERE/adsbwatchd" "$BIN"
+install -m 0755 "$HERE/$SRC_BIN" "$BIN"
 install -m 0644 "$HERE/adsbwatchd.service" "$UNIT"
 
 # ProtectHome=tmpfs shows an empty /home; BindPaths makes only the data folder visible and writable.
