@@ -9,11 +9,19 @@ import (
 	"time"
 
 	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/geo"
 )
 
 const (
 	// PosStaleAfter: positions older than this are considered stale (SPEC 3).
 	PosStaleAfter = 15 * time.Second
+
+	// HistStep and HistMax bound the compact per-aircraft history shown as the
+	// track of the selected aircraft: at most one point per HistStep, nothing
+	// older than HistMax. Memory is about 24 bytes per point, so 300 aircraft
+	// tracked for one hour need about 5 MB.
+	HistStep = 5 * time.Second
+	HistMax  = 4 * time.Hour
 )
 
 // Config limits memory use and defines expiry.
@@ -46,6 +54,14 @@ type Point struct {
 	Track   *float64
 }
 
+// HistPoint is one sample of the compact history.
+type HistPoint struct {
+	TS       int64 // Unix seconds
+	Lat, Lon float32
+	AltM     float32 // flight altitude, only valid if HasAlt
+	HasAlt   bool    // false on the ground or without altitude
+}
+
 // Track is the live state of one aircraft. Values returned by the Tracker are
 // copies and safe to use without locking.
 type Track struct {
@@ -53,6 +69,8 @@ type Track struct {
 	LastSeen time.Time // server time of last message (receive time - seen)
 	PosTime  time.Time // server time of last position; zero if none
 	Trail    []Point   // oldest first
+
+	hist []HistPoint // oldest first; not part of copies, see History
 
 	baroF, geomF altFilter // outlier filters, not exposed
 }
@@ -154,9 +172,31 @@ func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 		if i > 0 {
 			tr.Trail = append(tr.Trail[:0:0], tr.Trail[i:]...)
 		}
+		tr.addHist(pt, &a)
 	}
 	t.expireLocked(recv)
 	t.capLocked()
+}
+
+// addHist appends the current position of a to the compact history.
+func (tr *Track) addHist(pt time.Time, a *adsb.Aircraft) {
+	ts := pt.Unix()
+	if n := len(tr.hist); n > 0 && ts-tr.hist[n-1].TS < int64(HistStep/time.Second) {
+		return
+	}
+	h := HistPoint{TS: ts, Lat: float32(*a.Lat), Lon: float32(*a.Lon)}
+	if m, src, ok := geo.FlightAltM(a.AltBaro, a.AltGeom, a.Ground); ok && src != geo.SourceGround {
+		h.AltM, h.HasAlt = float32(m), true
+	}
+	tr.hist = append(tr.hist, h)
+	cut := ts - int64(HistMax/time.Second)
+	i := 0
+	for i < len(tr.hist) && tr.hist[i].TS < cut {
+		i++
+	}
+	if i > 0 {
+		tr.hist = append(tr.hist[:0:0], tr.hist[i:]...)
+	}
 }
 
 func (t *Tracker) expireLocked(now time.Time) {
@@ -184,6 +224,7 @@ func (t *Tracker) capLocked() {
 func (tr *Track) clone() Track {
 	c := *tr
 	c.Trail = append([]Point(nil), tr.Trail...)
+	c.hist = nil
 	return c
 }
 
@@ -208,6 +249,18 @@ func (t *Tracker) Get(hex string) (Track, bool) {
 		return Track{}, false
 	}
 	return tr.clone(), true
+}
+
+// History returns a copy of the compact history of one aircraft, oldest first.
+// ok is false if the aircraft is unknown.
+func (t *Tracker) History(hex string) (pts []HistPoint, ok bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	tr, ok := t.m[hex]
+	if !ok {
+		return nil, false
+	}
+	return append([]HistPoint(nil), tr.hist...), true
 }
 
 // Len returns the number of tracked aircraft.

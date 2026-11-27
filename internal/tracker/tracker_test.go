@@ -158,3 +158,70 @@ func TestAltGroundUntouched(t *testing.T) {
 		t.Error("nil altitude must stay nil")
 	}
 }
+
+func TestHistoryThinning(t *testing.T) {
+	tr := New(Config{})
+	for i := 0; i <= 60; i++ {
+		tr.Update(snap(ac("aaaaaa", 50+float64(i)*0.001, 0, 0)), t0.Add(time.Duration(i)*time.Second))
+	}
+	h, ok := tr.History("aaaaaa")
+	if !ok || len(h) != 13 { // 0, 5, ..., 60 s
+		t.Fatalf("ok=%v len=%d, want 13", ok, len(h))
+	}
+	for i, p := range h {
+		if want := t0.Unix() + int64(i*5); p.TS != want {
+			t.Errorf("point %d: ts=%d, want %d", i, p.TS, want)
+		}
+	}
+	if !h[0].HasAlt || h[0].AltM != 3048 || h[0].Lat != 50 || h[0].Lon != 8 {
+		t.Errorf("first point: %+v", h[0])
+	}
+}
+
+func TestHistoryMaxAge(t *testing.T) {
+	tr := New(Config{})
+	const step = 30 * time.Second // below Expire
+	n := int(HistMax/step) + 20
+	for i := 0; i <= n; i++ {
+		tr.Update(snap(ac("aaaaaa", 50, 0, 0)), t0.Add(time.Duration(i)*step))
+	}
+	h, _ := tr.History("aaaaaa")
+	span := time.Duration(h[len(h)-1].TS-h[0].TS) * time.Second
+	if span != HistMax || h[len(h)-1].TS != t0.Add(time.Duration(n)*step).Unix() {
+		t.Errorf("span=%v len=%d", span, len(h))
+	}
+}
+
+func TestHistoryWithoutAltitude(t *testing.T) {
+	tr := New(Config{})
+	ground := ac("aaaaaa", 50, 0, 0)
+	ground.AltBaro, ground.Ground = nil, true
+	none := ac("bbbbbb", 50, 0, 0)
+	none.AltBaro = nil
+	tr.Update(snap(ground, none), t0)
+	for _, hex := range []string{"aaaaaa", "bbbbbb"} {
+		h, ok := tr.History(hex)
+		if !ok || len(h) != 1 || h[0].HasAlt {
+			t.Errorf("%s: ok=%v %+v", hex, ok, h)
+		}
+	}
+}
+
+func TestHistoryCopies(t *testing.T) {
+	tr := New(Config{})
+	tr.Update(snap(ac("aaaaaa", 50, 0, 0)), t0)
+	h, _ := tr.History("aaaaaa")
+	h[0].Lat = 99
+	if again, _ := tr.History("aaaaaa"); again[0].Lat == 99 {
+		t.Error("History must return a copy")
+	}
+	if got, _ := tr.Get("aaaaaa"); got.hist != nil {
+		t.Error("Get must not copy the history")
+	}
+	if all := tr.All(); all[0].hist != nil {
+		t.Error("All must not copy the history")
+	}
+	if _, ok := tr.History("ffffff"); ok {
+		t.Error("unknown aircraft must return false")
+	}
+}

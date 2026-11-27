@@ -332,7 +332,7 @@ var BANDS = [ // flight altitude in m
   { max:300, c:"#d32f2f" }, { max:1000, c:"#f57c00" }, { max:2000, c:"#fbc02d" }, { max:4000, c:"#43a047" },
   { max:8000, c:"#1e88e5" }, { max:1e9, c:"#8e24aa" } ];
 BANDS.forEach(function(b, i) { b.label = b.max < 1e9 ? "< " + U.alt(b.max) : "≥ " + U.alt(BANDS[i - 1].max); });
-var GREY = "#8a8a8a", selected = null, firstFit = true, markers = {}, trails = {}, TRAIL_MS = 120000;
+var GREY = "#8a8a8a", selected = null, firstFit = true, markers = {}, selTrail = null;
 var map = L.map("map", { preferCanvas:true, zoomControl:true, scrollWheelZoom:false, zoomSnap:0, zoomDelta:0.25 }).setView([50.5, 9.0], 7);
 ADSBSmoothZoom.attach(map);
 /* remember the map view per device (K6-5): restored on load, so switching pages keeps the position */
@@ -373,12 +373,14 @@ zoneCtl.onAdd = function() { var b = document.createElement("button"); b.type = 
 zoneCtl.addTo(map);
 map.on("click", function() { selectAc(null); });
 
-function colorFor(a) {
-  if (a.ground || (a.has_pos && !a.pos_fresh)) return GREY;
-  var h = a.alt_m;
+function bandColor(h) { // flight altitude in m, null = unknown or on the ground
   if (h == null) return GREY;
   for (var i = 0; i < BANDS.length; i++) if (h < BANDS[i].max) return BANDS[i].c;
   return GREY;
+}
+function colorFor(a) {
+  if (a.ground || (a.has_pos && !a.pos_fresh)) return GREY;
+  return bandColor(a.alt_m);
 }
 
 /* house marker + storage zone circle; click on the map sets the house */
@@ -436,7 +438,7 @@ var labCtl = L.control({ position:"topleft" });
 labCtl.onAdd = function() {
   var b = document.createElement("button"); b.type = "button";
   function lab() { b.textContent = LABEL_MODES.filter(function(x){ return x[0] === labMode; })[0][1]; }
-  b.onclick = function(e) { e.stopPropagation(); var i = LABEL_MODES.map(function(x){ return x[0]; }).indexOf(labMode); labMode = LABEL_MODES[(i + 1) % 3][0]; localStorage.setItem("adsbw.labels", labMode); lab(); applyLabels(); };
+  b.onclick = function(e) { e.stopPropagation(); var i = LABEL_MODES.map(function(x){ return x[0]; }).indexOf(labMode); labMode = LABEL_MODES[(i + 1) % 3][0]; localStorage.setItem("adsbw.labels", labMode); lab(); applyLabels(); updateMap(); };
   lab(); L.DomEvent.disableClickPropagation(b); return b;
 };
 labCtl.addTo(map); applyLabels();
@@ -491,26 +493,51 @@ function updateMap() {
     ac.lastChild.textContent = labelFor(a); m.setTooltipContent(labelFor(a));
     ac.className = "ac" + (a.hex === selected ? " sel" : "") + (inAlarmZone(a) ? " inalarm" : "");
     el.style.zIndex = a.hex === selected ? 100000 : Math.round(a.alt_baro_ft || 0);
-    // client-side trail of the last 2 minutes (only when the position changes)
-    var tl = trails[a.hex] || (trails[a.hex] = { pts:[], line:null }), last = tl.pts[tl.pts.length-1];
-    if (!last || last[0] !== a.lat || last[1] !== a.lon) tl.pts.push([a.lat, a.lon, now]);
-    while (tl.pts.length && now - tl.pts[0][2] > TRAIL_MS) tl.pts.shift();
-    if (a.hex !== selected) {   // trail only for the selected aircraft (points are still collected)
-      if (tl.line) { map.removeLayer(tl.line); tl.line = null; }
-    } else if (tl.pts.length > 1) {
-      var ll = tl.pts.map(function(p){ return [p[0], p[1]]; });
-      if (!tl.line) tl.line = L.polyline(ll, { weight:2, opacity:.7, interactive:false }).addTo(map); else tl.line.setLatLngs(ll);
-      tl.line.setStyle({ color: a.emergency ? "#ff1744" : colorFor(a) });
-    }
   });
   Object.keys(markers).forEach(function(h) {   // aircraft gone or lost position
     if (seen[h]) return;
     map.removeLayer(markers[h]); delete markers[h];
-    if (trails[h] && trails[h].line) map.removeLayer(trails[h].line);
-    delete trails[h];
   });
   if (firstFit && !savedView && (!cfg || cfg.house.lat == null) && Object.keys(markers).length) { firstFit = false; viewReady = true; fitAll(); }
   if (selected) showInfo();
+  syncTrail(); // after showInfo, which drops the selection of a vanished aircraft
+}
+/* Track of the selected aircraft since first reception, one at a time; hidden with labels "off".
+   The server delivers the past, each update appends the current position. */
+function syncTrail() {
+  var a = labMode !== "off" && selected ? data.filter(function(x){ return x.hex === selected && x.has_pos; })[0] : null;
+  if (selTrail && (!a || selTrail.hex !== a.hex)) { map.removeLayer(selTrail.layer); selTrail = null; }
+  if (!a) return;
+  if (!selTrail) { loadTrail(a.hex); return; }
+  if (!selTrail.loaded) return;
+  var last = selTrail.pts[selTrail.pts.length - 1], changed = false;
+  if (!last || last[0] !== a.lat || last[1] !== a.lon) { selTrail.pts.push([a.lat, a.lon, a.ground ? null : a.alt_m]); changed = true; }
+  if (changed || selTrail.emergency !== a.emergency) { selTrail.emergency = a.emergency; drawTrail(); }
+}
+function loadTrail(hex) {
+  var tl = selTrail = { hex:hex, pts:[], layer:L.layerGroup().addTo(map), loaded:false, emergency:false };
+  fetch("/api/aircraft/" + encodeURIComponent(hex) + "/trail")
+    .then(function(r) { if (!r.ok) throw new Error("trail: HTTP " + r.status); return r.json(); })
+    .then(function(j) { tl.pts = j.points; })
+    .catch(function(err) { console.warn(err); }) // the track then starts at the current position
+    .then(function() {
+      if (selTrail !== tl) return; // another aircraft was selected meanwhile
+      tl.loaded = true; drawTrail();
+    });
+}
+/* one polyline per run of equal colour; the point of a colour change belongs to both runs */
+function drawTrail() {
+  selTrail.layer.clearLayers();
+  var pts = selTrail.pts, run = [], color = null;
+  function colorOf(p) { return selTrail.emergency ? "#ff1744" : bandColor(p[2]); }
+  function flush() { if (run.length > 1) L.polyline(run, { color:color, weight:3, opacity:.9, interactive:false }).addTo(selTrail.layer); }
+  pts.forEach(function(p) {
+    var c = colorOf(p);
+    run.push([p[0], p[1]]);
+    if (color === null) color = c;
+    else if (c !== color) { flush(); run = [[p[0], p[1]]]; color = c; }
+  });
+  flush();
 }
 /* first view once the configuration is loaded (K6-5 adds the saved view here) */
 function startView() {

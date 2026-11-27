@@ -8,8 +8,10 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or
 
 ## Features
 
-- **Live map and list** of all received aircraft in your browser, updated every second, with trail, altitude colours,
-  distance rings and filters. Works on desktop, tablet and phone.
+- **Live map and list** of all received aircraft in your browser, updated every second, with altitude colours, distance
+  rings and filters. Select an aircraft to see its full track since first reception (up to 4 hours), coloured by
+  altitude; with the labels button set to “off”, neither labels nor the track are shown. Works on desktop, tablet and
+  phone.
 - **Overflight log:** define a zone around your house (radius and altitude range). Every flight that enters it is stored
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.

@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"sort"
@@ -84,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/health", s.health)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/aircraft", s.aircraft)
+	mux.HandleFunc("/api/aircraft/", s.aircraftTrail)
 	mux.HandleFunc("/api/stream", s.stream)
 	mux.HandleFunc("/api/config", s.configAPI)
 	mux.HandleFunc("/api/i18n", s.i18nAPI)
@@ -367,6 +369,38 @@ func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
 
 func (s *Server) aircraft(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.aircraftDTOs(s.Tracker.All()))
+}
+
+// TrailDTO is returned by /api/aircraft/{hex}/trail.
+type TrailDTO struct {
+	Hex string `json:"hex"`
+	// Points is [lat, lon, alt_m] per sample, oldest first; alt_m is null on the
+	// ground or without altitude.
+	Points [][3]*float64 `json:"points"`
+}
+
+// aircraftTrail serves GET /api/aircraft/{hex}/trail: the track of one live
+// aircraft since first reception (at most tracker.HistMax).
+func (s *Server) aircraftTrail(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/aircraft/"), "/")
+	if r.Method != http.MethodGet || len(parts) != 2 || parts[1] != "trail" {
+		http.NotFound(w, r)
+		return
+	}
+	hist, ok := s.Tracker.History(parts[0])
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	deg := func(v float32) *float64 { return ptr(math.Round(float64(v)*1e5) / 1e5) }
+	out := TrailDTO{Hex: parts[0], Points: make([][3]*float64, len(hist))}
+	for i, h := range hist {
+		out.Points[i] = [3]*float64{deg(h.Lat), deg(h.Lon), nil}
+		if h.HasAlt {
+			out.Points[i][2] = ptr(math.Round(float64(h.AltM)))
+		}
+	}
+	writeJSON(w, out)
 }
 
 // StreamEvent is the payload of one SSE "update" event.

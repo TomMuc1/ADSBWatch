@@ -83,6 +83,36 @@ func TestAircraftAPI(t *testing.T) {
 	}
 }
 
+func TestAircraftTrailAPI(t *testing.T) {
+	s := newServer()
+	s.Tracker.Update(&adsb.Snapshot{Aircraft: []adsb.Aircraft{
+		{Hex: "3c6444", Lat: f(50.1234567), Lon: f(8.1), Ground: true, Seen: f(0), SeenPos: f(0)},
+	}}, t0.Add(10*time.Second))
+	h := s.Handler()
+	w := get(h, "/api/aircraft/3c6444/trail", "127.0.0.1:1")
+	want := `{"hex":"3c6444","points":[[50,8,10668],[50.12346,8.1,null]]}`
+	if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != want {
+		t.Errorf("code=%d body=%s", w.Code, got)
+	}
+	// known aircraft without any position: empty list, not null
+	if got := strings.TrimSpace(get(h, "/api/aircraft/bbbbbb/trail", "127.0.0.1:1").Body.String()); got != `{"hex":"bbbbbb","points":[]}` {
+		t.Errorf("without position: %s", got)
+	}
+	for _, path := range []string{"/api/aircraft/ffffff/trail", "/api/aircraft/3c6444", "/api/aircraft/3c6444/",
+		"/api/aircraft/3c6444/trail/x", "/api/aircraft/3c6444/other"} {
+		if c := get(h, path, "127.0.0.1:1").Code; c != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, c)
+		}
+	}
+	r := httptest.NewRequest("POST", "/api/aircraft/3c6444/trail", nil)
+	r.RemoteAddr = "127.0.0.1:1"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("POST = %d, want 404", rec.Code)
+	}
+}
+
 func TestStatus(t *testing.T) {
 	s := newServer()
 	h := s.Handler()

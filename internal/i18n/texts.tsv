@@ -42,9 +42,9 @@ map.set_home_cancel	Cancel – click the map	Abbrechen – Karte anklicken	Annul
 map.confirm_home	Set home here? ({lat}, {lon})	Haus hier setzen? ({lat}, {lon})	Placer le domicile ici ? ({lat}, {lon})	¿Fijar la casa aquí? ({lat}, {lon})
 map.map_light	Light map	Karte hell	Carte claire	Mapa claro
 map.map_dark	Dark map	Karte dunkel	Carte sombre	Mapa oscuro
-map.labels_off	Labels: off	Beschriftung: aus	Étiquettes : non	Etiquetas: no
-map.labels_sel	Labels: selected	Beschriftung: ausgewählt	Étiquettes : sélection	Etiquetas: selección
-map.labels_all	Labels: all	Beschriftung: alle	Étiquettes : toutes	Etiquetas: todas
+map.labels_off	Labels: off	Label: aus	Noms : non	Nombres: no
+map.labels_sel	Labels: 1	Label: 1	Noms : 1	Nombres: 1
+map.labels_all	Labels: all	Label: alle	Noms : tous	Nombres: todos
 map.rings_on	Rings: on	Ringe: an	Cercles : oui	Anillos: sí
 map.rings_off	Rings: off	Ringe: aus	Cercles : non	Anillos: no
 map.legend	Altitude	Flughöhe	Altitude	Altitud
