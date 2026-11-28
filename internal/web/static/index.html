@@ -401,7 +401,17 @@ var zoneCtl = L.control({ position:"topleft" });
 zoneCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.zone_btn"); b.id = "zoneBtn"; b.disabled = true;
   b.onclick = function(e) { e.stopPropagation(); if (zoneCircle) map.fitBounds(zoneCircle.getBounds(), { padding:[40,40] }); }; return b; };
 zoneCtl.addTo(map);
-map.on("click", function() { selectAc(null); });
+/* a click/tap next to an aircraft selects the nearest one within a tolerance (small icons are hard to hit with a finger);
+   only an empty spot clears the selection */
+var COARSE = !!(window.matchMedia && window.matchMedia("(pointer:coarse)").matches), HIT_PX = COARSE ? 24 : 8;
+map.on("click", function(e) {
+  var best = null, bestD = HIT_PX;
+  if (!setHouseMode) Object.keys(markers).forEach(function(h) {
+    var d = map.latLngToContainerPoint(markers[h].getLatLng()).distanceTo(e.containerPoint);
+    if (d <= bestD) { bestD = d; best = h; }
+  });
+  selectAc(best);
+});
 
 function bandColor(h) { // flight altitude in m, null = unknown or on the ground
   if (h == null) return GREY;
@@ -523,6 +533,9 @@ function updateMap() {
     ac.lastChild.textContent = labelFor(a); m.setTooltipContent(labelFor(a));
     ac.className = "ac" + (a.hex === selected ? " sel" : "") + (inAlarmZone(a) ? " inalarm" : "");
     el.style.zIndex = a.hex === selected ? 100000 : Math.round(a.alt_baro_ft || 0);
+    if (COARSE) {   // touch devices (no hover): the selected aircraft always shows its tooltip, the others none
+      if (a.hex === selected) { if (!m.isTooltipOpen()) m.openTooltip(); } else if (m.isTooltipOpen()) m.closeTooltip();
+    }
   });
   Object.keys(markers).forEach(function(h) {   // aircraft gone or lost position
     if (seen[h]) return;
