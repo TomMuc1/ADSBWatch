@@ -52,7 +52,28 @@
   .legend { font-size:10.8px; padding:5px 7px; }
   .legend i { width:10px; height:10px; margin-right:5px; }
   .legend h4 { margin:0; font-size:10.8px; cursor:pointer; user-select:none; }
-  @media (max-width:900px) { main { flex-direction:column; } #map { flex:none; height:45vh; } #split, #sideTog { display:none; } .side, body.sidehidden .side { display:flex; width:auto; flex:1; } }
+  /* narrow screens: the whole page scrolls, map on top, list below at full length */
+  @media (max-width:900px) {
+    html, body { height:auto; }
+    main { flex:none; flex-direction:column; }
+    #map { flex:none; height:60vh; }
+    #split, #sideTog { display:none; }
+    .side, body.sidehidden .side { display:flex; width:auto; flex:none; }
+    .listp, .wrap { flex:none; }
+    .wrap { overflow-x:auto; overflow-y:visible; }
+  }
+  /* phones held sideways: map and side column side by side, the whole side column scrolls */
+  @media (orientation:landscape) and (max-height:500px) {
+    html, body { height:100%; }
+    main { flex:1; min-height:0; flex-direction:row; }
+    #map { flex:1; height:auto; }
+    #split, #sideTog { display:none; }
+    .side, body.sidehidden .side { display:flex; width:42%; flex:none; padding:4px; gap:4px; overflow-y:auto; }
+    .side > .panel, .listp, .wrap { flex:none; }
+    .wrap { overflow-x:auto; overflow-y:visible; }
+  }
+  /* touch devices (phones, tablets): no info box over the map for the selected aircraft */
+  @media (pointer:coarse) { #info { display:none !important; } }
   .ac { position:relative; width:0; height:0; }
   .ac svg { position:absolute; left:-12px; top:-12px; width:24px; height:24px; overflow:visible; }
   .ac.sel svg path[class="cls-2"] { stroke:#ffeb3b; stroke-width:.8px; }
@@ -62,8 +83,8 @@
   html[data-map="dark"] .ringlbl { color:#fff; }
   .ac .lbl { position:absolute; left:16px; top:-8px; white-space:nowrap; font-size:11px; font-weight:600; color:#111; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; }
   .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
-  #info { position:absolute; right:10px; bottom:24px; z-index:1000; min-width:230px; max-width:320px; display:none; }
-  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; } #info td { border:0; padding:1px 4px 1px 0; } #info td:first-child { color:#555; }
+  #info { position:absolute; right:10px; bottom:24px; z-index:1000; max-width:200px; display:none; }
+  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; }
   #info .x { float:right; cursor:pointer; padding:0 4px; }
   tbody tr { cursor:pointer; } tr.sel td { background:rgba(255,215,0,.25); }
   table { border-collapse:collapse; width:100%; white-space:nowrap; }
@@ -592,7 +613,7 @@ function showInfo() {
     [t("map.info.position"), a.has_pos ? fmt(a.lat,4) + (I18N.num(1.5, 1).indexOf(",") < 0 ? ", " : "; ") + fmt(a.lon,4) + (a.pos_fresh ? "" : " " + t("map.info.pos_stale")) : t("map.info.pos_none")],
     [t("map.info.signal"), a.rssi == null ? "–" : fmt(a.rssi,1) + " dBFS"], [t("map.info.last_seen"), fmt(a.seen_s,0) + " s"] ];
   var tb = document.createElement("table");
-  rows.forEach(function(r) { var tr = document.createElement("tr"), c1 = document.createElement("td"), c2 = document.createElement("td"); c1.textContent = r[0]; c2.textContent = r[1]; tr.appendChild(c1); tr.appendChild(c2); tb.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"), c = document.createElement("td"); c.textContent = r[1]; tr.appendChild(c); tb.appendChild(tr); });
   box.appendChild(tb); box.style.display = "block";
 }
 
