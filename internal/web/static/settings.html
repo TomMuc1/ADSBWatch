@@ -47,7 +47,7 @@
 <body>
 <header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="status.html" data-i18n="nav.status">Status</a><span data-i18n="nav.settings">Settings</span></header>
 <main class="t12">
-<p id="manualhint"></p>
+<div class="panel"><div class="pb" id="manualhint"></div></div>
 <div id="msg"></div>
 <form id="f" autocomplete="off" novalidate>
 <fieldset class="panel"><div class="ph">Language / Sprache / Langue / Idioma</div><div class="pb">
@@ -244,7 +244,8 @@ loadArchives();
 // ---- "Each setting is explained in the manual." with a link on the placeholder ----
 (function() {
   var parts = t("settings.manual_hint").split("{manual}"), a = document.createElement("a");
-  a.href = "manual.html"; a.textContent = t("settings.manual_link");
+  a.href = "manual.html"; a.target = "_blank"; a.rel = "noopener";
+  a.textContent = t("settings.manual_link") + " ↗";
   $("manualhint").append(parts[0], a, parts[1] || "");
   I18N.apply($("manualhint")); // keeps ?lang on the link
 })();
