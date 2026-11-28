@@ -83,6 +83,7 @@ type Writer struct {
 	pathShown   string
 	bufAtFailed int
 	recalcWG    sync.WaitGroup // running mission re-evaluations (tests wait on it)
+	reclassify  bool           // the next open has to re-evaluate (see Reclassify)
 }
 
 // NewWriter creates a Writer; call Flush once at start to open the database.
@@ -201,19 +202,46 @@ func (w *Writer) open(path string) (*DB, error) {
 		db, err = Open(path)
 	}
 	if err == nil && db != nil {
-		w.recalcWG.Add(1)
-		safe.Go("Einsatz-Neubewertung", func() {
-			defer w.recalcWG.Done()
-			w.recalcEinsatz(db)
-		})
+		if w.reclassify { // mu is held by Flush
+			if e := invalidateEinsatz(db); e != nil {
+				w.logf("mission re-evaluation: %v", e)
+			} else {
+				w.reclassify = false
+			}
+		}
+		w.startRecalc(db, false)
 	}
 	return db, err
 }
 
+// Reclassify re-evaluates all stored passes in the background; call it after the aircraft
+// data changed (aircraft list imported, removed or moved). Without an open database, or
+// while the path was changed and the new one is not open yet, it happens at the next open.
+func (w *Writer) Reclassify() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.db == nil || w.db.Path != w.Path() {
+		w.reclassify = true
+		return
+	}
+	if err := invalidateEinsatz(w.db); err != nil {
+		w.logf("mission re-evaluation: %v", err)
+	}
+	w.startRecalc(w.db, true)
+}
+
+func (w *Writer) startRecalc(db *DB, force bool) {
+	w.recalcWG.Add(1)
+	safe.Go("Einsatz-Neubewertung", func() {
+		defer w.recalcWG.Done()
+		w.recalcEinsatz(db, force)
+	})
+}
+
 // recalcEinsatz runs RecalcEinsatz on db over the writer's connection, one block per lock,
 // and stops as soon as db is no longer the current database.
-func (w *Writer) recalcEinsatz(db *DB) {
-	n, err := RecalcEinsatz(db, w.Peek, func(fn func() error) error {
+func (w *Writer) recalcEinsatz(db *DB, force bool) {
+	n, err := recalcPasses(db, force, w.Peek, func(fn func() error) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if w.db != db {

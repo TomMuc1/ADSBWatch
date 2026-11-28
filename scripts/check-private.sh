@@ -18,7 +18,7 @@ grep -vE '^[[:space:]]*(#|$)' "$PATTERNS" > "$ACTIVE" || { echo "error: $PATTERN
 cd "$DIR"
 # Skipped: git data, toolchain, build output and local-only files.
 # grep exits 1 without matches (xargs then reports non-zero), so decide by the output.
-hits="$(find . \( -path ./.git -o -path ./.toolchain -o -path ./dist -o -path ./build -o -path ./privat \
+hits="$(find . \( -path ./.git -o -path ./.toolchain -o -path ./dist -o -path ./build -o -path ./privat -o -path ./public \
 	-o -path ./.claude \) -prune -o -type f \
 	! -name .DS_Store -print0 |
 	xargs -0 grep -nHIiE -f "$ACTIVE" -- || true)"

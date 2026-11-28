@@ -17,6 +17,7 @@ import (
 const (
 	dlCurrentDB   = "adsbwatch.db"
 	dlCurrentACDB = acdb.FileName
+	dlRefList     = "reflist" // the aircraft list as gzip CSV
 )
 
 // download serves GET /api/download/<name>. Only the two running databases and file names
@@ -29,6 +30,11 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/api/download/")
 	switch name {
+	case dlRefList:
+		if s.RefList != nil {
+			s.downloadReflist(w, r)
+			return
+		}
 	case dlCurrentDB:
 		if s.DBCopy != nil && s.Config != nil {
 			p := s.Config.DBPath()

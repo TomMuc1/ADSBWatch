@@ -1,0 +1,12 @@
+icao,reg,type,desc,operator,year,military,interesting
+f00401,XX-EAA,,,,,0,0
+F00401,XX-ZZZ,A320,Airbus A320,,,1,0
+f00401,,B738,,Example Air,2015,0,1
+f00402,,C172,,,,,
+f00402,XX-EAB,,Cessna 172,,,,
+f00402,,,,,2001,,
+f00403,XX-EAC,PC12,Pilatus PC-12,Sample Airways,2018,no,no
+f00403,XX-EAC,PC12,Pilatus PC-12,Sample Airways,2018,no,no
+f00404,XX-EAD,,,First Operator,,,
+f00404,XX-EAD,DH8D,,Second Operator,abc,,
+f00405,XX-EAE,E190,,,,,

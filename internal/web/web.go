@@ -8,6 +8,7 @@ import (
 	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/geo"
 	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 	"embed"
 	"encoding/json"
@@ -63,6 +64,8 @@ type Server struct {
 	// backups). Both enable downloads under /api/download/; nil = not available.
 	ACCopy func(dst string) error
 	ACDir  func() string
+	// RefList is the aircraft list (/api/reflist…); nil = not available.
+	RefList *reflist.Manager
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
 	InZone func() int
 
@@ -98,6 +101,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/db/rotate", s.dbRotate)
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
 	mux.HandleFunc("/api/acdb/backup", s.acdbBackup)
+	mux.HandleFunc("/api/reflist", s.reflistInfo)
+	mux.HandleFunc("/api/reflist/load", s.reflistLoad)
+	mux.HandleFunc("/api/reflist/upload", s.reflistUpload)
+	mux.HandleFunc("/api/reflist/remove", s.reflistRemove)
 	mux.HandleFunc("/api/download/", s.download)
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
@@ -358,7 +365,7 @@ func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
 		if s.Lookup != nil {
 			in := s.Lookup(d.Hex)
 			d.Reg, d.Type, d.TypeDesc, d.ICAODesc, d.WTC, d.Country = in.Registration, in.TypeCode, in.TypeDesc, in.ICAODesc, in.WTC, in.Country
-			ei.Registration, ei.Operator, ei.Flags = in.Registration, in.Operator, in.Flags
+			ei.Registration, ei.Operator, ei.Flags = in.Registration, in.Operator, in.MissionFlags()
 		}
 		d.Einsatz, d.EinsatzGrund = einsatz.Classify(ei)
 		out = append(out, d)

@@ -48,6 +48,52 @@ CREATE TABLE aircraft_history(
   hex TEXT NOT NULL, field TEXT NOT NULL, old_value TEXT, new_value TEXT, changed_ms INTEGER NOT NULL);
 CREATE INDEX aircraft_history_hex ON aircraft_history(hex);
 CREATE INDEX aircraft_registration ON aircraft(registration);`,
+	// 1.3.0: what a loaded aircraft list adds. ref_fields names the columns that were
+	// filled from the list, for example "registration,operator".
+	`ALTER TABLE aircraft ADD COLUMN year INTEGER;
+ALTER TABLE aircraft ADD COLUMN military INTEGER;
+ALTER TABLE aircraft ADD COLUMN interesting INTEGER;
+ALTER TABLE aircraft ADD COLUMN pia INTEGER;
+ALTER TABLE aircraft ADD COLUMN ladd INTEGER;
+ALTER TABLE aircraft ADD COLUMN ref_fields TEXT;`,
+}
+
+// Flag is a yes/no value that only an aircraft list knows.
+type Flag int8
+
+const (
+	FlagUnknown Flag = iota
+	FlagNo
+	FlagYes
+)
+
+// column gives the database value: NULL, 0 or 1.
+func (f Flag) column() interface{} {
+	switch f {
+	case FlagNo:
+		return 0
+	case FlagYes:
+		return 1
+	}
+	return nil
+}
+
+func flagFromColumn(v sql.NullInt64) Flag {
+	switch {
+	case !v.Valid:
+		return FlagUnknown
+	case v.Int64 == 0:
+		return FlagNo
+	}
+	return FlagYes
+}
+
+// nullIfZero stores "not known" as NULL.
+func nullIfZero(v interface{}) interface{} {
+	if v == 0 || v == "" {
+		return nil
+	}
+	return v
 }
 
 // Info is what is known about one aircraft. Zero values mean "not known".
@@ -62,6 +108,20 @@ type Info struct {
 	Flags        string
 	Country      string // ISO code from the hex block
 	Status       string // "ok", "unknown" or "" (not yet looked up)
+
+	// Only from a loaded aircraft list; the receiver never sends these.
+	Year        int
+	Military    Flag
+	Interesting Flag
+	PIA         Flag
+	LADD        Flag
+	RefFields   string // fields filled from the list, comma separated
+}
+
+// keepListValues copies the values that never come from the receiver.
+func (in *Info) keepListValues(from Info) {
+	in.Year, in.Military, in.Interesting = from.Year, from.Military, from.Interesting
+	in.PIA, in.LADD, in.RefFields = from.PIA, from.LADD, from.RefFields
 }
 
 type rec struct {
@@ -70,6 +130,7 @@ type rec struct {
 	dirty                        bool
 	queued                       bool
 	offered                      bool // data came with aircraft.json: no receiver lookup
+	refChecked                   bool // the aircraft list was applied in this run
 	retryAt                      time.Time
 }
 
@@ -118,6 +179,8 @@ type Lookup struct {
 	errSince  time.Time
 	lastFlush time.Time
 	lastAdded int64
+	ref       RefFunc // aircraft list, nil = none
+	refGen    int     // counts SetReference calls
 
 	pmu      sync.Mutex // prefix/type caches (worker only, but Stats never touches them)
 	prefixes map[string]*prefixFile
@@ -187,6 +250,12 @@ func (l *Lookup) Peek(hex string) Info {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if r := l.cache[hex]; r != nil {
+		l.checkRef(r, l.now())
+		return r.Info
+	}
+	if l.ref != nil && len(hex) == 6 { // not stored: what the list says, without keeping it
+		r := &rec{Info: Info{Hex: hex, Country: CountryFromHex(hex)}}
+		l.checkRef(r, l.now())
 		return r.Info
 	}
 	return Info{Hex: hex}
@@ -223,6 +292,7 @@ func (l *Lookup) entry(hex string, now time.Time) *rec {
 		l.cache[hex] = r
 	}
 	r.lastSeen = now.UnixMilli()
+	l.checkRef(r, now)
 	return r
 }
 
@@ -248,7 +318,8 @@ func InfoFromAircraft(a adsb.Aircraft) (in Info, ok bool) {
 }
 
 // Offer stores data that is already known about hex. Empty fields never erase known
-// values; changes are recorded in the history. No receiver lookup is queued.
+// values (list values stay list values); changes are recorded in the history. No receiver
+// lookup is queued.
 func (l *Lookup) Offer(hex string, in Info) {
 	hex = strings.ToLower(strings.TrimSpace(hex))
 	if len(hex) != 6 {
@@ -261,11 +332,13 @@ func (l *Lookup) Offer(hex string, in Info) {
 	for _, c := range []struct {
 		val   *string
 		known string
+		name  string
 	}{
-		{&in.Registration, r.Registration}, {&in.TypeCode, r.TypeCode}, {&in.TypeDesc, r.TypeDesc},
-		{&in.ICAODesc, r.ICAODesc}, {&in.WTC, r.WTC}, {&in.Operator, r.Operator}, {&in.Flags, r.Flags},
+		{&in.Registration, r.Registration, "registration"}, {&in.TypeCode, r.TypeCode, "type_code"},
+		{&in.TypeDesc, r.TypeDesc, "type_desc"}, {&in.ICAODesc, r.ICAODesc, ""}, {&in.WTC, r.WTC, ""},
+		{&in.Operator, r.Operator, "operator"}, {&in.Flags, r.Flags, ""},
 	} {
-		if *c.val == "" {
+		if *c.val == "" && !hasRef(r.RefFields, c.name) {
 			*c.val = c.known
 		}
 	}
@@ -326,6 +399,7 @@ func (l *Lookup) dropIfOffered(hex string) bool {
 }
 
 // apply stores a lookup result, recording changes of known values in the history.
+// Receiver values win over list values; an empty receiver value leaves a list value.
 func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 	ms := now.UnixMilli()
 	prev := r.Info
@@ -337,6 +411,7 @@ func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 		e = Info{Status: statusUnknown}
 	}
 	e.Hex, e.Country = prev.Hex, prev.Country
+	lost := mergeReceiver(&e, prev)
 	if wasOK && found {
 		for _, c := range []struct{ f, o, n string }{
 			{"registration", prev.Registration, e.Registration}, {"type_code", prev.TypeCode, e.TypeCode},
@@ -349,11 +424,16 @@ func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 		}
 	} else if wasOK && !found {
 		e = prev // a vanished entry never erases known data; only the check date moves
+		lost = false
 	}
 	r.Info = e
 	r.fetched, r.dirty = ms, true
 	if prev.Status == "" {
 		l.lastAdded = ms
+	}
+	if lost && l.ref != nil { // the receiver dropped a value: the list may fill it
+		le, ok := l.ref(r.Hex)
+		l.fillFromList(r, le, ok, now)
 	}
 }
 
@@ -537,7 +617,8 @@ func (l *Lookup) ensureOpen() error {
 	if err != nil {
 		return err
 	}
-	rows, err := db.Query(`SELECT hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms FROM aircraft`)
+	rows, err := db.Query(`SELECT hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms,
+		year, military, interesting, pia, ladd, ref_fields FROM aircraft`)
 	if err != nil {
 		db.Close()
 		return err
@@ -547,13 +628,19 @@ func (l *Lookup) ensureOpen() error {
 		var r rec
 		var reg, tc, td, id, wtc, op, fl, co sql.NullString
 		var fs, ls, fe sql.NullInt64
-		if err := rows.Scan(&r.Hex, &reg, &tc, &td, &id, &wtc, &op, &fl, &co, &r.Status, &fs, &ls, &fe); err != nil {
+		var year, mil, interesting, pia, ladd sql.NullInt64
+		var refFields sql.NullString
+		if err := rows.Scan(&r.Hex, &reg, &tc, &td, &id, &wtc, &op, &fl, &co, &r.Status, &fs, &ls, &fe,
+			&year, &mil, &interesting, &pia, &ladd, &refFields); err != nil {
 			db.Close()
 			return err
 		}
 		r.Registration, r.TypeCode, r.TypeDesc, r.ICAODesc = reg.String, tc.String, td.String, id.String
 		r.WTC, r.Operator, r.Flags, r.Country = wtc.String, op.String, fl.String, co.String
 		r.firstSeen, r.lastSeen, r.fetched = fs.Int64, ls.Int64, fe.Int64
+		r.Year, r.RefFields = int(year.Int64), refFields.String
+		r.Military, r.Interesting = flagFromColumn(mil), flagFromColumn(interesting)
+		r.PIA, r.LADD = flagFromColumn(pia), flagFromColumn(ladd)
 		if old := l.cache[r.Hex]; old != nil { // keep in-memory values newer than the file
 			if old.fetched > r.fetched {
 				continue
@@ -633,18 +720,23 @@ func (l *Lookup) writeLocked() error {
 	if err != nil {
 		return err
 	}
-	st, err := tx.Prepare(`INSERT INTO aircraft(hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+	st, err := tx.Prepare(`INSERT INTO aircraft(hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms,
+ year, military, interesting, pia, ladd, ref_fields)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(hex) DO UPDATE SET registration=excluded.registration, type_code=excluded.type_code, type_desc=excluded.type_desc,
  icao_desc=excluded.icao_desc, wtc=excluded.wtc, operator=excluded.operator, flags=excluded.flags, country=excluded.country,
- status=excluded.status, last_seen_ms=excluded.last_seen_ms, fetched_ms=excluded.fetched_ms`)
+ status=excluded.status, last_seen_ms=excluded.last_seen_ms, fetched_ms=excluded.fetched_ms,
+ year=excluded.year, military=excluded.military, interesting=excluded.interesting, pia=excluded.pia,
+ ladd=excluded.ladd, ref_fields=excluded.ref_fields`)
 	if err != nil {
 		tx.Rollback()
 		return err
 	}
 	defer st.Close()
 	for _, r := range dirty {
-		if _, err := st.Exec(r.Hex, r.Registration, r.TypeCode, r.TypeDesc, r.ICAODesc, r.WTC, r.Operator, r.Flags, r.Country, r.Status, r.firstSeen, r.lastSeen, r.fetched); err != nil {
+		if _, err := st.Exec(r.Hex, r.Registration, r.TypeCode, r.TypeDesc, r.ICAODesc, r.WTC, r.Operator, r.Flags, r.Country, r.Status, r.firstSeen, r.lastSeen, r.fetched,
+			nullIfZero(r.Year), r.Military.column(), r.Interesting.column(), r.PIA.column(), r.LADD.column(),
+			nullIfZero(r.RefFields)); err != nil {
 			tx.Rollback()
 			return err
 		}

@@ -13,7 +13,7 @@ else
 GO      := go
 endif
 VERSION ?= 0.0.0-dev
-PUBLIC  ?= ../ADSBWatch
+PUBLIC  ?= public
 BIN     := build/adsbwatchd
 
 .PHONY: all test vet build build-pi vet-pi check-minos app dmg pi check-private public clean

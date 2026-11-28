@@ -312,18 +312,27 @@ function apply(r) {
   } else di.textContent = "";
   readFilter();
 }
+var connectedAt = 0;
 function connect() {
+  if (es) es.close();
+  connectedAt = Date.now();
   es = new EventSource("/api/stream");
   es.addEventListener("update", function(e) { try { apply(JSON.parse(e.data)); } catch (err) { console.error(err); } });
   es.onerror = function() { $("dot").className = "dot bad"; $("recv").textContent = t("map.no_connection"); };
 }
-// watchdog: a silent (stalled) connection is restarted; EventSource itself reconnects after errors
+// Watchdog: after sleep the browser may keep a dead connection "open" without any error, so a
+// silent stream is always replaced (at most every 5 s), whatever its readyState says.
+function stale() { return Date.now() - lastEvent > 5000; }
 setInterval(function() {
-  if (Date.now() - lastEvent > 5000) {
-    if (lastEvent) setBanner(t("map.retrying"));
-    if (es && es.readyState === 2) connect();      // CLOSED: reconnect manually
-  }
+  if (!stale()) return;
+  if (lastEvent) setBanner(t("map.retrying"));
+  if (Date.now() - connectedAt > 5000) connect();
 }, 2000);
+// Waking up: tab visible again, page restored from cache or network back → reconnect at once.
+function wake() { if (document.visibilityState !== "hidden" && lastEvent && stale()) connect(); }
+document.addEventListener("visibilitychange", wake);
+window.addEventListener("pageshow", wake);
+window.addEventListener("online", wake);
 
 
 

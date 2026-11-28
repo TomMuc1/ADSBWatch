@@ -1,0 +1,10 @@
+﻿HEX;Reg;ICAOType;Description;OwnOp;Year;Mil;Comment
+f00301;xx-daa;a320;Airbus A320;Example Air;2010;1;lower case values
+F00302;XX-DAB;B77W;Boeing 777-300ER;Sample Airways;2013;0;ok
+f00303;XX-DAC;;;;;yes;registration only
+f00304;;GLID;Glider;;;n;type only
+ f00305 ; xx-dae ; c25a ;  Cessna   Citation  ;  Test   Holding ; 2005 ; no ; spaces
+f00306;XX-DAF;A319;Airbus A319;Demo "Quoted" Air;2004;false;lazy quotes
+f00307;XX-DAG;E75L;"Embraer; 175";Example Regional;2019;true;quoted separator
+f00308;XX-DAH;AT45;ATR 42;Flugdienst Müller & Söhne;1995;;umlauts
+f00309;XX-DAI;BE20;Beech King Air;;1988;y;last

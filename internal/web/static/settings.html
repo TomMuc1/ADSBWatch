@@ -31,6 +31,11 @@
   button.primary[type=submit] { transition:opacity .15s; }
   button.primary[type=submit]:disabled { opacity:.4; cursor:default; filter:none; }
   #vols button { padding:2px 10px; margin:2px 6px 2px 0; } #vols button[disabled] { opacity:.5; cursor:default; }
+  .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
+  #rlstatus { margin:12px 0 4px; overflow-wrap:anywhere; }
+  #acinfo { overflow-wrap:anywhere; }
+  #rlerr { margin:4px 0; color:var(--bad); overflow-wrap:anywhere; }
+  #rldl { margin-left:10px; } #rldl[hidden] { display:none; }
   #ov { position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.45); z-index:10; display:flex; align-items:center; justify-content:center; padding:14px; }
   #ov[hidden] { display:none; }
   #dlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:520px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
@@ -42,6 +47,7 @@
 <body>
 <header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="status.html" data-i18n="nav.status">Status</a><span data-i18n="nav.settings">Settings</span></header>
 <main class="t12">
+<p id="manualhint"></p>
 <div id="msg"></div>
 <form id="f" autocomplete="off" novalidate>
 <fieldset class="panel"><div class="ph">Language / Sprache / Langue / Idioma</div><div class="pb">
@@ -106,12 +112,6 @@
   <p><button type="button" id="dbcheck" data-i18n="settings.db.check">Check path</button> <span id="dbcheckres"></span></p>
   <small data-i18n="settings.db.volumes_hint">Mounted drives (click to enter a suggestion):</small>
   <div id="vols"><small data-i18n="common.loading">Loading …</small></div>
-  <p style="margin:12px 0 4px"><b data-i18n="settings.acdb">Aircraft database</b> (<span id="acpath"></span>)</p>
-  <div><span id="acinfo" data-i18n="common.loading">Loading …</span> · <a id="acdl" href="/api/download/aircraft.db" download data-i18n="settings.download">Download</a></div>
-  <p><button type="button" id="acbackup" data-i18n="settings.acdb.backup">Back up</button> <span id="acbackres"></span></p>
-  <small data-i18n="settings.acdb.backups">Backups</small>
-  <ul id="aclist" style="margin:4px 0 8px;padding-left:18px"></ul>
-  <small data-i18n="settings.acdb.hint">Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.</small>
   <p style="margin:12px 0 4px"><b data-i18n="settings.archive">Archive the overflight database</b></p>
   <div><span id="archinfo" data-i18n="common.loading">Loading …</span> · <a id="dbdl" href="/api/download/adsbwatch.db" download data-i18n="settings.download">Download</a></div>
   <ul id="archlist" style="margin:4px 0 8px;padding-left:18px"></ul>
@@ -119,6 +119,23 @@
   <small data-i18n="settings.archive.hint">The current overflight database is archived as a ZIP file in the same folder (name adsbwatch-YYYYMMDD-HHMM.zip, opens with a double click), then an empty one starts. Search and statistics then show only new data. The aircraft database stays. To view an archive: unpack it and enter it as the path with “Use existing database”.</small>
   <label for="database.retention_months" data-i18n="settings.db.retention">Keep tracks (months, 0 = unlimited)</label><input id="database.retention_months" data-t="int" inputmode="numeric" style="max-width:140px">
   <small data-i18n="settings.db.retention_hint">Overflights themselves are kept without limit. The path can be changed at any time without a restart. When you save a new path, you are asked whether to take the existing data with you; the old file always stays unchanged.</small>
+</div></fieldset>
+<fieldset class="panel"><div class="ph" data-i18n="settings.acdb">Aircraft database</div><div class="pb">
+  <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration. Data from the receiver always takes priority.</small>
+  <label for="rlurl" data-i18n="settings.reflist.url">Address of the aircraft list (CSV, may be gzip)</label>
+  <div class="inl"><input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button></div>
+  <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
+  <input type="file" id="rlfile" disabled>
+  <p id="rlstatus" aria-live="polite" data-i18n="common.loading">Loading …</p>
+  <p id="rlerr" class="bad" role="alert" hidden></p>
+  <p><button type="button" id="rlremove" disabled data-i18n="settings.reflist.remove">Remove</button> <a id="rldl" href="/api/download/reflist" download data-i18n="settings.download" hidden>Download</a></p>
+  <small data-i18n="settings.reflist.hint">“Load”, choosing a file and “Remove” take effect at once, without “Save”. To update the list, load it again.</small>
+  <p style="margin:16px 0 4px;border-top:1px solid var(--line);padding-top:10px"><b data-i18n="settings.acdb.stored">Stored aircraft</b> (<span id="acpath"></span>)</p>
+  <div><span id="acinfo" data-i18n="common.loading">Loading …</span> · <a id="acdl" href="/api/download/aircraft.db" download data-i18n="settings.download">Download</a></div>
+  <p><button type="button" id="acbackup" data-i18n="settings.acdb.backup">Back up</button> <span id="acbackres"></span></p>
+  <small data-i18n="settings.acdb.backups">Backups</small>
+  <ul id="aclist" style="margin:4px 0 8px;padding-left:18px"></ul>
+  <small data-i18n="settings.acdb.hint">Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.</small>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.web">Web</div><div class="pb">
   <label for="web.port" data-i18n="settings.web.port">Port</label><input id="web.port" data-t="int" inputmode="numeric" style="max-width:140px">
@@ -224,6 +241,90 @@ $("rotate").addEventListener("click", function() {
   });
 });
 loadArchives();
+// ---- "Each setting is explained in the manual." with a link on the placeholder ----
+(function() {
+  var parts = t("settings.manual_hint").split("{manual}"), a = document.createElement("a");
+  a.href = "manual.html"; a.textContent = t("settings.manual_link");
+  $("manualhint").append(parts[0], a, parts[1] || "");
+  I18N.apply($("manualhint")); // keeps ?lang on the link
+})();
+// ---- aircraft list (SPEC 3a): its buttons act at once, independent of "Save" ----
+var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURL = "", rlSeq = 0;
+function fillListURL(u) {
+  if ($("rlurl").value === rlShownURL) $("rlurl").value = u; // keep what is being typed
+  rlShownURL = u;
+}
+function listStatus(s) {
+  var j = s.job, o = s.origin, text;
+  if (j.running) {
+    text = t("settings.reflist.phase." + j.phase);
+    if (j.total_bytes > 0) text += " " + I18N.num(Math.min(100, Math.floor(j.done_bytes * 100 / j.total_bytes))) + " %";
+    else if (j.done_bytes > 0) text += " " + fmtSize(j.done_bytes);
+    return text;
+  }
+  if (!s.loaded) return t("settings.reflist.none");
+  return t("settings.reflist.loaded", { time:I18N.dateTime(o.time_ms), source:o.source, entries:I18N.num(o.entries),
+    skipped:I18N.num(o.skipped), read:I18N.num(o.read) });
+}
+function showList() {
+  var s = rlState, busy = rlSending || !s || s.job.running;
+  var error = s && !s.job.running ? s.job.error || rlRequestError : "";
+  if (s) $("rlstatus").textContent = listStatus(s);
+  $("rlerr").hidden = !error; $("rlerr").textContent = error ? "✘ " + error : "";
+  $("rlload").disabled = $("rlfile").disabled = busy;
+  // With an error there may be a damaged file, which must be removable too.
+  $("rlremove").disabled = busy || !(s.loaded || s.job.error);
+  $("rldl").hidden = !(s && s.loaded);
+}
+// loadList fetches the state and asks again every 2 s while a job runs.
+function loadList() {
+  var seq = ++rlSeq;
+  clearTimeout(rlTimer);
+  return fetch("/api/reflist").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(s) {
+    if (seq !== rlSeq) return; // a newer request is on its way
+    rlState = s;
+    var running = s.job.running;
+    if (rlWasRunning && !running) loadAC(); // the stored aircraft have changed
+    rlWasRunning = running;
+    showList();
+    if (running || rlSending) rlTimer = setTimeout(loadList, 2000);
+  }).catch(function() {
+    if (seq !== rlSeq) return;
+    $("rlstatus").textContent = t("common.unavailable");
+    if (rlWasRunning || rlSending) rlTimer = setTimeout(loadList, 2000);
+  });
+}
+// listAction sends a request that starts a job.
+function listAction(url, options) {
+  rlSending = true; rlRequestError = ""; showList();
+  var sent = fetch(url, options)
+    .then(function(r) { return r.json().catch(function() { return { error:t("settings.bad_response") }; }); })
+    .then(function(j) { if (!j.ok) rlRequestError = j.error || t("common.unknown_error"); })
+    .catch(function() { rlRequestError = t("common.unreachable"); });
+  rlTimer = setTimeout(loadList, 500); // progress while a file is still being sent
+  return sent.then(function() { rlSending = false; rlWasRunning = true; return loadList(); });
+}
+$("rlload").addEventListener("click", function() {
+  var u = $("rlurl").value.trim(); $("rlurl").value = u;
+  listAction("/api/reflist/load", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ url:u }) });
+});
+$("rlurl").addEventListener("keydown", function(e) {
+  if (e.key !== "Enter") return;
+  e.preventDefault(); // not "Save"
+  if (!$("rlload").disabled) $("rlload").click();
+});
+$("rlfile").addEventListener("change", function() {
+  var f = this.files[0], input = this;
+  if (!f) return;
+  listAction("/api/reflist/upload?name=" + encodeURIComponent(f.name), { method:"POST", headers:{ "Content-Type":"application/octet-stream" }, body:f })
+    .then(function() { input.value = ""; }); // the same file can be chosen again
+});
+$("rlremove").addEventListener("click", function() {
+  confirmDialog(t("settings.reflist.remove_title"), t("settings.reflist.remove_confirm"), t("settings.reflist.remove")).then(function(yes) {
+    if (yes) listAction("/api/reflist/remove", { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" });
+  });
+});
+loadList();
 function load() {
   return fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
     inputs.forEach(function(i) {
@@ -233,6 +334,7 @@ function load() {
       i.classList.remove("err");
     });
     loadedDBPath = (c.database && c.database.path) || "";
+    fillListURL((c.reflist && c.reflist.url) || "");
     var shown = c.language + " " + c.units;
     if (loadedLang && loadedLang !== shown) langChanged = true;
     loadedLang = shown;
@@ -350,6 +452,7 @@ function putConfig(r, quiet) {
         if (warn || x.j.restart_required) msg("ok", t("settings.saved") + (x.j.restart_required ? " " + t("settings.saved_port") : "") + warn);
         else msg("", "");
       }
+      loadList();
       return load().then(function() {
         if (!quiet) reloadForLanguage();
         return true;
@@ -388,6 +491,19 @@ function ask(title, intro, options) { // resolves the chosen option's mode, or n
     $("dlgyes").onclick = function() { var c = body.querySelector("input[name=dbmode]:checked"); done(c ? c.value : null); };
     $("dlgno").onclick = function() { done(null); };
     $("ov").hidden = false; $("dlgyes").focus();
+  });
+}
+// confirmDialog is ask() without options; resolves true or false.
+function confirmDialog(title, text, yesLabel) {
+  return new Promise(function(resolve) {
+    var body = $("dlgb"), yes = $("dlgyes"), label = yes.textContent;
+    body.textContent = ""; $("dlgt").textContent = title;
+    var p = document.createElement("p"); p.textContent = text; p.style.wordBreak = "normal"; body.appendChild(p); // no paths here
+    yes.textContent = yesLabel;
+    function done(v) { $("ov").hidden = true; yes.textContent = label; yes.onclick = $("dlgno").onclick = null; resolve(v); }
+    yes.onclick = function() { done(true); };
+    $("dlgno").onclick = function() { done(false); };
+    $("ov").hidden = false; $("dlgno").focus();
   });
 }
 function dbFlow() {

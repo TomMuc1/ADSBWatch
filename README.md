@@ -6,6 +6,9 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or
 
 *All screenshots show simulated data.*
 
+**[Manual (PDF)](docs/MANUAL.pdf)** – the pages, every setting explained, installation, update and backup. The running
+service shows the same manual at `http://<pi-address>:8090/manual.html`.
+
 ## Features
 
 - **Live map and list** of all received aircraft in your browser, updated every second, with altitude colours, distance
@@ -17,6 +20,8 @@ Live ADS-B map, overflight log and e-mail alerts for your PiAware/dump1090-fa or
 - **Statistics:** overflights per day and hour, the lowest overflights, most frequent aircraft types and operators.
 - **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
   plus system alerts when the receiver or the database is unreachable.
+- **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
+  receiver does not send, such as the registration.
 - **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
   heuristic and deliberately generous, so expect some false hits.
 - **Four languages** (English, German, French, Spanish) and **metric, imperial or aviation units**.
@@ -44,6 +49,13 @@ On tablet and phone:
 The aircraft type comes from your receiver's aircraft database. Registration, type description and operator, as seen in
 the screenshots, appear only if that database provides them; a standard PiAware database may only know the type.
 With readsb/tar1090, registration and type appear only if readsb runs with an aircraft database.
+
+To fill the gaps you can load an aircraft list under **Settings → Aircraft database**: a CSV file, plain or gzip, up to
+200 MB unpacked. Each line needs the hex code and a registration or a type; type description, operator, year and flags
+are optional. Data from your receiver always takes priority, the list only fills empty fields. Military and
+interesting flags from the list also count for the military and government detection. Removing the list removes the
+data it added. ADSBWatch does not ship any aircraft data; which list you load is up to you. The
+[manual](docs/MANUAL.pdf) describes the accepted columns.
 
 ## Requirements
 

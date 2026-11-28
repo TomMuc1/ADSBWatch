@@ -23,6 +23,7 @@ import (
 	"adsbwatch/internal/logx"
 	"adsbwatch/internal/poller"
 	"adsbwatch/internal/record"
+	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/safe"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/tracker"
@@ -118,10 +119,38 @@ func cmdServe(args []string) error {
 		log.Printf("aircraft database: %v (polling continues in memory)", err)
 	}
 	ac.Start()
+	// Aircraft list (reference.db next to aircraft.db): fills in what the receiver lacks.
+	// Opened before the database writer, so that the first re-evaluation sees it.
+	var wr *store.Writer
+	var refs *reflist.Manager
+	refs = reflist.NewManager(reflist.Options{
+		Dir:  ac.Dir,
+		Free: store.FreeBytes,
+		Logf: log.Printf,
+		Moving: func() {
+			if err := ac.Flush(time.Now()); err != nil {
+				log.Printf("aircraft database: %v", err)
+			}
+		},
+		Changed: func(loaded bool) {
+			n := applyReference(ac, refs, loaded)
+			if err := ac.Flush(time.Now()); err != nil {
+				log.Printf("aircraft database: %v", err)
+			}
+			wr.Reclassify()
+			log.Printf("aircraft list: %d aircraft changed", n)
+		},
+	})
+	if err := refs.OpenExisting(); err != nil {
+		log.Printf("aircraft list: %v", i18n.Unpack(i18n.Default, i18n.Pack(err)))
+	}
+	if refs.State().Loaded {
+		ac.SetReference(refs.Lookup)
+	}
 	// Database writer (SPEC 8): a missing database never stops the service. It opens the
 	// database only after the aircraft database is loaded: opening starts the mission
 	// re-evaluation of old passes, which needs Peek.
-	wr := store.NewWriter(cs.DBPath)
+	wr = store.NewWriter(cs.DBPath)
 	wr.Logf = log.Printf
 	wr.Legacy = filepath.Join(dir, "alarmlog.ndjson")
 	wr.Enrich = func(hex string) (string, string, string, string, string) {
@@ -130,11 +159,11 @@ func cmdServe(args []string) error {
 		if d == "" {
 			d = in.ICAODesc
 		}
-		return in.Registration, in.TypeCode, d, in.Operator, in.Flags
+		return in.Registration, in.TypeCode, d, in.Operator, in.MissionFlags()
 	}
 	wr.Peek = func(hex string) (string, string, string) {
 		in := ac.Peek(hex)
-		return in.Registration, in.Operator, in.Flags
+		return in.Registration, in.Operator, in.MissionFlags()
 	}
 	if err := wr.Flush(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
@@ -142,7 +171,7 @@ func cmdServe(args []string) error {
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
 	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
 			DBRotate: func() (string, error) {
 				info, err := wr.Rotate(time.Now())
 				if err != nil {
@@ -157,6 +186,11 @@ func cmdServe(args []string) error {
 			}}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	cs.Subscribe(func(old, n config.Config) { // reference.db moves along with the database path
+		if n.Database.Path != old.Database.Path {
+			safe.Go("aircraft list", refs.Follow)
+		}
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	safe.Go("poller", func() { p.Run(ctx) })
@@ -263,6 +297,7 @@ func cmdServe(args []string) error {
 					if err := ac.Tick(now); err != nil {
 						log.Printf("aircraft database: %v", err)
 					}
+					refs.Follow() // retries, e.g. when a drive was not there
 					logx.Debugf("Schreibtakt: %d Positionen gepuffert", wr.Status().Buffered)
 				})
 			}
@@ -278,10 +313,14 @@ func cmdServe(args []string) error {
 	sctx, c := context.WithTimeout(context.Background(), 3*time.Second)
 	defer c()
 	err = srv.Shutdown(sctx)
+	if err != nil {
+		srv.Close() // cuts what is still running, e.g. a hanging upload that refs.Close would wait for
+	}
 	// Clean shutdown (SPEC 11): end open passes and write the buffer.
 	<-flushDone
 	<-maintDone
-	<-tickDone // the zone machine is single-goroutine: wait before touching it
+	<-tickDone   // the zone machine is single-goroutine: wait before touching it
+	refs.Close() // stops a running import; before the databases it works on are closed
 	now := time.Now()
 	wr.Add(machine.CloseAll(now))
 	if e := ac.Close(now); e != nil {
@@ -291,6 +330,17 @@ func cmdServe(args []string) error {
 		log.Printf("database on shutdown: %v (%d positions were lost)", e, wr.Status().Buffered)
 	}
 	return err
+}
+
+// applyReference brings the aircraft database in line with the list after it was loaded
+// or removed, and returns the number of changed aircraft.
+func applyReference(ac *acdb.Lookup, refs *reflist.Manager, loaded bool) int {
+	if loaded {
+		ac.SetReference(refs.Lookup)
+	} else {
+		ac.SetReference(nil)
+	}
+	return ac.ReapplyReference()
 }
 
 // listAlarms reads the alarm log from the database as protocol entries.

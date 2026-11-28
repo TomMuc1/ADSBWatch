@@ -9,7 +9,7 @@ set -euo pipefail
 # Allow list: directories and files that are published. Everything else stays private.
 ALLOW=(
 	cmd internal pi scripts menubar dmg docs
-	testdata/sample.ndjson testdata/sample-readsb.ndjson
+	testdata/sample.ndjson testdata/sample-readsb.ndjson testdata/reflist
 	Makefile go.mod go.sum .gitignore LICENSE THIRD_PARTY.md README.md
 )
 
@@ -18,8 +18,9 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$1"
 TARGET="$(cd "$1" && pwd)"
 
-if [ "$TARGET" = "$SRC" ] || [[ "$TARGET/" == "$SRC/"* ]]; then
-	echo "error: target must be outside the source repository" >&2; exit 2
+# Inside the source repository only public/ is allowed (it is in .gitignore; files come from HEAD, not the tree).
+if [ "$TARGET" = "$SRC" ] || { [[ "$TARGET/" == "$SRC/"* ]] && [ "$TARGET" != "$SRC/public" ]; }; then
+	echo "error: target must be $SRC/public or outside the source repository" >&2; exit 2
 fi
 # Refuse to empty a folder that does not look like an earlier public tree.
 if [ -n "$(ls -A "$TARGET")" ] && [ ! -d "$TARGET/.git" ]; then

@@ -1,0 +1,21 @@
+icao,registration,type,desc,operator,year
+f00501,XX-FAA,A320,Airbus A320,Example Air,2010
+f0050,XX-FAB,A320,five characters,Example Air,2010
+f005030,XX-FAC,A320,seven characters,Example Air,2010
+f0050g,XX-FAD,A320,not hexadecimal,Example Air,2010
+~f0050,XX-FAE,A320,non-ICAO marker,Example Air,2010
+f00506
+f00507,,,only a description,Example Air,2010
+f00508,XX FAH,A380X,both invalid,Example Air,2010
+f00509,XX-FAI,A380X,bad type code,Example Air,2010
+f0050a,XX_FAJ,B738,bad registration,Example Air,2010
+f0050b,XX-FAK,B738,year too old,Example Air,1899
+f0050c,XX-FAL,B738,year in the future,Example Air,9999
+f0050d,XX-FAM,B738,year not a number,Example Air,20x0
+f0050e,XX-FAN,B738,"tab	here",Example Air,1900
+f0050f,XX-FAO,B738,long operator,Example Long Operator Name Example Long Operator Name Example Long Operator Name Example Long Operator Name,2020
+f00510,XX-FAP
+f00511,XX-FAQ,B,type too short,,2000-13-45
+f00512,XX-FAR,E190,ok,,
+f00513,XX-FAS,E190,ok,Example Air,2011
+f00514,XX-FAT,E190,ok,Example Air,2011

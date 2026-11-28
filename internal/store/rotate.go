@@ -16,7 +16,10 @@ import (
 )
 
 // freeBytes reports the space available in dir (replaceable in tests).
-var freeBytes = func(dir string) (uint64, error) {
+var freeBytes = FreeBytes
+
+// FreeBytes returns the space available in dir to this user.
+func FreeBytes(dir string) (uint64, error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(dir, &fs); err != nil {
 		return 0, err

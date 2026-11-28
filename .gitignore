@@ -6,7 +6,7 @@ testdata/*.ndjson
 !testdata/sample.ndjson
 !testdata/sample-readsb.ndjson
 .DS_Store
-# PDF manuals are created by "make pi"
-pi/*.pdf
 # local private data (devices, addresses, search patterns): never commit
 privat/
+# public source tree with its own git repository (created by "make public")
+public/

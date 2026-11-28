@@ -1,0 +1,10 @@
+$ICAO,$Registration,$Operator,$Type,$ICAO Type,#CMPG,$Tag 1,#Link,military,interesting,pia,ladd
+F00201,XX-CAA,Demo Air Force,Airbus A400M Atlas,A400,Mil,Transport,https://example.com/1,yes,no,no,no
+F00202,XX-CAB,Demo Navy,Boeing P-8 Poseidon,P8,Mil,Patrol,https://example.com/2,Y,n,N,n
+F00203,XX-CAC,Example Government,Airbus A350-900,A359,Gov,State,https://example.com/3,no,yes,no,no
+F00204,XX-CAD,Test Holding,Gulfstream G650,GLF6,Civ,Business,https://example.com/4,0,1,1,0
+F00205,XX-CAE,Sample Museum,Douglas DC-3,DC3,Civ,Historic,https://example.com/5,false,true,false,true
+F00206,XX-CAF,"Demo Police, Air Unit",Eurocopter EC135,EC35,Pol,Police,https://example.com/6,TRUE,FALSE,,
+F00207,XX-CAG,Example Rescue,Airbus H145,EC45,Civ,Rescue,https://example.com/7,maybe,YES,No,1
+F00208,,Unknown,Unknown Balloon,,Civ,Balloon,https://example.com/8,no,yes,no,no
+F00209,XX-CAI,Example Air,Boeing 747-400,B744,Civ,Cargo,https://example.com/9,,,,

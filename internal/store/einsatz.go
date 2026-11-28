@@ -27,6 +27,19 @@ var errStale = errors.New("database replaced")
 // block (and the final step) under the caller's lock and may refuse with an error, which
 // ends the run; nil runs the blocks directly. It returns the number of evaluated passes.
 func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, error) {
+	return recalcPasses(d, false, peek, guard)
+}
+
+// invalidateEinsatz forgets the stored rule version, so that the passes are re-evaluated even
+// if a run is interrupted: the next open of the database starts over.
+func invalidateEinsatz(d *DB) error {
+	_, err := d.SQL.Exec(`DELETE FROM meta WHERE key = ?`, metaEinsatzVersion)
+	return err
+}
+
+// recalcPasses is RecalcEinsatz; force re-evaluates without comparing the version (the
+// aircraft data changed, not the rules).
+func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, error) {
 	if guard == nil {
 		guard = func(fn func() error) error { return fn() }
 	}
@@ -41,7 +54,7 @@ func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard f
 	}); err != nil {
 		return 0, err
 	}
-	if have == want {
+	if !force && have == want {
 		return 0, nil
 	}
 	total, changed := 0, 0

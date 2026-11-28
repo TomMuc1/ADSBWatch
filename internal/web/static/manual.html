@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADSBWatch – Manual</title>
+<style>
+  :root { --ink: #1d1d1f; --mut: #6e6e73; --acc: #d41216; --line: #d9dce1; --tint: #f3f4f6; --dark: #1e1e1e; }
+  html { background: #fff; }
+  body { font: 9.5pt/1.42 -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--ink); margin: 0; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  h1, h2, h3, h4 { line-height: 1.2; break-after: avoid; margin: 0; }
+  p, ul, ol { margin: 0 0 2.2mm; }
+  ul, ol { padding-left: 5mm; }
+  li { margin-bottom: 0.8mm; }
+  li::marker { color: var(--acc); }
+  a { color: inherit; text-decoration: none; }
+  p a, li a, td a { color: var(--acc); }
+  .toc a { color: inherit; }
+  p:has(+ table), p:has(+ pre) { break-after: avoid; }
+  code { font: 0.88em Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  pre { font: 7.8pt/1.45 Menlo, Consolas, monospace; background: var(--tint); border-left: 2.2pt solid var(--acc);
+    padding: 2mm 3.5mm; margin: 0 0 3mm; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
+  pre code { font: inherit; }
+  .btn { border: 0.7pt solid #99a0a8; border-radius: 3pt; background: var(--tint); padding: 0 1.6mm; white-space: nowrap; }
+  .note { border-left: 2.2pt solid #e0a030; background: #fdf6e6; padding: 2mm 3.5mm; margin: 2.5mm 0 3.5mm; break-inside: avoid; }
+  .keep { break-inside: avoid; }
+
+  /* Cover: dark band like the app, contents below on the same page */
+  .cover { background: var(--dark); color: #e0e0e0; padding: 22mm 18mm 0; overflow: hidden; }
+  .cover .kind { font-size: 9pt; letter-spacing: 2.5pt; text-transform: uppercase; color: #9e9e9e; margin: 0 0 3mm; }
+  .cover h1 { font-size: 44pt; font-weight: 700; color: #fff; letter-spacing: -0.8pt; }
+  .cover h1::after { content: ""; display: block; width: 22mm; height: 2.2pt; background: var(--acc); margin: 4mm 0; }
+  .cover .sub { font-size: 14pt; color: #fff; margin: 0 0 1.5mm; }
+  .cover .for { color: #9e9e9e; margin: 0 0 8mm; }
+  .cover img { display: block; width: calc((100% + 36mm) * 1.42); max-width: none; margin: 0 -18mm; height: 112mm; object-fit: cover; object-position: 0 40%; }
+  .cover .frame { margin: 0 -18mm; overflow: hidden; } .cover .frame img { margin: 0; }
+  .toc { margin: 11mm 18mm 0; }
+  .toc h2 { font-size: 9pt; letter-spacing: 2.5pt; text-transform: uppercase; color: var(--mut); font-weight: 600; margin-bottom: 4mm; }
+  .toc > ol { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto; grid-auto-flow: column; gap: 5mm 10mm; }
+  .toc > ol > li { display: grid; grid-template-columns: 11mm 1fr; margin: 0; }
+  .toc .n { font-size: 24pt; font-weight: 700; color: var(--acc); line-height: 1; }
+  .toc .t { font-size: 12pt; font-weight: 600; display: block; margin: 0.5mm 0 1mm; }
+  .toc ol ol { list-style: none; padding: 0; margin: 0; color: var(--mut); font-size: 8.8pt; line-height: 1.5; }
+  .toc ol ol li { display: inline; margin: 0; }
+  .toc ol ol li:not(:last-child)::after { content: " · "; }
+
+  /* Chapters: large number, clear rank of headings */
+  .chapter { display: grid; grid-template-columns: 16mm 1fr; align-items: end; break-after: avoid;
+    border-bottom: 0.8pt solid var(--ink); padding-bottom: 2.5mm; margin: 7mm 0 4mm; }
+  .chapter.page { break-before: page; margin-top: 0; }
+  .chapter .n { font-size: 40pt; font-weight: 700; color: var(--acc); line-height: 0.85; }
+  .chapter h2 { font-size: 22pt; font-weight: 700; }
+  h3 { font-size: 12pt; font-weight: 700; margin: 5mm 0 1.8mm; padding-left: 2.5mm; border-left: 2.2pt solid var(--acc); }
+  h4 { font-size: 8.5pt; text-transform: uppercase; letter-spacing: 1pt; color: var(--mut); margin: 3.5mm 0 1.2mm; }
+
+  /* Pictures */
+  figure { margin: 0 0 3mm; break-inside: avoid; }
+  img { display: block; width: 100%; height: auto; }
+  figure img { border-radius: 2.5pt; }
+  figcaption { font-size: 7.8pt; color: var(--mut); margin-top: 1.2mm; }
+  .side { display: grid; grid-template-columns: 1fr 72mm; gap: 7mm; align-items: start; margin-bottom: 2mm; break-inside: avoid; }
+  .side > div > :last-child { margin-bottom: 0; }
+  .shot { position: relative; }
+  .shot .num { position: absolute; transform: translate(-50%, -50%); }
+  .num { display: inline-block; width: 4.6mm; height: 4.6mm; line-height: 4.6mm; border-radius: 50%; background: var(--acc);
+    color: #fff; font-size: 7.5pt; font-weight: 700; text-align: center; box-shadow: 0 0 0 0.8pt #fff; }
+  ol.legend { list-style: none; padding: 0; columns: 2; column-gap: 7mm; margin: 0 0 2mm; }
+  ol.legend li { display: grid; grid-template-columns: 6.5mm 1fr; break-inside: avoid; margin-bottom: 1.3mm; }
+
+  /* Field tables: field with its default underneath, description beside it; no header rows */
+  table.fields { width: 100%; border-collapse: collapse; margin: 0 0 2mm; }
+  table.fields tr { display: grid; grid-template-columns: 44mm 1fr; column-gap: 5mm; padding: 1.1mm 0;
+    border-top: 0.6pt solid var(--line); break-inside: avoid; }
+  table.fields td { padding: 0; display: block; }
+  table.fields td:nth-child(1) { font-weight: 600; }
+  .def { color: var(--mut); font-size: 8.3pt; margin-left: 1.5mm; }
+  .after { color: var(--mut); font-size: 8.6pt; }
+
+  /* Plain tables */
+  table.list { width: 100%; border-collapse: collapse; margin: 0 0 3mm; font-size: 8.8pt; }
+  table.list td { padding: 0.6mm 3mm 0.6mm 0; vertical-align: top; border-top: 0.6pt solid var(--line); }
+  table.list td:first-child { width: 44mm; padding-right: 5mm; font-weight: 600; }
+  table.list.errors td:first-child { width: 95mm; }
+  table.list.names td:first-child { width: 24mm; }
+  table.list.names tbody { display: block; columns: 2; column-gap: 7mm; }
+  table.list.names tr { display: flex; break-inside: avoid; border-top: 0.6pt solid var(--line); }
+  table.list.names td { border: 0; flex: none; } table.list.names td + td { flex: 1; }
+
+  @page { size: A4; margin: 16mm 18mm 16mm;
+    @bottom-left { content: "ADSBWatch – Manual"; font: 7.5pt -apple-system, "Helvetica Neue", Arial, sans-serif; color: #6e6e73; }
+    @bottom-right { content: counter(page); font: 7.5pt -apple-system, "Helvetica Neue", Arial, sans-serif; color: #6e6e73; } }
+  @page :first { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+  @media print {
+    .cover + .toc { break-after: page; }
+  }
+  @media screen {
+    body { font-size: 16px; line-height: 1.55; max-width: 52em; margin: 0 auto; padding: 0 20px 60px; }
+    .cover { margin: 0 -20px; padding: 48px 20px 0; }
+    .cover h1 { font-size: 3em; }
+    .cover h1::after { width: 80px; height: 3px; margin: 16px 0; }
+    .cover .sub { font-size: 1.25em; }
+    .cover .for { margin-bottom: 28px; }
+    .cover .frame { margin: 0 -20px; } .cover img { width: 142%; height: auto; }
+    .toc { margin: 36px 0 0; }
+    .toc h2 { font-size: 0.8em; }
+    .toc > ol { gap: 20px 40px; }
+    .toc > ol > li { grid-template-columns: 44px 1fr; }
+    .toc .n { font-size: 2em; }
+    .toc .t { font-size: 1.15em; }
+    .toc ol ol { font-size: 0.88em; }
+    .chapter, .chapter.page { grid-template-columns: 60px 1fr; margin: 64px 0 20px; padding-bottom: 10px; }
+    .chapter .n { font-size: 3.2em; }
+    .chapter h2 { font-size: 1.9em; }
+    h3 { font-size: 1.25em; margin: 32px 0 10px; padding-left: 10px; }
+    h4 { font-size: 0.82em; margin: 20px 0 6px; }
+    p, ul, ol { margin-bottom: 10px; }
+    pre { font-size: 0.82em; padding: 10px 14px; }
+    .side { grid-template-columns: 1fr 340px; gap: 28px; }
+    figure { margin-bottom: 16px; }
+    figcaption, .after { font-size: 0.82em; }
+    .num { width: 20px; height: 20px; line-height: 20px; font-size: 12px; }
+    ol.legend li { grid-template-columns: 28px 1fr; margin-bottom: 6px; }
+    table.fields tr { grid-template-columns: 30% 1fr; column-gap: 20px; padding: 8px 0; }
+    .def { font-size: 0.88em; }
+    table.list { font-size: 0.92em; }
+    table.list td { padding: 5px 12px 5px 0; }
+    table.list td:first-child { width: 30%; }
+    table.list.errors td:first-child { width: 55%; }
+    table.list.names td:first-child { width: 7.5em; }
+  }
+  @media screen and (max-width: 640px) {
+    .toc > ol { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; }
+    .side { grid-template-columns: 1fr; }
+    ol.legend { columns: 1; }
+    table.fields tr { grid-template-columns: 1fr; }
+    table.fields td:nth-child(2) { margin-top: 3px; }
+    table.list td:first-child { width: 40%; }
+    table.list.names tbody { columns: 1; }
+    table.list.names td:first-child { width: 32%; }
+    table.list.errors td:first-child { width: 50%; }
+  }
+</style>
+</head>
+<body>
+<header class="cover">
+<p class="kind">Manual</p>
+<h1>ADSBWatch</h1>
+<p class="sub">Live ADS-B map, overflight log and e-mail alerts</p>
+<p class="for">For PiAware/dump1090-fa and readsb/tar1090 receivers, on a Raspberry Pi</p>
+<div class="frame"><img src="manual/map.png" alt="Live map"></div>
+</header>
+<nav class="toc">
+<h2>Contents</h2>
+<ol>
+<li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
+<li><span class="n">2</span><div><a class="t" href="#maintain">Update, uninstall, backup</a></div></li>
+<li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
+<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-home">Home</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-database">Database</a></li><li><a href="#settings-aircraft-database">Aircraft database</a></li><li><a href="#settings-web">Web</a></li></ol></div></li>
+</ol>
+</nav>
+
+<div class="chapter page"><span class="n">1</span><h2 id="install">Install</h2></div>
+<p>You need a Raspberry Pi Zero, 2, 3 or 4 with Raspberry Pi OS (64-bit recommended on Pi 3 and 4, 32-bit works on
+all). It can be the receiver itself or another computer in the same network. On the Pi, this must print
+<code>arm64</code> or <code>armhf</code>:</p>
+<pre>dpkg --print-architecture</pre>
+
+<h3 id="install-installer">Installer</h3>
+<p>Download <code>adsbwatch-pi-&lt;version&gt;.tar.gz</code> from
+<a href="https://github.com/TomMuc1/ADSBWatch/releases">github.com/TomMuc1/ADSBWatch/releases</a> and copy it to the
+Pi, with a USB stick or from another computer:</p>
+<pre>scp adsbwatch-pi-&lt;version&gt;.tar.gz &lt;user&gt;@&lt;pi-ip&gt;:</pre>
+<p>Then run on the Pi as your normal user (not logged in as root):</p>
+<pre>tar xzf adsbwatch-pi-&lt;version&gt;.tar.gz
+cd adsbwatch-installer
+sudo bash install.sh</pre>
+<p>At the end the installer prints the address of the web interface, for example <code>http://192.168.1.10:8090</code>.
+Open it in a browser on any computer, tablet or phone in your network. The unpacked folder can be deleted afterwards.</p>
+<div class="note"><b>Security:</b> there is no login. ADSBWatch only answers private network addresses. Never forward
+its port to the internet.</div>
+
+<h3 id="install-first-steps">First steps</h3>
+<p>Open <b>Settings</b> (chapter 4), choose language and units, check the <a href="#settings-receiver">receiver
+address</a>, set your <a href="#settings-home">home</a> and the <a href="#settings-storage-zone">storage zone</a>, and
+<b>Save</b>. Mail and alert rules are only needed for e-mail alerts. With readsb, registration and aircraft type appear
+only if readsb runs with an aircraft database, or if you load an <a href="#settings-aircraft-database">aircraft
+list</a>.</p>
+
+<div class="chapter"><span class="n">2</span><h2 id="maintain">Update, uninstall, backup</h2></div>
+<table class="fields"><tbody>
+<tr><td>Update</td><td>Run the same three commands as for the installation with the new package. Settings and
+data are kept. The installer also puts this manual into <code>~/ADSBWatch/MANUAL.pdf</code>.</td></tr>
+<tr><td>Uninstall</td><td><code>sudo bash install.sh --uninstall</code> in the installer folder. Settings, database and
+logs are kept.</td></tr>
+<tr><td>Delete everything</td><td><code>sudo bash install.sh --purge</code> keeps only <code>~/ADSBWatch</code>; it asks first.</td></tr>
+<tr><td>Back up the settings</td><td>Copy <code>~/ADSBWatch/config.json</code>, for example with
+<code>scp &lt;user&gt;@&lt;pi-ip&gt;:ADSBWatch/config.json .</code> It holds your mail password in plain text: do not
+share it or put it into Git or cloud folders.</td></tr>
+<tr><td>Restore</td><td>Copy <code>config.json</code> back to <code>~/ADSBWatch/</code>, then run
+<code>sudo bash install.sh</code> in the installer folder.</td></tr>
+<tr><td>Data</td><td>The databases can be downloaded on the Settings page. ADSBWatch writes to disk once an hour and
+when the service stops, so a power failure may lose up to one hour of data. <code>README.txt</code> in the package
+explains logs and how to keep the database on a USB stick or SSD.</td></tr>
+</tbody></table>
+
+<div class="chapter"><span class="n">3</span><h2 id="pages">The pages</h2></div>
+<p>The links at the top lead to all pages; ☀/☾ switches between a light and a dark interface. All pictures show
+simulated data.</p>
+
+<h3 id="pages-live">Live</h3>
+<figure class="shot">
+<img src="manual/map.png" alt="Live page with numbered parts">
+<span class="num" style="left:45.2%;top:2.8%">1</span>
+<span class="num" style="left:42.2%;top:43.6%">2</span>
+<span class="num" style="left:49%;top:34.4%">3</span>
+<span class="num" style="left:27.6%;top:49.4%">4</span>
+<span class="num" style="left:47.4%;top:58.5%">5</span>
+<span class="num" style="left:7.5%;top:85%">6</span>
+<span class="num" style="left:77.5%;top:11%">7</span>
+<span class="num" style="left:79%;top:24.2%">8</span>
+<span class="num" style="left:66%;top:2.8%">9</span>
+</figure>
+<ol class="legend">
+<li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Storage zone</b> (zoom to it), <b>Set home</b> (then click your
+house and confirm), light or dark map, <b>Labels</b> (off, selected, all), distance <b>Rings</b>.</span></li>
+<li><span class="num">2</span><span>Your home and the storage zone (blue).</span></li>
+<li><span class="num">3</span><span>The zone of an alert rule (red).</span></li>
+<li><span class="num">4</span><span>The selected aircraft with its track since first reception (up to 4 hours), coloured
+by altitude.</span></li>
+<li><span class="num">5</span><span>Its details. Click an aircraft on the map or in the list to select it.</span></li>
+<li><span class="num">6</span><span>Colour = altitude as sent by the transponder; grey = on the ground, unknown altitude
+or position older than 15 s; red = emergency. Click to fold.</span></li>
+<li><span class="num">7</span><span>State of receiver and database.</span></li>
+<li><span class="num">8</span><span>The aircraft list (below the map on narrow screens). Click a header to sort;
+<b>Columns</b> chooses and orders them, <b>Filter</b> limits to the storage zone or one alert rule, radius and
+altitude, <b>?</b> explains the colours. Orange background = inside an alert zone.</span></li>
+<li><span class="num">9</span><span>Shows or hides the list; drag the divider to change its width. These choices are
+remembered in each browser.</span></li>
+</ol>
+
+<h3 id="pages-search-and-detail">Search and detail</h3>
+<figure><img src="manual/search.png" alt="Search page"></figure>
+<ul>
+<li><b>Search</b> finds stored overflights by date, callsign, hex, registration, type, closest distance, lowest
+altitude and mission, or only those with an alert or an emergency squawk. Without any entry it lists all.</li>
+<li>Results come in pages of 100; click a header to sort. <b>CSV export (all results)</b> downloads every result.</li>
+<li><b>Mission</b> marks likely military or government flights, “?” less certain ones. It is a deliberately generous
+guess, so expect some false hits.</li>
+<li><b>Details</b> opens one overflight: its data, the track coloured by altitude, the altitude profile and the alerts
+it triggered. <b>Playback</b> replays the flight at 1× to 30×; the time slider can be dragged. <b>Export</b> downloads
+the track as GPX or CSV.</li>
+</ul>
+<figure><img src="manual/detail.png" alt="Detail page"></figure>
+
+<h3 id="pages-statistics">Statistics</h3>
+<figure><img src="manual/stats.png" alt="Statistics page"></figure>
+<p>For the last 30 days: totals, overflights per day and per hour of the day, the lowest overflights and the most
+frequent types and operators. Type and operator are only known with aircraft data from the receiver or from an
+aircraft list.</p>
+
+<h3 id="pages-alerts">Alerts</h3>
+<p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, aircraft,
+recipients, status, attempt and error. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
+mails per hour was reached.</p>
+
+<h3 id="pages-status">Status</h3>
+<figure><img src="manual/status.png" alt="Status page"></figure>
+<p>Look here if something does not work: version (32 or 64-bit), uptime and memory; whether the receiver is online,
+the detected decoder, the last error and the clock offset; database path, size, free space and the next write; and
+under <b>Recent system events</b> what the service has done and what went wrong.</p>
+
+<div class="chapter"><span class="n">4</span><h2 id="settings">Settings</h2></div>
+<div class="side">
+<div>
+<p>The fields are described in the order of the Settings page. <b>Save</b> at the bottom stores them; it is pale until
+you change something, and <b>Reset</b> loads the stored values again. If a value is not allowed, nothing is saved and
+the page says what to correct.</p>
+<p>Numbers may use a decimal point or comma. Defaults and limits are given in metric units; the fields use the units
+you choose. Buttons are shown <span class="btn">like this</span>; a few act at once.</p>
+</div>
+<figure><img src="manual/settings-receiver.png" alt="Receiver box on the Settings page"><figcaption>The Receiver box</figcaption></figure>
+</div>
+
+<section class="keep">
+<h3 id="settings-language-and-units">Language and units</h3>
+<table class="fields"><tbody>
+<tr data-field="language"><td>Language / Sprache / Langue / Idioma</td><td>English, German, French or Spanish, for the web interface and the mails. <span class="def">Default: English</span></td></tr>
+<tr data-field="units"><td>Units</td><td>Metric (km, m, km/h), Imperial (mi, ft, mph) or Aviation (NM, ft, kt). After saving a new language or unit system, the page reloads. <span class="def">Default: Metric</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
+<h3 id="settings-receiver">Receiver</h3>
+<table class="fields"><tbody>
+<tr data-field="receiver.url"><td>Address of aircraft.json</td><td>The <code>http</code> or <code>https</code> address of your receiver's file, for example
+<code>http://192.168.1.10:8080/data/aircraft.json</code> (PiAware) or <code>http://192.168.1.10/tar1090/data/aircraft.json</code>
+(tar1090). <code>localhost</code> is the computer ADSBWatch runs on, so the default fits if it runs on a PiAware
+receiver. <b>Detected</b> below shows the kind of receiver, or “–” while it is not reachable. <span class="def">Default: <code>http://<wbr>localhost:8080<wbr>/data/<wbr>aircraft.json</code></span></td></tr>
+<tr data-field="receiver.interval_sec"><td>Polling interval (s)</td><td>How often ADSBWatch reads the file: 0.2 to 60. Address and interval apply without a restart. <span class="def">Default: 1</span></td></tr>
+<tr data-field="receiver.offline_minutes"><td>Offline after (minutes)</td><td>After this time without data, the system alert “receiver offline” is sent: 1 to 1440. <span class="def">Default: 5</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
+<h3 id="settings-home">Home</h3>
+<p>The centre of the storage zone and of all alert zones; distances and directions are measured from it. Without it
+there is no storage zone and no alert for aircraft.</p>
+<table class="fields"><tbody>
+<tr data-field="house.lat house.lon"><td>Latitude / Longitude (°)</td><td>−90 to 90 and −180 to 180; south and west are negative. Give both, or click <b>Set home</b> on the Live
+page and then your house. <span class="def">Default: empty</span></td></tr>
+<tr data-field="house.elevation_m"><td>Elevation of your home</td><td>Height above sea level, −500 to 9000 m. It is only stored; no calculation uses it yet. <span class="def">Default: empty, optional</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
+<h3 id="settings-storage-zone">Storage zone</h3>
+<p>Once an aircraft has been inside the radius <i>and</i> the altitude range, its whole flight is stored, from first to
+last reception (at most 4 hours before it entered). A flight ends after 5 minutes without reception. Aircraft that
+never enter the zone are not stored.</p>
+<table class="fields"><tbody>
+<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your home: 0.1 to 200 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
+</tbody></table>
+</section>
+
+<h3 id="settings-alert-rules">Alert rules</h3>
+<p>Each rule has its own zone around your home. You get one mail when a matching aircraft enters it; the next mail for
+the same aircraft and rule comes only after it has left the zone and the lockout time has passed. Only airborne
+aircraft with a current position and altitude are checked. All filled-in filters must match; empty ones match all.</p>
+<table class="fields"><tbody>
+<tr data-field="addrule"><td><span class="btn">+ Add rule</span></td><td>Adds a rule: active, 3 km, 0 to 2000 m, 30 minutes lockout. The line above each rule shows whether it is
+active, off or not saved yet.</td></tr>
+<tr data-field="rule.name"><td>Name</td><td>Required and unique; it appears in the mail and in the alert log. <span class="def">Default: empty</span></td></tr>
+<tr data-field="rule.enabled"><td>active</td><td>Only active rules send mails. <span class="def">Default: on</span></td></tr>
+<tr data-field="rule.delete"><td><span class="btn">Delete</span></td><td>Removes the rule when you save.</td></tr>
+<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your home: 0.1 to 400 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="rule.height_from_m rule.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder. “From” must be lower than “to”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
+<tr data-field="rule.lockout_min"><td>Lockout (min)</td><td>Minimum time between two mails of this rule for the same aircraft: 0 to 1440. <span class="def">Default: 30</span></td></tr>
+<tr data-field="rule.category"><td>Category</td><td>One category as sent by the transponder: a letter A to D and a digit 0 to 7, for example A7 (helicopter). <span class="def">Default: empty</span></td></tr>
+<tr data-field="rule.callsign"><td>Callsign pattern</td><td>Up to 8 characters; <code>*</code> stands for any text, for example <code>DLH*</code>. Without <code>*</code>
+the callsign must match exactly. Case does not matter. <span class="def">Default: empty</span></td></tr>
+<tr data-field="rule.hex"><td>Hex codes</td><td>One or more ICAO hex addresses of 6 characters, separated by commas. <span class="def">Default: empty</span></td></tr>
+<tr data-field="rule.emergency_only"><td>emergency squawk only (7500 / 7600 / 7700)</td><td>Only aircraft with one of these squawks, or for which the receiver reports an emergency. <span class="def">Default: off</span></td></tr>
+<tr data-field="alarm.system_alarms"><td>Send system alerts</td><td>A mail when the receiver goes offline and comes back, and when the database has been unreachable for a
+minute and is reachable again. <span class="def">Default: on</span></td></tr>
+</tbody></table>
+
+<h3 id="settings-mail-alert-mails">Mail (alert mails)</h3>
+<p>Mails are plain text in the chosen language and units. An alert mail contains the aircraft data, distance and
+direction, and a link to the overflight in your network.</p>
+<table class="fields"><tbody>
+<tr data-field="mail.preset"><td>Preset</td><td>web.de, GMX or Custom server. For web.de and GMX the next three fields are filled in and locked. <span class="def">Default: web.de</span></td></tr>
+<tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:
+usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in your own network. Certificates are checked. <span class="def">Default: smtp.web.de / 587 / STARTTLS</span></td></tr>
+<tr data-field="mail.user"><td>User</td><td>The user name for the login, often your mail address. <span class="def">Default: empty</span></td></tr>
+<tr data-field="mail_password"><td>Password</td><td>Never shown again after saving; leave the field empty to keep it. Stored in plain text in
+<code>config.json</code>, so use an app password if your provider offers one. <span class="def">Default: empty</span></td></tr>
+<tr data-field="mail.from"><td>Sender</td><td>Sender address. If empty, the user name is used, if it is a mail address. <span class="def">Default: empty</span></td></tr>
+<tr data-field="mail.recipients"><td>Recipients (one per line)</td><td>Without a recipient no mail is sent; the alert log shows “no recipient”. <span class="def">Default: empty</span></td></tr>
+<tr data-field="mail.max_per_hour"><td>Maximum mails per hour</td><td>Alerts above this limit are collected and reported in one summary mail when the limit allows it again:
+1 to 1000. <span class="def">Default: 20</span></td></tr>
+<tr data-field="mailtest"><td><span class="btn">Save and send test mail</span></td><td>Saves the whole page, then sends a test mail (at most one every 10 seconds). Check the spam folder too. With
+web.de and GMX, first enable external access (POP3/IMAP) in your mailbox settings.</td></tr>
+</tbody></table>
+
+<h3 id="settings-database">Database</h3>
+<p>All overflights, tracks and alerts are stored in one SQLite file.</p>
+<table class="fields"><tbody>
+<tr data-field="database.path"><td>Path of the database file</td><td>The full path of the file; empty means <code>adsbwatch.db</code> in the settings folder. On the Pi, use
+<code>~/ADSBWatch</code> (written out in full) or a permanently mounted drive under <code>/mnt</code>; see
+<code>README.txt</code>. When you save a new path, you choose: <b>Take existing data along (copy)</b>, <b>Start from
+scratch</b> or, if there is already an ADSBWatch database, <b>Use existing database</b>. The old file stays unchanged; no
+restart is needed. <span class="def">Default: set by the installer; new installation <code>/home/<wbr>&lt;user&gt;/<wbr>ADSBWatch/<wbr>adsbwatch.db</code></span></td></tr>
+<tr data-field="dbcheck"><td><span class="btn">Check path</span></td><td>Tests whether ADSBWatch can write there, without saving. Below it, the page suggests folders and mounted drives;
+click one to enter its path.</td></tr>
+<tr data-field="dbdl"><td>Archive the overflight database: Download</td><td>Size and number of overflights of the current database, with a download. The list below offers each archive
+for download.</td></tr>
+<tr data-field="rotate"><td><span class="btn">Start new database …</span></td><td>After a question, acts at once: packs the current database as <code>adsbwatch-YYYYMMDD-HHMM.zip</code> in the
+same folder and starts an empty one. Search and statistics then show only new data; the aircraft database stays. To look
+at an archive, unpack it and enter it as the path with <b>Use existing database</b>.</td></tr>
+<tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>
+</tbody></table>
+
+<h3 id="settings-aircraft-database">Aircraft database</h3>
+<div class="side">
+<div>
+<p>Receivers do not send everything; PiAware often has no registration. You can load your own <b>aircraft list</b> to
+fill such gaps. ADSBWatch does not include any aircraft list data.</p>
+<ul>
+<li>Data from the receiver has priority; the list only fills empty fields, also of aircraft already stored, and the
+mission of all stored overflights is checked again.</li>
+<li>No automatic update: load the list again for a newer one.</li>
+<li>Only a complete import counts; if it fails, the previous list stays.</li>
+<li>A large list can take a while on a small Pi; the buttons stay locked until it is done. It needs at least 1 GB of
+free space.</li>
+</ul>
+</div>
+<figure><img src="manual/settings-aircraft.png" alt="Aircraft database box with a loaded list"><figcaption>With an invented list loaded</figcaption></figure>
+</div>
+<table class="fields"><tbody>
+<tr data-field="rlurl"><td>Address of the aircraft list (CSV, may be gzip)</td><td>An <code>http</code> or <code>https</code> address. The field holds a suggestion; you can enter any other.</td></tr>
+<tr data-field="rlload"><td><span class="btn">Load</span></td><td>Downloads and imports the list at once and remembers the address. The Pi needs internet access for an address
+on the internet.</td></tr>
+<tr data-field="rlfile"><td>or from a file</td><td>Choose a file on your computer; the import starts at once. The line below shows the progress, then date,
+source, number of aircraft and skipped lines, or the error.</td></tr>
+<tr data-field="rlremove"><td><span class="btn">Remove</span></td><td>After a question: deletes the list and all data it added to stored aircraft, as if it had never been loaded.
+Data from the receiver stays.</td></tr>
+<tr data-field="rldl"><td>Download (aircraft list)</td><td>The stored list as <code>adsbwatch-aircraft-YYYY-MM-DD.csv.gz</code>, with a header line; it can be loaded again.</td></tr>
+</tbody></table>
+<p class="after">If you change the database path, the list moves along; a list already in the new folder is used
+instead and never overwritten.</p>
+
+<h4>What the file must look like</h4>
+<ul>
+<li>CSV in UTF-8, plain or gzip, at most 200 MB unpacked, separated by <code>;</code> or <code>,</code>; quotes are
+allowed. No JSON.</li>
+<li>Each line needs a hex address (6 characters) <i>and</i> a registration or type code, or it is skipped.</li>
+<li>Registration: letters, digits, <code>-</code>. Type code: 2 to 4 letters or digits. Description, operator: up to
+80 characters. Year: <code>2019</code> or <code>2019-05-01</code>. An invalid value leaves only that field empty.</li>
+<li>A hex address on several lines: for each field the first value counts, and a “yes” in any line.</li>
+<li><b>With a header line</b> (one with a hex column), columns are found by name, ignoring case, spaces and a leading
+<code>$</code> or <code>#</code>. If several match, the first non-empty value counts, in the order below; for the type
+code only the first column that exists.</li>
+<li><b>Without a header line</b> the order is: hex; registration; type code; flags; description; year; operator.
+“Flags” is a row of 0 and 1 for military, interesting, PIA and LADD; missing digits mean no.</li>
+</ul>
+<table class="list names"><tbody>
+<tr><td>Hex address</td><td><code>icao</code>, <code>icao24</code>, <code>hex</code>, <code>icaohex</code></td></tr>
+<tr><td>Registration</td><td><code>reg</code>, <code>registration</code>, <code>regid</code></td></tr>
+<tr><td>Type code</td><td><code>icaotype</code>, <code>typecode</code>, <code>type_code</code>, <code>type</code></td></tr>
+<tr><td>Description</td><td><code>desc</code>, <code>description</code>, <code>model</code>, <code>type_desc</code></td></tr>
+<tr><td>Operator</td><td><code>ownop</code>, <code>operator</code>, <code>owner</code></td></tr>
+<tr><td>Year built</td><td><code>year</code>, <code>built</code></td></tr>
+<tr><td>Flags</td><td><code>military</code> or <code>mil</code>, <code>interesting</code>, <code>pia</code>,
+<code>ladd</code> (yes/no, y/n, 1/0, true/false); <code>flags</code> (row of 0 and 1)</td></tr>
+</tbody></table>
+<p>Made-up examples (in the last one <code>$ICAO Type</code> is the type code, <code>$Type</code> is ignored):</p>
+<pre>f00001;XX-AAA;A20N;00;AIRBUS A-320neo;2019;Example Air;
+f00003;XX-AAC;A400;10;AIRBUS A-400M Atlas;2016;Demo Air Force;
+
+"icao24","registration","typecode","model","operator","built"
+"f00101","XX-BAA","A320","A320 214","Example Air","2009-05-01"
+
+$ICAO,$Registration,$Operator,$Type,$ICAO Type,military,interesting
+F00201,XX-CAA,Demo Air Force,Airbus A400M Atlas,A400,yes,no</pre>
+
+<h4>When an import is rejected</h4>
+<table class="list errors"><tbody>
+<tr><td>No column with ICAO hex addresses found</td><td>Not a list as described above, for example JSON.</td></tr>
+<tr><td>The list has no valid line; more than half of the lines are invalid</td><td>Wrong columns or a wrong order.</td></tr>
+<tr><td>One line is far too long</td><td>Not a CSV file, or a quotation mark is not closed.</td></tr>
+<tr><td>The list / file is larger than 200 MB</td><td>Use a smaller list.</td></tr>
+<tr><td>The gzip file cannot be unpacked</td><td>The file is damaged or incomplete.</td></tr>
+<tr><td>Only http and https; could not be downloaded; download stopped; too many redirects</td><td>Check the address and the Pi's internet connection.</td></tr>
+<tr><td>Not enough free space</td><td>Free at least 1 GB.</td></tr>
+</tbody></table>
+
+<p><b>Stored aircraft:</b> what ADSBWatch knows about each aircraft it has seen (type, description, country), in
+<code>aircraft.db</code> next to the overflight database; kept when you start a new database.</p>
+<table class="fields"><tbody>
+<tr data-field="acdl acbackup"><td>Download / <span class="btn">Back up</span></td><td><b>Download</b> gets <code>aircraft.db</code>; <b>Back up</b> puts a ZIP copy into the same folder at once, offered for download under <b>Backups</b>.</td></tr>
+</tbody></table>
+
+<section class="keep">
+<h3 id="settings-web">Web</h3>
+<table class="fields"><tbody>
+<tr data-field="web.port"><td>Port</td><td>1024 to 65535. Applies after <code>sudo systemctl restart adsbwatchd</code> on the Pi; then use the new port in the
+address. <span class="def">Default: 8090</span></td></tr>
+</tbody></table>
+</section>
+</body>
+</html>

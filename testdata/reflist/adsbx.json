@@ -1,0 +1,11 @@
+[
+ {"icao":"F00701","reg":"XX-IAA","icaotype":"A320","year":"2010","ownop":"Example Air","mil":false},
+ {"icao":"F00702","reg":"XX-IAB","icaotype":"B738","year":"2012","ownop":"Sample Airways","mil":false},
+ {"icao":"F00703","reg":"XX-IAC","icaotype":"A400","year":"2016","ownop":"Demo Air Force","mil":true},
+ {"icao":"F00704","reg":"XX-IAD","icaotype":"C172","year":"1998","ownop":"","mil":false},
+ {"icao":"F00705","reg":"XX-IAE","icaotype":"PC12","year":"2015","ownop":"","mil":false},
+ {"icao":"F00706","reg":"XX-IAF","icaotype":"DH8D","year":"2008","ownop":"Example Regional","mil":false},
+ {"icao":"F00707","reg":"XX-IAG","icaotype":"A333","year":"2011","ownop":"Example Air","mil":false},
+ {"icao":"F00708","reg":"XX-IAH","icaotype":"GLF6","year":"2018","ownop":"Test Holding","mil":false},
+ {"icao":"F00709","reg":"XX-IAI","icaotype":"A21N","year":"2021","ownop":"Example Air","mil":false}
+]

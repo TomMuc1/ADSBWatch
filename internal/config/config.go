@@ -52,6 +52,15 @@ type Database struct {
 	RetentionMonths int    `json:"retention_months"` // track retention, 0 = unlimited; passes are kept forever
 }
 
+// Reflist: URL is the address the aircraft list was last loaded from; the default is a
+// suggestion (SPEC 3a). It is checked when it is used, not here.
+type Reflist struct {
+	URL string `json:"url"`
+}
+
+// DefaultReflistURL is the suggested address of the aircraft list.
+const DefaultReflistURL = "https://github.com/wiedehopf/tar1090-db/raw/csv/aircraft.csv.gz"
+
 type Config struct {
 	// Language of the web interface and the mails: en, de, fr or es.
 	Language string `json:"language"`
@@ -65,6 +74,7 @@ type Config struct {
 	Database Database `json:"database"`
 	Alarm    Alarm    `json:"alarm"`
 	Mail     Mail     `json:"mail"`
+	Reflist  Reflist  `json:"reflist"`
 }
 
 // Default returns the built-in defaults.
@@ -77,6 +87,7 @@ func Default() Config {
 		Zone:     Zone{RadiusKm: 3, HeightFromM: 0, HeightToM: 2000},
 		Web:      Web{Port: 8090},
 		Database: Database{RetentionMonths: 0},
+		Reflist:  Reflist{URL: DefaultReflistURL},
 		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
 		Mail:     Mail{Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
 	}

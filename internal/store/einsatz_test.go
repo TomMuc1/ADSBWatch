@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,13 +192,80 @@ func TestWriterRecalcsAfterOpenAndStopsWhenReplaced(t *testing.T) {
 	w.db = nil
 	w.mu.Unlock()
 	cur.SQL.Exec(`DELETE FROM meta`)
-	w.recalcEinsatz(cur) // must stop at once (logs "abgebrochen")
+	w.recalcEinsatz(cur, false) // must stop at once (logs "abgebrochen")
 	if metaVersion(cur) != "" {
 		t.Fatal("stale run must not write")
 	}
 	w.mu.Lock()
 	w.db = cur
 	w.mu.Unlock()
+}
+
+func TestWriterReclassify(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	d, _ := Open(path)
+	d.SQL.Exec(`INSERT INTO passes(hex, callsign) VALUES ('abc001', 'XYZ1')`)
+	d.Close()
+	var military atomic.Bool // what the aircraft list says
+	w := NewWriter(func() string { return path })
+	w.Peek = func(string) (string, string, string) {
+		if military.Load() {
+			return "", "", "10"
+		}
+		return "", "", ""
+	}
+	defer w.Close(t0)
+	if err := w.Flush(t0); err != nil {
+		t.Fatal(err)
+	}
+	w.recalcWG.Wait()
+	check := func(step, want string) {
+		t.Helper()
+		w.recalcWG.Wait()
+		if c, _ := einsatzOf(t, w.db, "abc001"); c != want {
+			t.Fatalf("%s: %q, want %q", step, c, want)
+		}
+		if v := metaVersion(w.db); v != strconv.Itoa(einsatz.Version) {
+			t.Fatalf("%s: meta %q", step, v)
+		}
+	}
+	check("before import", "")
+
+	military.Store(true)
+	w.Reclassify()
+	check("after import", einsatz.Mil)
+	military.Store(false)
+	w.Reclassify()
+	check("after remove", "")
+	if n := count(t, w.db, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.mission_reevaluated"%'`); n != 3 {
+		t.Fatalf("events: %d, want 3 (open, import, remove)", n)
+	}
+
+	// without an open database: done at the next open
+	w.mu.Lock()
+	w.db.Close()
+	w.db = nil
+	w.mu.Unlock()
+	military.Store(true)
+	w.Reclassify()
+	if err := w.Flush(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check("after reopen", einsatz.Mil)
+
+	// path changed, the new database (same rule version) not opened yet: it is the one to do
+	other := filepath.Join(t.TempDir(), "o.db")
+	o, _ := Open(other)
+	o.SQL.Exec(`INSERT INTO passes(hex, callsign) VALUES ('abc001', 'XYZ1')`)
+	o.SQL.Exec(`INSERT INTO meta(key, value) VALUES (?, ?)`, metaEinsatzVersion, strconv.Itoa(einsatz.Version))
+	o.Close()
+	w.recalcWG.Wait()
+	path = other
+	w.Reclassify()
+	if err := w.Flush(t0.Add(2 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check("after path change", einsatz.Mil)
 }
 
 func TestListPassesEinsatzFilter(t *testing.T) {
