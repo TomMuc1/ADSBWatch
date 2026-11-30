@@ -118,6 +118,11 @@ func (f PassFilter) where() (string, []any) {
 	if f.MaxHeightM != nil {
 		c, a = append(c, "min_height_m <= ?"), append(a, *f.MaxHeightM)
 	}
+	// Both limits given: they must hold at the same recorded position, not just somewhere in the pass.
+	if f.MaxDistM != nil && f.MaxHeightM != nil {
+		c = append(c, "EXISTS (SELECT 1 FROM positions WHERE positions.pass_id = passes.id AND positions.dist_m <= ? AND positions.height_m <= ?)")
+		a = append(a, *f.MaxDistM, *f.MaxHeightM)
+	}
 	if f.OnlyAlarm {
 		c = append(c, "EXISTS (SELECT 1 FROM alarms WHERE alarms.pass_id = passes.id)")
 	}

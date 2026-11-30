@@ -333,7 +333,7 @@ search.type	Type	Typ	Type	Tipo
 search.example	e.g. {example}	z. B. {example}	p. ex. {example}	p. ej. {example}
 search.closer_than	Closer than ({unit})	Näher als ({unit})	À moins de ({unit})	A menos de ({unit})
 search.lower_than	Lower than ({unit} altitude)	Tiefer als ({unit} Flughöhe)	Plus bas que ({unit} d'altitude)	Por debajo de ({unit} de altitud)
-search.lower_than_hint	Applies to the lowest altitude of the overflight	Gilt für die niedrigste Flughöhe des Überflugs	S'applique à l'altitude la plus basse du survol	Se aplica a la altitud más baja del sobrevuelo
+search.lower_than_hint	Applies to the lowest altitude of the overflight; together with “Closer than”, both must hold at the same position	Gilt für die niedrigste Flughöhe des Überflugs; zusammen mit „Näher als“ muss beides an derselben Position gelten	S'applique à l'altitude la plus basse du survol ; avec « À moins de », les deux doivent être vrais à la même position	Se aplica a la altitud más baja del sobrevuelo; junto con «A menos de», ambas deben cumplirse en la misma posición
 search.mission	Mission	Einsatz	Mission	Misión
 search.mission_all	all	egal	indifférent	indiferente
 search.mission_any	all missions	alle Einsätze	toutes les missions	todas las misiones

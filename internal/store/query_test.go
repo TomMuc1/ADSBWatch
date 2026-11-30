@@ -86,6 +86,63 @@ func TestListPassesFilters(t *testing.T) {
 	}
 }
 
+// "Closer than" and "lower than" together must hold at the same recorded position.
+func TestListPassesCloseAndLow(t *testing.T) {
+	w, _ := newW(t)
+	w.Flush(t0)
+	type pos struct{ dist, height float64 } // height < 0: unknown
+	add := func(key uint64, hex string, ps ...pos) {
+		minD, minH := 1e9, 1e9
+		p := pass(key, hex, len(ps))
+		var ss []zone.Sample
+		for i, q := range ps {
+			s := sample(i, q.dist)
+			s.TS = t0.Add(time.Duration(i) * time.Second)
+			s.HeightM = nil
+			if q.height >= 0 {
+				h := q.height
+				s.HeightM = &h
+				if h < minH {
+					minH = h
+				}
+			}
+			if q.dist < minD {
+				minD = q.dist
+			}
+			ss = append(ss, s)
+		}
+		p.MinDistM, p.MinHeightM, p.FirstTS = minD, &minH, t0.Add(time.Duration(key)*time.Minute)
+		w.Add([]zone.Event{{Kind: zone.Closed, Pass: p, Samples: ss}})
+	}
+	add(1, "aaaaa1", pos{8000, 0}, pos{100, 2000})                  // low elsewhere, high at the house
+	add(2, "aaaaa2", pos{8000, 3000}, pos{100, 1200})               // low at the house, exactly on both limits
+	add(3, "aaaaa3", pos{8000, 500}, pos{50, -1}, pos{300, 1000})   // close only without altitude
+	add(4, "aaaaa4", pos{8000, 500}, pos{80, 900}, pos{6000, 4000}) // low at the house
+	if err := w.Flush(t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f64 := func(v float64) *float64 { return &v }
+	check := func(name string, f PassFilter, want ...string) {
+		t.Helper()
+		got, total, err := w.db.ListPasses(f, "", true, 0, PerPage)
+		if err != nil || total != len(want) || !eq(ids(got), want) {
+			t.Errorf("%s: %v total=%d %v want %v", name, err, total, ids(got), want)
+		}
+	}
+	both := PassFilter{MaxDistM: f64(100), MaxHeightM: f64(1200)}
+	check("both", both, "aaaaa4", "aaaaa2")
+	check("only closer", PassFilter{MaxDistM: f64(100)}, "aaaaa4", "aaaaa3", "aaaaa2", "aaaaa1")
+	check("only lower", PassFilter{MaxHeightM: f64(1200)}, "aaaaa4", "aaaaa3", "aaaaa2", "aaaaa1")
+	both.Hex = "a2"
+	check("both and hex", both, "aaaaa2")
+	// track deleted by the retention: cannot be checked, no match
+	if _, err := w.db.SQL.Exec(`DELETE FROM positions`); err != nil {
+		t.Fatal(err)
+	}
+	both.Hex = ""
+	check("without track", both)
+}
+
 func TestListPassesSortAndPaging(t *testing.T) {
 	d := fill(t)
 	got, _, _ := d.ListPasses(PassFilter{}, "min_dist_m", false, 0, PerPage)

@@ -68,7 +68,7 @@ BANDS.forEach(function(b, i) { b.label = b.max < 1e9 ? "< " + U.alt(b.max) : "�
 var GREY = "#8a8a8a";
 var FT = 0.3048;
 var P = null, pts = [], t0 = 0, t1 = 1, cur = 0, playing = false, speed = 5, lastFrame = 0;
-var map, marker, svgCur;
+var map, marker, svgCur, house = null;
 
 function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
 function fail(msg) { var e = document.getElementById("err"); e.textContent = msg; e.hidden = false; document.getElementById("main").hidden = true; }
@@ -165,6 +165,7 @@ function initMap() {
   fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
     if (c.house && c.house.lat != null && c.house.lon != null) {
       var ll = [c.house.lat, c.house.lon];
+      house = L.latLng(ll); render();
       L.marker(ll, { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[24,24], iconAnchor:[12,12],
         html:'<div style="font-size:20px;line-height:24px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff">\u{1F3E0}</div>' }) }).addTo(map);
       L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
@@ -216,26 +217,39 @@ function profile() {
 }
 
 /* ---------- playback ---------- */
-function sampleAt(t) { // last sample at or before t, plus the interpolated position
+function mix(a, b, f) { return a == null || b == null ? a : a + (b - a) * f; }
+function distAt(a, b, f, ll) { // distance to the house at ll, between the samples a and b
+  if (f === 0 || a.dist_m == null || b.dist_m == null) return a.dist_m;
+  // Computed from the house; linear when it is unknown or was moved since (stored distances do not fit).
+  if (!house) return mix(a.dist_m, b.dist_m, f);
+  var da = a.dist_m - house.distanceTo([a.lat, a.lon]), db = b.dist_m - house.distanceTo([b.lat, b.lon]);
+  return Math.abs(da) > 100 || Math.abs(db) > 100 ? mix(a.dist_m, b.dist_m, f) : Math.max(0, house.distanceTo(ll) + mix(da, db, f));
+}
+function sampleAt(t) { // the sample at t: position and values interpolated, the rest from the last sample
   var lo = 0, hi = pts.length - 1;
   while (lo < hi) { var m = (lo + hi + 1) >> 1; if (pts[m].ts <= t) lo = m; else hi = m - 1; }
   var a = pts[lo], b = pts[Math.min(lo + 1, pts.length - 1)], f = b.ts > a.ts ? Math.max(0, Math.min(1, (t - a.ts) / (b.ts - a.ts))) : 0;
-  return { s:a, lat:a.lat + (b.lat - a.lat) * f, lon:a.lon + (b.lon - a.lon) * f };
+  var lat = a.lat + (b.lat - a.lat) * f, lon = a.lon + (b.lon - a.lon) * f, h = heightOf(a), hb = heightOf(b);
+  var alt = a.alt_baro_ft != null ? a.alt_baro_ft : a.alt_geom_ft, vr = mix(a.vrate_fpm, b.vrate_fpm, f), gs = mix(a.gs_kt, b.gs_kt, f);
+  // Feet and flight level follow the interpolated altitude, so that both always agree.
+  if (f > 0 && h != null && hb != null) { h = mix(h, hb, f); if (alt != null) alt = Math.round(h / FT); }
+  return { lat:lat, lon:lon, h:h, alt:alt, dist:distAt(a, b, f, [lat, lon]),
+    gs:gs == null ? null : Math.round(gs), vr:vr == null ? null : Math.round(vr), squawk:a.squawk };
 }
 function setTime(t) { cur = Math.max(t0, Math.min(t1, t)); render(); }
 function render() {
-  var r = sampleAt(cur), s = r.s;
+  var r = sampleAt(cur);
   marker.setLatLng([r.lat, r.lon]);
   document.getElementById("slider").value = String(Math.round(cur - t0));
   if (svgCur) { svgCur.setAttribute("x1", px(cur)); svgCur.setAttribute("x2", px(cur)); }
-  var h = heightOf(s), alt = s.alt_baro_ft != null ? s.alt_baro_ft : s.alt_geom_ft, parts = [I18N.time(cur)];
+  var h = r.h, alt = r.alt, parts = [I18N.time(cur)];
   // The aviation units follow in brackets, unless they already are the displayed ones.
   var extra = alt == null ? "" : (U.sym("alt") === "ft" ? "" : I18N.num(alt) + " ft, ") + fl(alt);
   parts.push(t("detail.now_altitude", {value:U.alt(h) + (extra ? " (" + extra + ")" : "")}));
-  parts.push(t("detail.now_distance", {value:U.dist(s.dist_m == null ? null : s.dist_m / 1000)}));
-  parts.push(t("detail.now_speed", {value:s.gs_kt == null ? "–" : U.speed(s.gs_kt * 1.852) + (U.sym("speed") === "kt" ? "" : " (" + I18N.num(s.gs_kt) + " kt)")}));
-  parts.push(t("detail.now_vrate", {value:s.vrate_fpm == null ? "–" : U.vrate(s.vrate_fpm * 0.00508) + (U.sym("vrate") === "ft/min" ? "" : " (" + I18N.num(s.vrate_fpm) + " ft/min)")}));
-  parts.push(t("detail.now_squawk", {value:s.squawk || "–"}));
+  parts.push(t("detail.now_distance", {value:U.dist(r.dist == null ? null : r.dist / 1000)}));
+  parts.push(t("detail.now_speed", {value:r.gs == null ? "–" : U.speed(r.gs * 1.852) + (U.sym("speed") === "kt" ? "" : " (" + I18N.num(r.gs) + " kt)")}));
+  parts.push(t("detail.now_vrate", {value:r.vr == null ? "–" : U.vrate(r.vr * 0.00508) + (U.sym("vrate") === "ft/min" ? "" : " (" + I18N.num(r.vr) + " ft/min)")}));
+  parts.push(t("detail.now_squawk", {value:r.squawk || "–"}));
   var n = document.getElementById("now"); n.textContent = ""; parts.forEach(function(p) { n.appendChild(el("div", p)); });
 }
 function frame(now) {
