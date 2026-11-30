@@ -12,24 +12,60 @@
 <script src="i18n.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
+<script src="chart.js"></script>
+<script src="pi.js"></script>
 <style>
   main { padding:14px; max-width:1000px; }
-  .cols { display:flex; gap:12px; flex-wrap:wrap; } .cols > section { flex:1; min-width:300px; }
+  .cols { display:flex; gap:12px; flex-wrap:wrap; } .cols > section { flex:1; min-width:300px; display:flex; flex-direction:column; }
+  .cols > section > .panel:last-child { flex:1; } /* both columns end at the same height */
   .ok, .bad { font-weight:600; }
-  table.kv { border-collapse:collapse; width:100%; } table.kv td { padding:3px 8px 3px 0; vertical-align:top; border-bottom:1px solid var(--line); } table.kv td:first-child { color:var(--mut); width:42%; }
+  table.kv { border-collapse:collapse; width:100%; } table.kv td { overflow-wrap:anywhere; white-space:pre-line; padding:3px 8px 3px 0; vertical-align:top; border-bottom:1px solid var(--line); } table.kv td:first-child { color:var(--mut); width:42%; }
   table.ev { border-collapse:collapse; width:100%; } table.ev th, table.ev td { text-align:left; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); vertical-align:top; } table.ev td:first-child { white-space:nowrap; }
-  #err { color:var(--bad); }
+  #err, #pi-err { color:var(--bad); }
+  #pi-err:empty { display:none; }
+  /* the card "This Raspberry Pi" (pi.js) */
+  #pi-tiles { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:8px; }
+  @media (max-width:900px) { #pi-tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+  @media (max-width:600px) { #pi-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  .tile { display:flex; flex-direction:column; align-items:stretch; text-align:left; padding:7px 9px; background:var(--inp); min-width:0; }
+  .tile[aria-pressed="true"] { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
+  .tile .head { display:flex; justify-content:space-between; align-items:baseline; gap:6px; }
+  .tile .name, .tile .subline, .tile .period { color:var(--mut); } .tile .period { font-size:11px; white-space:nowrap; } .tile .value { font-size:20px; font-weight:700; line-height:1.3; }
+  .tile .subline { min-height:2.8em; }
+  .tile svg { display:block; width:100%; height:40px; margin-top:auto; }
+  .tile svg path { vector-effect:non-scaling-stroke; }
+  .tile svg .line { fill:none; stroke:var(--c1); stroke-width:1.25; } .tile svg .fill { fill:var(--c1); opacity:.14; }
+  #pi-big { margin-top:10px; padding:8px 10px; border:1px solid var(--line); border-radius:6px; }
+  .bighead { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:6px; } .bighead h3 { margin:0; font-size:13px; }
+  #pi-ranges { display:flex; flex-wrap:wrap; gap:6px; }
+  @media (max-width:600px) { #pi-ranges { width:100%; } }
+  #pi-charts .second { margin-top:10px; }
+  #pi-summary { margin-top:6px; } #pi-summary div { display:flex; flex-wrap:wrap; gap:2px 22px; } #pi-summary span { color:var(--mut); } #pi-summary b { color:var(--fg); }
+  #pi-spread { margin:4px 0 0; }
+  #pi-power { margin-top:10px; width:100%; }
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.status">Status</span><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><span data-i18n="nav.status">Status</span><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <p id="err"></p>
 <div class="cols">
   <section><div class="panel"><h2 data-i18n="status.service">Service</h2><div class="pb"><table class="kv" id="svc"></table></div></div>
     <div class="panel"><h2 data-i18n="settings.receiver">Receiver</h2><div class="pb"><table class="kv" id="rcv"></table></div></div></section>
-  <section><div class="panel"><h2 data-i18n="settings.db">Database</h2><div class="pb"><table class="kv" id="db"></table></div></div></section>
+  <section><div class="panel"><h2 data-i18n="settings.db">Database</h2><div class="pb"><table class="kv" id="db"></table></div></div>
+    <div class="panel"><h2 data-i18n="status.files">Database files</h2><div class="pb"><table class="kv" id="files"></table></div></div></section>
 </div>
+<div class="panel" id="pi" hidden><h2 data-i18n="status.pi.title">This Raspberry Pi (ADSBWatch)</h2><div class="pb">
+  <div id="pi-tiles"></div>
+  <div id="pi-big">
+    <div class="bighead"><h3 id="pi-title"></h3><span class="sp"></span><div id="pi-ranges" role="group" data-i18n-aria="reception.period"></div></div>
+    <p id="pi-err" role="alert"></p>
+    <div id="pi-charts"></div>
+    <div id="pi-summary"></div>
+    <p class="mut" id="pi-spread" data-i18n="reception.spread_hint" hidden>The shaded area shows minimum and maximum.</p>
+  </div>
+  <table class="kv" id="pi-power" hidden><tr><td data-i18n="status.pi.power">Power supply</td><td id="pi-power-text"></td></tr></table>
+</div></div>
 <div class="panel"><h2 data-i18n="status.events">Recent system events</h2><div class="pb" style="overflow-x:auto">
 <p id="noev" style="color:var(--mut)" hidden data-i18n="status.no_events">No events stored.</p>
 <table class="ev" id="ev" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="status.level">Level</th><th data-i18n="status.event">Event</th></tr></thead><tbody></tbody></table>
@@ -39,6 +75,7 @@
 "use strict";
 I18N.ready.then(function() {
 function $(id) { return document.getElementById(id); }
+var card = PiCard();
 function bytes(n) { if (n == null) return "–"; var u = ["B", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return I18N.short(n) + " " + u[i]; }
 function dur(s) { var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? t("status.dur.days", {n:d}) + " " : "") + (d || h ? t("status.dur.hours", {n:h}) + " " : "") + t("status.dur.minutes", {n:m}); }
 function decoder(source) { return source === "readsb" ? "readsb/tar1090" : source ? t("status.decoder.fa_compatible") : "–"; }
@@ -48,6 +85,19 @@ function rows(table, list) {
     var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
     a.textContent = r[0]; b.textContent = r[1]; if (r[2]) b.className = r[2]; tr.appendChild(a); tr.appendChild(b); table.appendChild(tr);
   });
+}
+// A cell has one line for the file (name and size, "–" if it does not exist) and one for its contents.
+function fileText(f, more) { return f.name + " · " + bytes(f.bytes) + (more ? "\n" + more : ""); }
+function fileRows(f, ac) {
+  if (!f) { rows($("files"), [[t("status.folder"), "–"]]); return; }
+  var count = !ac ? "" : ac.ok ? t("settings.acdb.count", {total:I18N.num(ac.total), unknown:I18N.num(ac.unknown)}) : t("status.acdb_error_since", {time:I18N.hourMinute(ac.error_since_ms), error:ac.error});
+  var l = f.list;
+  rows($("files"), [
+    [t("status.folder"), f.dir],
+    [t("search.results"), fileText(f.overflights)],
+    [t("status.aircraft"), fileText(f.aircraft, count), ac && !ac.ok ? "bad" : ""],
+    [t("status.reflist"), fileText(l, l.loaded ? t("status.reflist_loaded", {time:I18N.dateTime(l.time_ms), entries:I18N.num(l.entries)}) : t("status.reflist_none"))]
+  ]);
 }
 function refresh() {
   Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
@@ -60,23 +110,20 @@ function refresh() {
       [t("status.polls"), I18N.num(st.polls) + " / " + I18N.num(st.failures)], [t("status.last_error"), st.last_error || "–"],
       [t("status.clock_skew"), I18N.short(st.clock_skew_s) + " s"]
     ]);
+    card.update(sy.pi);
     var db = st.db, dk = sy.disk, r = [];
     if (db) {
       r.push([t("status.state"), db.ok ? "OK" : t("status.unreachable"), db.ok ? "ok" : "bad"]);
       if (db.error) r.push([t("alarms.col.error"), db.error, "bad"]);
-      r.push([t("status.path"), db.path || "–"]); if (db.next_flush_ms) r.push([t("status.next_write"), I18N.hourMinute(db.next_flush_ms)]);
+      if (db.next_flush_ms) r.push([t("status.next_write"), I18N.hourMinute(db.next_flush_ms)]);
       r.push([t("status.buffered"), I18N.num(db.buffered), db.buffered ? "warn" : ""]); r.push([t("status.dropped"), I18N.num(db.dropped), db.dropped ? "bad" : ""]);
     } else r.push([t("status.state"), t("status.no_db")]);
     if (dk) {
-      r.push([t("status.db_size"), bytes(dk.db_bytes)]);
       if (dk.error) r.push([t("status.partition"), dk.error, "bad"]);
       else r.push([t("status.free_space"), t("status.free_value", {free:bytes(dk.free_bytes), total:bytes(dk.total_bytes)}), dk.free_bytes < 1024 * 1024 * 1024 ? "warn" : ""]);
     }
-    var ac = sy.acdb;
-    if (ac) {
-      r.push([t("settings.acdb"), ac.ok ? "OK, " + t("settings.acdb.count", {total:I18N.num(ac.total), unknown:I18N.num(ac.unknown)}) : t("status.acdb_error_since", {time:I18N.hourMinute(ac.error_since_ms), error:ac.error}), ac.ok ? "" : "bad"]);
-    }
     rows($("db"), r);
+    fileRows(sy.files, sy.acdb);
     var tb = document.querySelector("#ev tbody"); tb.textContent = "";
     sy.events.forEach(function(e) {
       var tr = document.createElement("tr"), c = [I18N.dateTime(e.ts), e.level === "error" ? t("status.level.error") : e.level === "warn" ? t("status.level.warn") : t("status.level.info"), e.message];

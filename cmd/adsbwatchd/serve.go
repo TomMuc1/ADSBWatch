@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -21,11 +22,13 @@ import (
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/logx"
+	"adsbwatch/internal/metrics"
 	"adsbwatch/internal/poller"
 	"adsbwatch/internal/record"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/safe"
 	"adsbwatch/internal/store"
+	"adsbwatch/internal/sysinfo"
 	"adsbwatch/internal/tracker"
 	"adsbwatch/internal/web"
 	"adsbwatch/internal/zone"
@@ -168,10 +171,11 @@ func cmdServe(args []string) error {
 	if err := wr.Flush(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
 	}
+	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
 	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
 			DBRotate: func() (string, error) {
 				info, err := wr.Rotate(time.Now())
 				if err != nil {
@@ -194,6 +198,11 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	safe.Go("poller", func() { p.Run(ctx) })
+	// Values for the reception page: stats.json and receiver.json next to aircraft.json,
+	// status.json at the root of the same server.
+	recvStats := metrics.NewReceiver(func() string { return p.Status().URL })
+	safe.Go("receiver statistics", func() { recvStats.Run(ctx) })
+	collector := metrics.NewCollector()
 	eng := alarm.NewEngine(cs)
 	defer eng.Close()
 	eng.BaseURL = func() string {
@@ -217,13 +226,25 @@ func cmdServe(args []string) error {
 		defer close(tickDone)
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
+		var sampled time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-t.C:
+			case <-t.C:
+				// Not the time of the tick: it is old after waiting for the database (VACUUM),
+				// and the rates of the computer would be taken over too short a time.
+				now := time.Now()
 				safe.Do("tick", func() {
 					all := tr.All()
+					// half a second of slack for the jitter of the ticker
+					if d := now.Sub(sampled); d >= metrics.SampleEvery-500*time.Millisecond || d < 0 {
+						sampled = now
+						sm := sample(now, all, p.Status(), recvStats, cs.Get())
+						temp, load := recvStats.Host(now)
+						sm.System = addHostValues(systemValues(sys.Read(now)), temp, load)
+						wr.AddMetrics(collector.Add(sm))
+					}
 					eng.Tick(all, now)
 					for _, a := range all { // fills aircraft.db from aircraft.json or in the background
 						if in, ok := acdb.InfoFromAircraft(a.Aircraft); ok {
@@ -323,6 +344,7 @@ func cmdServe(args []string) error {
 	refs.Close() // stops a running import; before the databases it works on are closed
 	now := time.Now()
 	wr.Add(machine.CloseAll(now))
+	wr.AddMetrics(collector.Flush()) // the minute begun
 	if e := ac.Close(now); e != nil {
 		log.Printf("aircraft database on shutdown: %v", e)
 	}
@@ -330,6 +352,53 @@ func cmdServe(args []string) error {
 		log.Printf("database on shutdown: %v (%d positions were lost)", e, wr.Status().Buffered)
 	}
 	return err
+}
+
+// sample puts together what the reception values are made of. The range needs the
+// antenna location: from receiver.json, else the house.
+func sample(now time.Time, all []tracker.Track, st poller.Status, rs *metrics.Receiver, cfg config.Config) metrics.Sample {
+	s := metrics.Sample{Now: now, Online: st.Online, MsgPerSec: st.MsgPerSec, Aircraft: all, Stats: rs.TakeStats()}
+	if !st.RateKnown {
+		s.MsgPerSec = math.NaN() // no value, not 0
+	}
+	s.Lat, s.Lon, s.HasLoc = rs.Location()
+	if h := cfg.House; !s.HasLoc && h.Lat != nil && h.Lon != nil {
+		s.Lat, s.Lon, s.HasLoc = *h.Lat, *h.Lon, true
+	}
+	return s
+}
+
+// addHostValues adds the values of the receiver's device (status.json) to those of
+// this computer, so they are kept while the receiver counts as offline too. out may
+// be nil; nil values are left out.
+func addHostValues(out map[metrics.Key]float64, temp, load *float64) map[metrics.Key]float64 {
+	for k, v := range map[metrics.Key]*float64{metrics.RcvTemp: temp, metrics.RcvCPU: load} {
+		if v == nil {
+			continue
+		}
+		if out == nil { // no values of this computer (not Linux)
+			out = map[metrics.Key]float64{}
+		}
+		out[k] = *v
+	}
+	return out
+}
+
+// systemValues picks the values of this computer that are kept over time.
+func systemValues(s *sysinfo.Snapshot) map[metrics.Key]float64 {
+	if s == nil {
+		return nil
+	}
+	out := map[metrics.Key]float64{}
+	for k, v := range map[metrics.Key]*float64{
+		metrics.SysCPU: s.CPU, metrics.SysTemp: s.Temp, metrics.SysMem: s.MemPct, metrics.SysSwap: s.Swap,
+		metrics.NetRx: s.NetRx, metrics.NetTx: s.NetTx, metrics.DiskRead: s.DiskRead, metrics.DiskWrite: s.DiskWrite,
+	} {
+		if v != nil {
+			out[k] = *v
+		}
+	}
+	return out
 }
 
 // applyReference brings the aircraft database in line with the list after it was loaded

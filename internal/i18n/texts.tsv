@@ -8,6 +8,7 @@ nav.search	Search	Suche	Recherche	Búsqueda
 nav.search_back	← Search	← Suche	← Recherche	← Búsqueda
 nav.alarms	Alerts	Alarme	Alertes	Alertas
 nav.stats	Statistics	Statistik	Statistiques	Estadísticas
+nav.reception	Reception	Empfang	Réception	Recepción
 nav.status	Status	Status	État	Estado
 nav.settings	Settings	Einstellungen	Réglages	Ajustes
 nav.theme_light	Light theme	Helles Design	Thème clair	Tema claro
@@ -18,6 +19,7 @@ title.alarms	ADSBWatch – Alerts	ADSBWatch – Alarme	ADSBWatch – Alertes	ADS
 title.detail	ADSBWatch – Overflight	ADSBWatch – Überflug	ADSBWatch – Survol	ADSBWatch – Sobrevuelo
 title.search	ADSBWatch – Search	ADSBWatch – Suche	ADSBWatch – Recherche	ADSBWatch – Búsqueda
 title.settings	ADSBWatch – Settings	ADSBWatch – Einstellungen	ADSBWatch – Réglages	ADSBWatch – Ajustes
+title.reception	ADSBWatch – Reception	ADSBWatch – Empfang	ADSBWatch – Réception	ADSBWatch – Recepción
 title.stats	ADSBWatch – Statistics	ADSBWatch – Statistik	ADSBWatch – Statistiques	ADSBWatch – Estadísticas
 title.status	ADSBWatch – Status	ADSBWatch – Status	ADSBWatch – État	ADSBWatch – Estado
 
@@ -403,6 +405,57 @@ alarms.col.aircraft	Aircraft	Flugzeug	Avion	Avión
 alarms.empty	No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.	Noch keine Alarme. Sobald ein Flugzeug eine Regel auslöst (oder ein Systemalarm fällig ist), erscheint hier jeder Versandversuch.	Aucune alerte pour l'instant. Dès qu'un avion déclenche une règle (ou qu'une alerte système est due), chaque tentative d'envoi apparaît ici.	Aún no hay alertas. En cuanto un avión active una regla (o toque una alerta del sistema), aquí aparecerá cada intento de envío.
 alarms.unreachable	Alert log not reachable.	Alarmprotokoll nicht erreichbar.	Journal des alertes inaccessible.	Registro de alertas no accesible.
 
+# Charts (chart.js)
+chart.no_data	No data	Keine Daten	Aucune donnée	Sin datos
+
+# Reception page
+reception.period	Period	Zeitraum	Période	Periodo
+reception.range.1h	1 h	1 Std	1 h	1 h
+reception.range.6h	6 h	6 Std	6 h	6 h
+reception.range.24h	24 h	24 Std	24 h	24 h
+reception.range.7d	7 days	7 Tage	7 jours	7 días
+reception.range.30d	30 days	30 Tage	30 jours	30 días
+reception.range.90d	3 months	3 Monate	3 mois	3 meses
+reception.range.1y	1 year	1 Jahr	1 an	1 año
+reception.range.max	Max	Max	Max	Máx.
+reception.receiver	Receiver: {decoder} · {state}	Empfänger: {decoder} · {state}	Récepteur : {decoder} · {state}	Receptor: {decoder} · {state}
+reception.db_down	Database unreachable: only values still in memory are shown.	Datenbank nicht erreichbar: Angezeigt werden nur die Werte, die noch im Arbeitsspeicher liegen.	Base de données inaccessible : seules les valeurs encore en mémoire sont affichées.	Base de datos no accesible: solo se muestran los valores que aún están en memoria.
+reception.spread_hint	The shaded area shows minimum and maximum.	Die helle Fläche zeigt Minimum und Maximum.	La zone teintée indique le minimum et le maximum.	La zona sombreada muestra el mínimo y el máximo.
+reception.now	now {value}	jetzt {value}	actuellement {value}	ahora {value}
+reception.now_aircraft	now {total}, {pos} with position	jetzt {total}, davon {pos} mit Position	actuellement {total}, dont {pos} avec position	ahora {total}, {pos} con posición
+reception.now_cpu	now {value} % of one core	jetzt {value} % eines Kerns	actuellement {value} % d'un cœur	ahora {value} % de un núcleo
+reception.msgs	Messages	Nachrichten	Messages	Mensajes
+reception.msgs_per_s	Messages per second	Nachrichten pro Sekunde	Messages par seconde	Mensajes por segundo
+reception.ref_band	Min/max of the last 7 days	Min/Max der letzten 7 Tage	Min/max des 7 derniers jours	Mín./máx. de los últimos 7 días
+reception.ref_avg	7-day average	7-Tage-Durchschnitt	Moyenne sur 7 jours	Media de 7 días
+reception.positions	Positions per second	Positionen pro Sekunde	Positions par seconde	Posiciones por segundo
+reception.aircraft	Aircraft	Flugzeuge	Avions	Aviones
+reception.all	All	Alle	Tous	Todos
+reception.with_pos	With position	Mit Position	Avec position	Con posición
+reception.new_ac	New aircraft per hour	Neue Flugzeuge pro Stunde	Nouveaux avions par heure	Aviones nuevos por hora
+reception.single	Only one message	Nur eine Nachricht	Un seul message	Un solo mensaje
+reception.distance	Range ({unit})	Reichweite ({unit})	Portée ({unit})	Alcance ({unit})
+reception.maximum	Maximum	Maximum	Maximum	Máximo
+reception.median	Median	Median	Médiane	Mediana
+reception.peak_dashed	Peak (dashed)	Spitze (gestrichelt)	Record (en tirets)	Pico (línea discontinua)
+reception.peak_all	Peak overall: {value}	Spitze gesamt: {value}	Record absolu : {value}	Pico total: {value}
+reception.peak_in	Peak {period}: {value}	Spitze {period}: {value}	Record {period} : {value}	Pico {period}: {value}
+reception.signal	Signal and noise (dBFS)	Signal und Rauschen (dBFS)	Signal et bruit (dBFS)	Señal y ruido (dBFS)
+reception.signal_peak	Peak	Spitze	Crête	Pico
+reception.signal_mean	Signal	Signal	Signal	Señal
+reception.noise	Noise	Rauschen	Bruit	Ruido
+reception.limit_dashed	{value} dBFS (dashed)	{value} dBFS (gestrichelt)	{value} dBFS (en tirets)	{value} dBFS (línea discontinua)
+reception.strong	Strong signals (above −3 dBFS)	Starke Signale (über −3 dBFS)	Signaux forts (au-dessus de −3 dBFS)	Señales fuertes (por encima de −3 dBFS)
+reception.share	Share in %	Anteil in %	Part en %	Proporción en %
+reception.gain	Gain (dB)	Verstärkung (dB)	Gain (dB)	Ganancia (dB)
+reception.gain_series	Gain in dB	Verstärkung in dB	Gain en dB	Ganancia en dB
+reception.per_aircraft	Messages per aircraft	Nachrichten je Flugzeug	Messages par avion	Mensajes por avión
+reception.device	Receiver device	Gerät des Empfängers	Appareil du récepteur	Dispositivo del receptor
+reception.device_cpu	CPU load (whole device)	CPU-Last (ganzes Gerät)	Charge CPU (appareil entier)	Carga de CPU (todo el dispositivo)
+reception.cpu	Decoder CPU load	CPU-Last des Decoders	Charge CPU du décodeur	Carga de CPU del decodificador
+reception.cpu_hint	Computing load of the decoder program on the device that receives the aircraft data. 100 % = one processor core fully used.	Rechenlast des Decoder-Programms auf dem Gerät, das die Flugdaten empfängt. 100 % = ein Prozessorkern voll ausgelastet.	Charge de calcul du programme décodeur sur l'appareil qui reçoit les données des avions. 100 % = un cœur du processeur entièrement utilisé.	Carga de cálculo del programa decodificador en el dispositivo que recibe los datos de los aviones. 100 % = un núcleo del procesador totalmente ocupado.
+reception.cpu_series	Decoder CPU	Decoder-CPU	CPU du décodeur	CPU del decodificador
+
 # Statistics page
 stats.per_day	Overflights per day	Überflüge pro Tag	Survols par jour	Sobrevuelos por día
 stats.per_hour	Overflights per hour (time of first contact, Europe/Berlin)	Überflüge pro Stunde (Uhrzeit des ersten Kontakts, Europe/Berlin)	Survols par heure (heure du premier contact, Europe/Berlin)	Sobrevuelos por hora (hora del primer contacto, Europe/Berlin)
@@ -446,15 +499,18 @@ status.polls	Polls / failures	Abfragen / Fehler	Interrogations / échecs	Consult
 status.last_error	Last error	Letzter Fehler	Dernière erreur	Último error
 status.clock_skew	Clock offset to receiver	Zeitabweichung Pi	Décalage d'horloge du récepteur	Desfase de reloj del receptor
 status.unreachable	Not reachable	Nicht erreichbar	Inaccessible	No accesible
-status.path	Path	Pfad	Chemin	Ruta
 status.next_write	Next write	Nächstes Schreiben	Prochaine écriture	Próxima escritura
 status.buffered	Buffered (positions)	Im Puffer (Positionen)	En tampon (positions)	En búfer (posiciones)
 status.dropped	Dropped (buffer full)	Verworfen (Puffer voll)	Rejetées (tampon plein)	Descartadas (búfer lleno)
 status.no_db	No database connected	Keine Datenbank angebunden	Aucune base de données connectée	No hay base de datos conectada
-status.db_size	Database size	Größe der Datenbank	Taille de la base	Tamaño de la base de datos
 status.partition	Partition	Partition	Partition	Partición
 status.free_space	Free space	Freier Platz	Espace libre	Espacio libre
 status.free_value	{free} of {total}	{free} von {total}	{free} sur {total}	{free} de {total}
+status.files	Database files	Datenbankdateien	Fichiers de base de données	Archivos de base de datos
+status.folder	Folder	Ordner	Dossier	Carpeta
+status.reflist	Aircraft list	Flugzeugliste	Liste d'aéronefs	Lista de aeronaves
+status.reflist_loaded	loaded on {time} · {entries} aircraft	geladen am {time} · {entries} Flugzeuge	chargée le {time} · {entries} avions	cargada el {time} · {entries} aviones
+status.reflist_none	not loaded	nicht geladen	non chargée	no cargada
 status.acdb_error_since	Receiver database unreachable since {time}: {error}	Datenbank des Empfängers nicht erreichbar seit {time}: {error}	Base de données du récepteur inaccessible depuis {time} : {error}	Base de datos del receptor no accesible desde las {time}: {error}
 status.events	Recent system events	Letzte Systemereignisse	Derniers événements système	Últimos eventos del sistema
 status.no_events	No events stored.	Keine Ereignisse gespeichert.	Aucun événement enregistré.	No hay eventos guardados.
@@ -464,6 +520,42 @@ status.event	Event	Ereignis	Événement	Evento
 status.level.error	Error	Fehler	Erreur	Error
 status.level.warn	Warning	Warnung	Avertissement	Aviso
 status.level.info	Info	Info	Info	Info
+status.pi.title	This Raspberry Pi (ADSBWatch)	Dieser Raspberry Pi (ADSBWatch)	Ce Raspberry Pi (ADSBWatch)	Esta Raspberry Pi (ADSBWatch)
+status.pi.period	24 h	24 h	24 h	24 h
+status.pi.cpu	CPU	CPU	CPU	CPU
+status.pi.cpu_sub	all cores together	alle Kerne zusammen	tous les cœurs ensemble	todos los núcleos juntos
+status.pi.temp	Temperature	Temperatur	Température	Temperatura
+status.pi.temp_sub	highest {value}	höchstens {value}	maximum {value}	máximo {value}
+status.pi.mem	Memory	Arbeitsspeicher	Mémoire vive	Memoria RAM
+status.pi.mem_sub	{used} of {total} GB	{used} von {total} GB	{used} sur {total} Go	{used} de {total} GB
+status.pi.mem_sub_swap	{used} of {total} GB · swap {swap} MB	{used} von {total} GB · Auslagerung {swap} MB	{used} sur {total} Go · échange {swap} Mo	{used} de {total} GB · intercambio {swap} MB
+status.pi.net	Network	Netzwerk	Réseau	Red
+status.pi.net_sub	received · sent {value}	empfangen · gesendet {value}	reçu · envoyé {value}	recibido · enviado {value}
+status.pi.card	Memory card	Speicherkarte	Carte mémoire	Tarjeta de memoria
+status.pi.disk	Disk	Datenträger	Disque	Disco
+status.pi.disk_sub	written · read {value}	geschrieben · gelesen {value}	écrit · lu {value}	escrito · leído {value}
+status.pi.series.used	Used (%)	Belegt (%)	Utilisée (%)	Usada (%)
+status.pi.series.swap	Swap (MB)	Auslagerung (MB)	Échange (Mo)	Intercambio (MB)
+status.pi.series.rx	Received (KB/s)	Empfangen (KB/s)	Reçu (KB/s)	Recibido (KB/s)
+status.pi.series.tx	Sent (KB/s)	Gesendet (KB/s)	Envoyé (KB/s)	Enviado (KB/s)
+status.pi.series.written	Written (KB/s)	Geschrieben (KB/s)	Écrit (KB/s)	Escrito (KB/s)
+status.pi.series.read	Read (KB/s)	Gelesen (KB/s)	Lu (KB/s)	Leído (KB/s)
+status.pi.low	Lowest	Niedrigster	Minimum	Mínimo
+status.pi.avg	Average	Durchschnitt	Moyenne	Media
+status.pi.high	Highest	Höchster	Maximum	Máximo
+status.pi.low_of	Lowest ({line})	Niedrigster ({line})	Minimum ({line})	Mínimo ({line})
+status.pi.avg_of	Average ({line})	Durchschnitt ({line})	Moyenne ({line})	Media ({line})
+status.pi.high_of	Highest ({line})	Höchster ({line})	Maximum ({line})	Máximo ({line})
+status.pi.line.used	used	belegt	utilisée	usada
+status.pi.line.swap	swap	Auslagerung	échange	intercambio
+status.pi.line.rx	received	empfangen	reçu	recibido
+status.pi.line.tx	sent	gesendet	envoyé	enviado
+status.pi.line.written	written	geschrieben	écrit	escrito
+status.pi.line.read	read	gelesen	lu	leído
+status.pi.power	Power supply	Stromversorgung	Alimentation	Alimentación
+status.pi.power_ok	no undervoltage since ADSBWatch started	keine Unterspannung seit dem Start von ADSBWatch	aucune sous-tension depuis le démarrage d'ADSBWatch	sin subtensión desde el inicio de ADSBWatch
+status.pi.power_seen	Undervoltage since ADSBWatch started, last at {time}	Unterspannung seit dem Start von ADSBWatch, zuletzt {time}	Sous-tension depuis le démarrage d'ADSBWatch, la dernière fois : {time}	Subtensión desde el inicio de ADSBWatch, por última vez: {time}
+status.pi.power_now	Undervoltage now	Jetzt Unterspannung	Sous-tension en ce moment	Subtensión ahora mismo
 
 # Go: number and date formats (Go time layouts)
 fmt.decimal	.	,	,	,
@@ -626,6 +718,7 @@ err.db.locked	The database is locked right now.	Die Datenbank ist gerade gesperr
 err.archive.free_space	Free space cannot be determined: {error}	Freier Platz nicht ermittelbar: {error}	Impossible de déterminer l'espace libre : {error}	No se puede determinar el espacio libre: {error}
 err.archive.no_space	Not enough free space for the archive (about {need} MB needed, {free} MB free). Nothing was changed.	Zu wenig freier Platz für das Archiv (nötig etwa {need} MB, frei {free} MB). Es wurde nichts verändert.	Espace libre insuffisant pour l'archive (environ {need} Mo nécessaires, {free} Mo libres). Rien n'a été modifié.	Espacio libre insuficiente para el archivo (se necesitan unos {need} MB, hay {free} MB libres). No se ha cambiado nada.
 err.archive.exists	{name} already exists (please wait a minute).	{name} existiert schon (bitte eine Minute warten).	{name} existe déjà (patientez une minute).	{name} ya existe (esperar un minuto).
+err.archive.busy	The database is being read right now (by a page or another program). Nothing was changed; please try again.	Die Datenbank wird gerade gelesen (von einer Seite oder einem anderen Programm). Es wurde nichts verändert; bitte noch einmal versuchen.	La base de données est en cours de lecture (par une page ou un autre programme). Rien n'a été modifié ; réessayez.	La base de datos se está leyendo en este momento (por una página u otro programa). No se ha cambiado nada; inténtalo de nuevo.
 err.archive.rename	Renaming failed: {error}	Umbenennen fehlgeschlagen: {error}	Échec du renommage : {error}	Error al cambiar el nombre: {error}
 err.archive.new_db	The new database could not be created: {error}	Neue Datenbank konnte nicht angelegt werden: {error}	La nouvelle base de données n'a pas pu être créée : {error}	No se ha podido crear la nueva base de datos: {error}
 
@@ -653,6 +746,7 @@ event.mission_reevaluated	Mission re-evaluated for {n} overflights ({changed} ch
 event.alarmlog_imported	Old alert log imported: {n} entries	Altes Alarmprotokoll übernommen: {n} Einträge	Ancien journal des alertes importé : {n} entrées	Registro de alertas antiguo importado: {n} entradas
 event.archive_started	New database started, the previous one is being archived: {name}	Neue Datenbank begonnen, bisherige wird archiviert: {name}	Nouvelle base de données commencée, la précédente est en cours d'archivage : {name}	Nueva base de datos iniciada, la anterior se está archivando: {name}
 event.archive_failed	Archiving failed, {name} is kept: {error}	Archivieren fehlgeschlagen, {name} bleibt erhalten: {error}	Échec de l'archivage, {name} est conservé : {error}	Error al archivar, se conserva {name}: {error}
+event.metrics_copy_failed	Reception history could not be taken over into the new database: {error}	Empfangsverlauf konnte nicht in die neue Datenbank übernommen werden: {error}	L'historique de réception n'a pas pu être repris dans la nouvelle base de données : {error}	No se pudo copiar el historial de recepción a la nueva base de datos: {error}
 event.archive_done	Archive finished: {name}	Archiv fertig: {name}	Archive terminée : {name}	Archivo terminado: {name}
 
 # Aircraft list

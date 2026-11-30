@@ -1,0 +1,317 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/store"
+	"adsbwatch/internal/zone"
+)
+
+// Monday 2 November 2026, 12:00:30 in Europe/Berlin.
+var metricsNow = time.Date(2026, 11, 2, 12, 0, 30, 0, berlin)
+
+func msgsRecord(ts time.Time, v float32) *metrics.Record {
+	r := &metrics.Record{TS: ts, Values: metrics.NoValues()}
+	r.Values[metrics.Msgs] = metrics.Value{Avg: v, Min: v - 1, Max: v + 1}
+	return r
+}
+
+// metricsDB is a database holding one record of resolution res every res seconds
+// in [from, to), with msgs = value.
+func metricsDB(t *testing.T, path string, res int64, from, to time.Time, value float32) {
+	t.Helper()
+	d, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tx, err := d.SQL.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	v := msgsRecord(from, value).Values
+	data := v.Encode()
+	for ts := from.Unix() - from.Unix()%res; ts < to.Unix(); ts += res {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO metrics(res, ts, data) VALUES (?,?,?)`, res, ts*1000, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func metricsServer(t *testing.T, path string) (*Server, *store.Writer) {
+	t.Helper()
+	w := store.NewWriter(func() string { return path })
+	if err := w.Flush(metricsNow); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close(metricsNow) })
+	return &Server{Metrics: w, Now: func() time.Time { return metricsNow }}, w
+}
+
+func getMetrics(t *testing.T, s *Server, query string) (int, metricsDTO) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/metrics?"+query, nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	var d metricsDTO
+	if res.Code == http.StatusOK {
+		if err := json.Unmarshal(res.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res.Code, d
+}
+
+func filled(s []*float64) (n int) {
+	for _, v := range s {
+		if v != nil {
+			n++
+		}
+	}
+	return
+}
+
+func TestMetricsAllRanges(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	// Minutes for the last two days, hours and 5 minutes for the time before.
+	metricsDB(t, p, 3600, metricsNow.AddDate(0, -14, 0), metricsNow.Add(-48*time.Hour), 10)
+	metricsDB(t, p, 300, metricsNow.AddDate(0, 0, -30), metricsNow.Add(-48*time.Hour), 10)
+	metricsDB(t, p, 60, metricsNow.Add(-48*time.Hour), metricsNow.Add(-time.Minute), 10)
+	s, _ := metricsServer(t, p)
+	for _, c := range []struct {
+		rg     string
+		points int
+		step   int64
+	}{
+		{"1h", 60, 60}, {"6h", 360, 60}, {"24h", 720, 120}, {"7d", 672, 900}, {"30d", 720, 3600},
+		{"90d", 720, 10800}, {"1y", 365, 86400},
+	} {
+		code, d := getMetrics(t, s, "range="+c.rg+"&keys=msgs,noise")
+		if code != 200 {
+			t.Fatal(c.rg, code)
+		}
+		m := d.Series["msgs"]
+		if len(d.T) != c.points || len(m.Avg) != c.points || len(m.Min) != c.points || len(m.Max) != c.points || d.StepS != c.step || !d.DBOK {
+			t.Errorf("%s: %d points, step %d, db %v", c.rg, len(d.T), d.StepS, d.DBOK)
+		}
+		// No gaps, apart from the steps after the newest record.
+		if n := filled(m.Avg); n < c.points-2 {
+			t.Errorf("%s: %d of %d filled", c.rg, n, c.points)
+		}
+		if m.Avg[1] == nil || *m.Avg[1] != 10 || *m.Min[1] != 9 || *m.Max[1] != 11 {
+			t.Errorf("%s: values %v", c.rg, m.Avg[1])
+		}
+		if filled(d.Series["noise"].Avg) != 0 {
+			t.Errorf("%s: noise invented", c.rg)
+		}
+		for i := 1; i < len(d.T); i++ {
+			if g := d.T[i] - d.T[i-1]; c.step < 86400 && g != c.step*1000 {
+				t.Fatalf("%s: step of %d ms", c.rg, g)
+			}
+		}
+		if l := d.Last["msgs"]; l == nil || *l != 10 || d.Last["noise"] != nil {
+			t.Errorf("%s: last %v", c.rg, d.Last)
+		}
+	}
+	// 14 months of data: days.
+	_, d := getMetrics(t, s, "range=max&keys=msgs")
+	if d.StepS != 86400 || len(d.T) < 420 || len(d.T) > 435 {
+		t.Errorf("max: %d points, step %d", len(d.T), d.StepS)
+	}
+}
+
+func TestMetricsDaysAndWeeksFollowBerlin(t *testing.T) {
+	// Across the end of summer time (25 October 2026).
+	days := stepStarts(time.Date(2026, 10, 23, 13, 0, 0, 0, berlin), metricsNow, dayStep)
+	if len(days) != 11 {
+		t.Fatalf("%d days", len(days))
+	}
+	for _, ms := range days {
+		if l := time.UnixMilli(ms).In(berlin); l.Hour() != 0 || l.Minute() != 0 {
+			t.Errorf("day starts at %v", l)
+		}
+	}
+	if g := time.Duration(days[3]-days[2]) * time.Millisecond; g != 25*time.Hour {
+		t.Errorf("25 October has %v", g)
+	}
+	weeks := stepStarts(time.Date(2026, 10, 18, 23, 59, 0, 0, berlin), metricsNow, weekStep)
+	var dates []string
+	for _, ms := range weeks {
+		l := time.UnixMilli(ms).In(berlin)
+		if l.Weekday() != time.Monday || l.Hour() != 0 {
+			t.Errorf("week starts at %v", l)
+		}
+		dates = append(dates, l.Format("01-02"))
+	}
+	if len(weeks) != 4 || dates[0] != "10-12" || dates[3] != "11-02" {
+		t.Errorf("weeks %v", dates)
+	}
+	// More than two years of data: "max" shows weeks.
+	p := filepath.Join(t.TempDir(), "m.db")
+	metricsDB(t, p, 3600, metricsNow.AddDate(-2, 0, -10), metricsNow.AddDate(-2, 0, -9), 3)
+	s, _ := metricsServer(t, p)
+	_, d := getMetrics(t, s, "range=max&keys=msgs")
+	if d.StepS != 7*86400 || len(d.T) < 104 || filled(d.Series["msgs"].Avg) < 1 || filled(d.Series["msgs"].Avg) > 2 {
+		t.Errorf("max: %d points, step %d, filled %d", len(d.T), d.StepS, filled(d.Series["msgs"].Avg))
+	}
+}
+
+func TestMetricsGapsAndFuture(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	base := metricsNow.Truncate(time.Minute)
+	metricsDB(t, p, 60, base.Add(-50*time.Minute), base.Add(-40*time.Minute), 4)
+	metricsDB(t, p, 60, base.Add(-20*time.Minute), base.Add(-10*time.Minute), 6)
+	metricsDB(t, p, 60, base.Add(time.Hour), base.Add(2*time.Hour), 99)
+	s, _ := metricsServer(t, p)
+	_, d := getMetrics(t, s, "range=1h&keys=msgs")
+	m := d.Series["msgs"].Avg
+	if n := filled(m); n != 20 {
+		t.Errorf("%d filled", n)
+	}
+	if m[0] != nil || m[len(m)-1] != nil || d.Last["msgs"] != nil {
+		t.Errorf("gaps filled or old value reported: %v %v %v", m[0], m[len(m)-1], d.Last["msgs"])
+	}
+}
+
+func TestMetricsReference(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	day := 24 * time.Hour
+	// The same two hours one, two and eight days ago; the eighth day does not count.
+	for _, x := range []struct {
+		days  int
+		value float32
+	}{{1, 10}, {2, 20}, {8, 1000}} {
+		at := metricsNow.Add(-time.Duration(x.days) * day)
+		metricsDB(t, p, 300, at.Add(-2*time.Hour), at, x.value)
+	}
+	s, _ := metricsServer(t, p)
+	code, d := getMetrics(t, s, "range=1h&keys=msgs&ref7=msgs")
+	if code != 200 || d.Ref == nil || len(d.Ref.Avg) != len(d.T) {
+		t.Fatal(code, d.Ref)
+	}
+	if v := d.Ref.Avg[10]; v == nil || *v != 15 || *d.Ref.Min[10] != 9 || *d.Ref.Max[10] != 21 {
+		t.Errorf("reference %v", v)
+	}
+	if _, d := getMetrics(t, s, "range=1h&keys=msgs"); d.Ref != nil {
+		t.Error("reference without being asked for")
+	}
+}
+
+func TestMetricsWithoutDatabase(t *testing.T) {
+	w := store.NewWriter(func() string { return "/dev/null/nope/a.db" })
+	w.Flush(metricsNow)
+	w.AddMetrics(msgsRecord(metricsNow.Truncate(time.Minute).Add(-time.Minute), 8))
+	s := &Server{Metrics: w, Now: func() time.Time { return metricsNow }}
+	for _, rg := range []string{"1h", "24h", "30d", "1y", "max"} {
+		code, d := getMetrics(t, s, "range="+rg+"&keys=msgs")
+		if code != 200 || d.DBOK || filled(d.Series["msgs"].Avg) != 1 || d.Last["msgs"] == nil {
+			t.Errorf("%s: %d %+v", rg, code, d)
+		}
+	}
+	// No data at all.
+	s.Metrics = store.NewWriter(func() string { return "/dev/null/nope/a.db" })
+	if code, d := getMetrics(t, s, "range=max&keys=msgs"); code != 200 || len(d.T) != 1 || filled(d.Series["msgs"].Avg) != 0 {
+		t.Errorf("empty: %d %+v", code, d)
+	}
+}
+
+func TestMetricsBadRequests(t *testing.T) {
+	s, _ := metricsServer(t, filepath.Join(t.TempDir(), "m.db"))
+	for _, q := range []string{"", "range=2h&keys=msgs", "range=1h", "range=1h&keys=msgs,nope", "range=1h&keys=msgs,",
+		"range=1h&keys=msgs&ref7=nope", "range=7d&keys=msgs&ref7=msgs", "range=max&keys=msgs&ref7=msgs"} {
+		if code, _ := getMetrics(t, s, q); code != 400 {
+			t.Errorf("%q: %d", q, code)
+		}
+	}
+	s.Metrics = nil
+	if code, _ := getMetrics(t, s, "range=1h&keys=msgs"); code != 404 {
+		t.Errorf("without source: %d", code)
+	}
+}
+
+func TestMetricsNeverWrite(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	s, w := metricsServer(t, p)
+	w.FlushOnRead = time.Nanosecond // any read through DB() would write
+	w.Now = func() time.Time { return metricsNow.Add(time.Hour) }
+	ts := metricsNow.Add(-5 * time.Minute)
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: zone.Pass{Key: 1, Hex: "abc123", FirstTS: ts, LastTS: ts},
+		Samples: []zone.Sample{{TS: ts, Lat: 50, Lon: 8}}}})
+	w.AddMetrics(msgsRecord(ts.Truncate(time.Minute), 8))
+	for i := 0; i < 100; i++ {
+		rg := []string{"1h", "24h", "30d", "max"}[i%4]
+		q := "range=" + rg + "&keys=msgs"
+		if i%4 < 2 {
+			q += "&ref7=msgs"
+		}
+		if code, d := getMetrics(t, s, q); code != 200 || filled(d.Series["msgs"].Avg) != 1 {
+			t.Fatal(rg, code)
+		}
+	}
+	if st := w.Status(); st.Buffered != 1 {
+		t.Fatalf("waiting positions: %d", st.Buffered)
+	}
+	d, err := store.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.SQL.QueryRow(`SELECT (SELECT count(*) FROM passes) + (SELECT count(*) FROM metrics)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d rows written: %v", n, err)
+	}
+}
+
+// Three years of history as the nightly run leaves it behind.
+func TestMetricsSpeed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short")
+	}
+	p := filepath.Join(t.TempDir(), "m.db")
+	metricsDB(t, p, 3600, metricsNow.AddDate(-3, 0, 0), metricsNow.Add(-time.Hour), 10)
+	metricsDB(t, p, 300, metricsNow.AddDate(0, 0, -30), metricsNow.Add(-5*time.Minute), 10)
+	metricsDB(t, p, 60, metricsNow.Add(-48*time.Hour), metricsNow.Add(-time.Minute), 10)
+	s, _ := metricsServer(t, p)
+	for _, rg := range []string{"24h", "30d", "1y", "max"} {
+		start := time.Now()
+		if code, _ := getMetrics(t, s, "range="+rg+"&keys=msgs,aircraft,with_pos,range_max,signal,noise"); code != 200 {
+			t.Fatal(rg, code)
+		}
+		d := time.Since(start)
+		t.Logf("%s: %v", rg, d)
+		if d > 2*time.Second {
+			t.Errorf("%s took %v", rg, d)
+		}
+	}
+}
+
+func TestMetricsReceiverDevice(t *testing.T) {
+	s, w := metricsServer(t, filepath.Join(t.TempDir(), "m.db"))
+	r := msgsRecord(metricsNow.Add(-2*time.Minute).Truncate(time.Minute), 10)
+	r.Values[metrics.RcvTemp] = metrics.Value{Avg: 52, Min: 51, Max: 53}
+	r.Values[metrics.RcvCPU] = metrics.Value{Avg: 17, Min: 12, Max: 30}
+	w.AddMetrics(r)
+	code, d := getMetrics(t, s, "range=1h&keys=rcv_temp,rcv_cpu")
+	if code != 200 {
+		t.Fatal(code)
+	}
+	for key, want := range map[string]float64{"rcv_temp": 52, "rcv_cpu": 17} {
+		if n := filled(d.Series[key].Avg); n != 1 {
+			t.Errorf("%s: %d values", key, n)
+		}
+		if l := d.Last[key]; l == nil || *l != want {
+			t.Errorf("%s: last %v", key, l)
+		}
+	}
+}

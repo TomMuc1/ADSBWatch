@@ -18,6 +18,11 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
 - **Statistics:** overflights per day and hour, the lowest overflights, most frequent aircraft types and operators.
+- **Reception graphs:** messages and positions, aircraft, range, signal and noise, strong signals and more, from the
+  last hour to everything recorded. With PiAware also temperature and CPU load of the receiver device and the CPU load
+  of its decoder.
+- **Status page:** service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on: CPU,
+  temperature, memory, network and SD card, each with its history.
 - **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
   plus system alerts when the receiver or the database is unreachable.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
@@ -36,8 +41,8 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 | Overflight detail with track, altitude profile and replay | Search with CSV export |
 | ![Statistics](docs/screenshots/stats.png) | ![Settings](docs/screenshots/settings.png) |
 | Statistics | Settings |
-| ![Status page](docs/screenshots/status.png) | |
-| Status page | |
+| ![Reception page](docs/screenshots/reception.png) | ![Status page](docs/screenshots/status.png) |
+| Reception | Status page |
 
 On tablet and phone:
 

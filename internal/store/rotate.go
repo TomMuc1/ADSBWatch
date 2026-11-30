@@ -15,6 +15,9 @@ import (
 	"adsbwatch/internal/i18n"
 )
 
+// readersWait is how long archiving waits for pages that are reading the database.
+var readersWait = 15 * time.Second
+
 // freeBytes reports the space available in dir (replaceable in tests).
 var freeBytes = FreeBytes
 
@@ -50,8 +53,13 @@ func (w *Writer) Rotate(now time.Time) (RotateInfo, error) {
 	if err := w.write(now); err != nil {
 		return info, i18n.E("err.db.pending_write", "error", err)
 	}
-	if _, err := w.db.SQL.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+	// A checkpoint held up by a reader is not an error but a result.
+	var busy, logged, moved int
+	if err := w.db.SQL.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logged, &moved); err != nil {
 		return info, fmt.Errorf("Checkpoint: %v", err)
+	}
+	if busy != 0 {
+		return info, i18n.E("err.archive.busy")
 	}
 	path := w.db.Path
 	dir := filepath.Dir(path)
@@ -77,10 +85,22 @@ func (w *Writer) Rotate(now time.Time) (RotateInfo, error) {
 			return info, i18n.E("err.archive.exists", "name", filepath.Base(p))
 		}
 	}
-	if err := w.db.Close(); err != nil {
+	old := w.db
+	w.db = nil
+	if err := old.Close(); err != nil {
+		w.db, _ = w.open(path)
 		return info, err
 	}
-	w.db = nil
+	// Close does not wait for queries that are still running. Their connections must be gone
+	// before the file is renamed: SQLite finds the log by name, so the last of them would
+	// remove the log of the new database. The log of the old one must be gone or empty, too.
+	for end := time.Now().Add(readersWait); old.SQL.Stats().OpenConnections > 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if wal, err := os.Stat(path + "-wal"); old.SQL.Stats().OpenConnections > 0 || (err == nil && wal.Size() > 0) {
+		w.db, _ = w.open(path)
+		return info, i18n.E("err.archive.busy")
+	}
 	if err := os.Rename(path, oldDB); err != nil {
 		w.db, _ = w.open(path) // try to continue with the old file
 		return info, i18n.E("err.archive.rename", "error", err.Error())
@@ -89,6 +109,8 @@ func (w *Writer) Rotate(now time.Time) (RotateInfo, error) {
 	os.Remove(path + "-shm")
 	nd, err := w.open(path)
 	if err != nil {
+		os.Remove(path + "-wal") // of the new database, must not be applied to the old one
+		os.Remove(path + "-shm")
 		os.Rename(oldDB, path) // roll back
 		w.db, _ = w.open(path)
 		return info, i18n.E("err.archive.new_db", "error", err)
@@ -96,6 +118,10 @@ func (w *Writer) Rotate(now time.Time) (RotateInfo, error) {
 	w.db, w.pathShown = nd, path
 	w.ids = map[uint64]idRec{} // row ids belong to the old database
 	w.sysEvent(now, "info", i18n.PackKey("event.archive_started", "name", filepath.Base(zipPath)))
+	// The reception values continue in the new database; before the old file is packed away.
+	if err := copyMetrics(nd, oldDB); err != nil {
+		w.sysEvent(now, "warn", i18n.PackKey("event.metrics_copy_failed", "error", err.Error()))
+	}
 	done := make(chan error, 1)
 	go func() {
 		err := packArchive(oldDB, zipPath)

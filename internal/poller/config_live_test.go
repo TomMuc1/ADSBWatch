@@ -34,3 +34,40 @@ func TestSetURLAndIntervalLive(t *testing.T) {
 		t.Errorf("status URL %s", got)
 	}
 }
+
+// Another receiver has its own message counter: the difference to the old one is no rate,
+// nor is that to an answer of the old address arriving after the change.
+func TestAddressChangeRestartsMessageRate(t *testing.T) {
+	var next string
+	var during func()
+	p := New(func(context.Context) ([]byte, error) {
+		if during != nil {
+			during()
+		}
+		return []byte(next), nil
+	}, nil)
+	p.setURL = func(string) {}
+	poll := func(body string) float64 {
+		next = body
+		p.iteration(context.Background())
+		return p.Status().MsgPerSec
+	}
+	poll(`{"now":100,"messages":1000,"aircraft":[]}`)
+	if r := poll(`{"now":101,"messages":1010,"aircraft":[]}`); r != 10 {
+		t.Fatalf("rate %v", r)
+	}
+	during = func() { p.SetURL("b") }
+	if r := poll(`{"now":102,"messages":1020,"aircraft":[]}`); r != 0 {
+		t.Errorf("rate %v from the old address", r)
+	}
+	during = nil
+	if r := poll(`{"now":103,"messages":9000000,"aircraft":[]}`); r != 0 {
+		t.Errorf("rate %v over two receivers", r)
+	}
+	if p.Status().RateKnown {
+		t.Error("rate known after one answer of the new address")
+	}
+	if r := poll(`{"now":104,"messages":9000020,"aircraft":[]}`); r != 20 || !p.Status().RateKnown {
+		t.Errorf("rate %v", r)
+	}
+}

@@ -1,0 +1,28 @@
+{
+  "latest": {"start": 1700000050.0, "end": 1700000060.0, "local": {"signal": -3.0, "noise": -3.0}},
+  "last1min": {
+    "start": 1700000000.0,
+    "end": 1700000060.0,
+    "local": {
+      "samples_processed": 144000000,
+      "samples_dropped": 0,
+      "modeac": 0,
+      "modes": 410000,
+      "bad": 250000,
+      "unknown_icao": 60000,
+      "accepted": [48000, 6000],
+      "signal": -12.4,
+      "noise": -31.8,
+      "peak_signal": -1.9,
+      "strong_signals": 1350,
+      "gain_db": 40.2
+    },
+    "remote": {"modeac": 0, "modes": 0, "accepted": [0, 0]},
+    "cpr": {"surface": 120, "airborne": 5200, "global_ok": 1900, "global_bad": 1, "local_ok": 3100},
+    "cpu": {"demod": 9600, "reader": 2400, "background": 600},
+    "tracks": {"all": 42, "single_message": 11},
+    "messages": 54000,
+    "adaptive": {"gain_db": 43.9, "noise_dbfs": -32.0}
+  },
+  "total": {"start": 1699900000.0, "end": 1700000060.0, "messages": 90000000}
+}

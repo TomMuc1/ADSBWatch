@@ -1,0 +1,29 @@
+{
+  "now": 1700000060.2,
+  "gain_db": 49.6,
+  "aircraft_with_pos": 38,
+  "aircraft_without_pos": 7,
+  "last1min": {
+    "start": 1700000000.1,
+    "end": 1700000060.1,
+    "messages_valid": 51000,
+    "position_count_total": 4800,
+    "local": {
+      "samples_processed": 144000000,
+      "samples_dropped": 0,
+      "modes": 390000,
+      "bad": 230000,
+      "unknown_icao": 55000,
+      "accepted": [46000, 5000],
+      "signal": -13.1,
+      "noise": -30.5,
+      "peak_signal": -2.4,
+      "strong_signals": 510
+    },
+    "cpr": {"surface": 80, "airborne": 4900, "global_ok": 1700, "local_ok": 2900},
+    "cpu": {"demod": 8200, "reader": 2100, "background": 500, "aircraft_json": 90, "globe_json": 0, "binCraft": 30, "trace_json": 0, "heatmap_and_state": 80, "api_workers": 0, "api_update": 0, "remove_stale": 20},
+    "tracks": {"all": 39, "single_message": 8},
+    "messages": 51000
+  },
+  "total": {"start": 1699900000.0, "end": 1700000060.1, "messages_valid": 88000000}
+}

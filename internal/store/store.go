@@ -61,6 +61,9 @@ CREATE INDEX alarms_ts ON alarms(ts);`,
 ALTER TABLE passes ADD COLUMN einsatz_grund TEXT;
 CREATE INDEX passes_einsatz ON passes(einsatz);
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);`,
+	// v6: reception values. res is the length of a record in seconds, ts its start; data
+	// is the encoding of metrics.Values.
+	`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID;`,
 }
 
 // SchemaVersion is the schema version this build creates and expects.

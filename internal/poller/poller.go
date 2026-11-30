@@ -33,6 +33,7 @@ type Status struct {
 	URL          string  // currently used URL (HTTP fetcher only)
 	Source       string  // detected decoder (adsb.Source…); "" before the first data
 	MsgPerSec    float64 // receiver message rate
+	RateKnown    bool    // MsgPerSec has been measured; it takes two answers of the same address
 	Polls        int64
 	Failures     int64
 	ClockSkew    time.Duration // receiver "now" minus server time at last success
@@ -148,6 +149,7 @@ func (p *Poller) SetURL(u string) {
 		p.mu.Lock()
 		p.st.Source = "" // detected again with the next data
 		p.urlGen++
+		p.lastNow, p.lastMsgs, p.st.MsgPerSec, p.st.RateKnown = 0, 0, 0, false // another receiver counts differently
 		p.mu.Unlock()
 	}
 }
@@ -251,10 +253,13 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	p.st.Online, p.st.OfflineSince, p.st.LastError, p.st.LastOK = true, time.Time{}, "", recv
 	if snap.Now > 0 {
 		p.st.ClockSkew = time.Duration((snap.Now - float64(recv.UnixNano())/1e9) * float64(time.Second))
-		if dn := snap.Now - p.lastNow; p.lastNow > 0 && dn > 0 && snap.Messages >= p.lastMsgs {
+		if dn := snap.Now - p.lastNow; gen == p.urlGen && p.lastNow > 0 && dn > 0 && snap.Messages >= p.lastMsgs {
+			p.st.RateKnown = true
 			p.st.MsgPerSec = float64(snap.Messages-p.lastMsgs) / dn
 		}
-		p.lastNow, p.lastMsgs = snap.Now, snap.Messages
+		if gen == p.urlGen {
+			p.lastNow, p.lastMsgs = snap.Now, snap.Messages
+		}
 	}
 	p.mu.Unlock()
 	if p.handler != nil {

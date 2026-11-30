@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title data-i18n="title.reception">ADSBWatch – Reception</title>
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+<script src="units.js"></script>
+<script src="theme.js"></script>
+<script src="chart.js"></script>
+<style>
+  main { padding:14px; max-width:1100px; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
+  #ranges { display:flex; flex-wrap:wrap; gap:6px; }
+  .grid2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:12px; }
+  .grid2 .wide { grid-column:1 / -1; }
+  @media (max-width:900px) { .grid2 { grid-template-columns:minmax(0, 1fr); } }
+  .panel > h2 { flex-wrap:wrap; justify-content:space-between; }
+  .panel > h2 .now { font-weight:400; color:var(--mut); }
+  .sub { color:var(--mut); margin:8px 0 2px; }
+  .grid2 > h2 { font-size:14px; margin:4px 0 8px; }
+  #cpuHint { margin:6px 0 0; }
+  #err, #dbdown { color:var(--bad); }
+  #err:empty { display:none; }
+</style>
+</head>
+<body>
+<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<main class="t12">
+<div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="rcv"></span></div>
+<p id="err" role="alert"></p>
+<p id="dbdown" data-i18n="reception.db_down" hidden>Database unreachable: only values still in memory are shown.</p>
+<div class="grid2" id="panels">
+  <div class="panel wide" id="p-msgs"><h2><span data-i18n="reception.msgs">Messages</span><span class="now"></span></h2><div class="pb">
+    <div id="c-msgs"></div>
+    <div id="b-positions"><div class="sub" data-i18n="reception.positions">Positions per second</div><div id="c-positions"></div></div>
+    <div id="l-msgs"></div></div></div>
+  <div class="panel" id="p-aircraft"><h2><span data-i18n="reception.aircraft">Aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-aircraft"></div><div id="l-aircraft"></div></div></div>
+  <div class="panel" id="p-new"><h2><span data-i18n="reception.new_ac">New aircraft per hour</span><span class="now"></span></h2><div class="pb"><div id="c-new"></div><div id="l-new"></div></div></div>
+  <div class="panel" id="p-range"><h2><span data-i18n="reception.distance" data-i18n-unit="dist">Range (km)</span><span class="now"></span></h2><div class="pb"><div id="c-range"></div><div id="l-range"></div></div></div>
+  <div class="panel" id="p-signal"><h2><span id="signalTitle"></span><span class="now"></span></h2><div class="pb"><div id="c-signal"></div><div id="l-signal"></div></div></div>
+  <div class="panel" id="p-strong"><h2><span data-i18n="reception.strong">Strong signals (above −3 dBFS)</span><span class="now"></span></h2><div class="pb">
+    <div id="c-strong"></div>
+    <div id="b-gain"><div class="sub" data-i18n="reception.gain">Gain (dB)</div><div id="c-gain"></div></div>
+    <div id="l-strong"></div></div></div>
+  <div class="panel" id="p-perac"><h2><span data-i18n="reception.per_aircraft">Messages per aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-perac"></div></div></div>
+  <h2 class="wide" id="h-device" data-i18n="reception.device">Receiver device</h2>
+  <div class="panel" id="p-temp"><h2><span data-i18n="status.pi.temp">Temperature</span><span class="now"></span></h2><div class="pb"><div id="c-temp"></div></div></div>
+  <div class="panel" id="p-devcpu"><h2><span data-i18n="reception.device_cpu">CPU load (whole device)</span><span class="now"></span></h2><div class="pb"><div id="c-devcpu"></div></div></div>
+  <div class="panel wide" id="p-cpu"><h2><span data-i18n="reception.cpu">Decoder CPU load</span><span class="now"></span></h2><div class="pb"><div id="c-cpu"></div>
+    <p class="mut" id="cpuHint" data-i18n="reception.cpu_hint">Computing load of the decoder program on the device that receives the aircraft data. 100 % = one processor core fully used.</p></div></div>
+</div>
+<p class="mut" id="hint" data-i18n="reception.spread_hint" hidden>The shaded area shows minimum and maximum.</p>
+</main>
+<script>
+"use strict";
+I18N.ready.then(function() {
+function $(id) { return document.getElementById(id); }
+var RANGES = ["1h", "6h", "24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.range";
+var KEYS = "msgs,aircraft,with_pos,msgs_per_ac,range_max,range_med,signal,peak,noise,positions,strong,gain,new_ac,new_single,dec_cpu,rcv_temp,rcv_cpu";
+var LIMIT_DBFS = -3;
+var range = "24h";
+try { if (RANGES.indexOf(localStorage.getItem(STORE)) >= 0) range = localStorage.getItem(STORE); } catch (e) {}
+
+function whole(n) { return I18N.num(n); }
+function fixed(digits, suffix) { return function(v) { return I18N.num(v, digits) + (suffix || ""); }; }
+// whole numbers stay without decimals, means of several values get one
+function count(v) { return I18N.short(v); }
+var dbfs = fixed(1, " dBFS");
+var celsius = fixed(1, " °C"), percent = fixed(0, " %");
+function dist(v) { return I18N.num(v, 0) + " " + U.sym("dist"); }
+function color(n) { return "var(--c" + n + ")"; }
+function line(name, n, format, extra) {
+  var s = { name: name, color: color(n), format: format, spread: true };
+  for (var k in extra || {}) s[k] = extra[k];
+  return s;
+}
+
+// The charts: the API keys of their lines, in the order of the series.
+var charts = {};
+function chart(id, keys, series, options) {
+  var o = { height: 170, series: series };
+  for (var k in options || {}) o[k] = options[k];
+  charts[id] = { keys: keys, options: o, chart: Chart($("c-" + id), o) };
+}
+chart("msgs", [null, null, "msgs"], [
+  { name: t("reception.ref_band"), color: color(1), format: count, line: false },
+  { name: t("reception.ref_avg"), color: color(2), format: count },
+  line(t("reception.msgs_per_s"), 1, count)], { height: 200 });
+chart("positions", ["positions"], [line(t("reception.positions"), 3, fixed(1))], { height: 90 });
+chart("aircraft", ["aircraft", "with_pos"], [line(t("reception.all"), 1, count), line(t("reception.with_pos"), 2, count)]);
+chart("new", ["new_ac", "new_single"], [line(t("reception.all"), 1, count), line(t("reception.single"), 2, count)]);
+chart("range", ["range_max", "range_med"], [line(t("reception.maximum"), 1, dist), line(t("reception.median"), 3, dist)]);
+chart("signal", ["peak", "signal", "noise"], [line(t("reception.signal_peak"), 2, dbfs), line(t("reception.signal_mean"), 1, dbfs),
+  line(t("reception.noise"), 3, dbfs)], { refLines: [{ value: LIMIT_DBFS }] });
+chart("strong", ["strong"], [line(t("reception.share"), 1, fixed(1, " %"))], { height: 160 });
+chart("gain", ["gain"], [line(t("reception.gain_series"), 2, fixed(1, " dB"), { spread: false })], { height: 90, zero: false });
+chart("perac", ["msgs_per_ac"], [line(t("reception.per_aircraft"), 1, fixed(1, "/s"))]);
+chart("temp", ["rcv_temp"], [line(t("status.pi.temp"), 2, celsius)], { zero: false, cover: [20, 90], unit: " °C" });
+chart("devcpu", ["rcv_cpu"], [line(t("reception.device_cpu"), 1, percent, { area: true })], { unit: " %" });
+chart("cpu", ["dec_cpu"], [line(t("reception.cpu_series"), 1, percent, { area: true })], { height: 150, unit: " %" });
+$("signalTitle").textContent = t("reception.signal");
+
+// The title of a panel names its charts for screen readers.
+Object.keys(charts).forEach(function(id) {
+  var panel = $("c-" + id).closest(".panel"), sub = $("b-" + id);
+  charts[id].options.label = (sub ? sub.querySelector(".sub") : panel.querySelector("h2 span")).textContent;
+});
+
+function filled(values) { return !!values && values.some(function(v) { return v != null; }); }
+function scaled(series, factor) {
+  var out = {};
+  ["avg", "min", "max"].forEach(function(f) { out[f] = series[f].map(function(v) { return v == null ? null : v * factor; }); });
+  return out;
+}
+function legend(id, items) { Chart.legend($("l-" + id), items); }
+// legendOf lists the lines of the charts which have data.
+function legendOf(data) {
+  var items = [];
+  Array.prototype.slice.call(arguments, 1).forEach(function(id) {
+    var c = charts[id];
+    c.options.series.forEach(function(s, i) {
+      var k = c.keys[i], values = k ? data.series[k].avg : data.ref && data.ref.avg;
+      if (filled(values)) items.push({ name: s.name, color: s.color, kind: s.line === false ? "area" : "line" });
+    });
+  });
+  return items;
+}
+function now(id, text) { $("p-" + id).querySelector(".now").textContent = text; }
+function nowValue(id, value, format) { now(id, value == null ? "" : t("reception.now", { value: format(value) })); }
+
+function render(data, name) {
+  // distances arrive in metres
+  var factor = 1 / 1000 / U.size("dist");
+  ["range_max", "range_med"].forEach(function(k) {
+    data.series[k] = scaled(data.series[k], factor);
+    if (data.last[k] != null) data.last[k] *= factor;
+  });
+
+  // Parts the receiver does not deliver (no stats.json) are hidden. Without
+  // any messages nothing is known about that, so everything stays.
+  var heard = filled(data.series.msgs.avg);
+  [["b-positions", ["positions"]], ["p-new", ["new_ac", "new_single"]], ["p-signal", ["signal", "peak", "noise"]],
+    ["p-strong", ["strong", "gain"]], ["b-gain", ["gain"]], ["p-temp", ["rcv_temp"]], ["p-devcpu", ["rcv_cpu"]], ["p-cpu", ["dec_cpu"]]].forEach(function(x) {
+    $(x[0]).hidden = heard && !x[1].some(function(k) { return filled(data.series[k].avg); });
+  });
+  $("c-strong").hidden = heard && !filled(data.series.strong.avg);
+  $("h-device").hidden = $("p-temp").hidden && $("p-devcpu").hidden && $("p-cpu").hidden;
+
+  var peak = null;
+  data.series.range_max.max.forEach(function(v) { if (v != null && (peak == null || v > peak)) peak = v; });
+  charts.range.options.refLines = peak == null ? [] : [{ value: peak }];
+  // With the reference of the last 7 days its band replaces the one of the messages.
+  var ref = data.ref && filled(data.ref.avg) ? data.ref : null;
+  charts.msgs.options.series[2].spread = !ref;
+
+  Object.keys(charts).forEach(function(id) {
+    var c = charts[id];
+    c.chart.set({ t: data.t, step_s: data.step_s, series: c.keys.map(function(k, i) {
+      if (k) return data.series[k];
+      if (!ref) return null;
+      return i === 0 ? ref : { avg: ref.avg };
+    }) });
+  });
+
+  legend("msgs", legendOf(data, "msgs", "positions"));
+  legend("aircraft", legendOf(data, "aircraft"));
+  legend("new", legendOf(data, "new"));
+  legend("signal", legendOf(data, "signal").concat([{ name: t("reception.limit_dashed", { value: LIMIT_DBFS }).replace("-", "−"), kind: "dash" }]));
+  legend("range", legendOf(data, "range").concat(peak == null ? [] : [{ name: t("reception.peak_dashed"), kind: "dash" }]));
+  legend("strong", legendOf(data, "strong", "gain"));
+
+  var last = data.last;
+  nowValue("msgs", last.msgs, function(v) { return whole(v) + "/s"; });
+  if (last.aircraft == null) now("aircraft", "");
+  else if (last.with_pos == null) nowValue("aircraft", last.aircraft, whole);
+  else now("aircraft", t("reception.now_aircraft", { total: whole(last.aircraft), pos: whole(last.with_pos) }));
+  nowValue("new", last.new_ac, whole);
+  now("range", peak == null ? "" : name === "max" ? t("reception.peak_all", { value: dist(peak) })
+    : t("reception.peak_in", { period: t("reception.range." + name), value: dist(peak) }));
+  nowValue("signal", last.signal, dbfs);
+  nowValue("strong", last.strong, fixed(1, " %"));
+  nowValue("perac", last.msgs_per_ac, fixed(1, "/s"));
+  nowValue("temp", last.rcv_temp, celsius);
+  nowValue("devcpu", last.rcv_cpu, percent);
+  now("cpu", last.dec_cpu == null ? "" : t("reception.now_cpu", { value: whole(last.dec_cpu) }));
+
+  $("dbdown").hidden = data.db_ok;
+  $("hint").hidden = data.step_s <= 60;
+  fit();
+}
+
+// Beside "strong signals" the chart "messages per aircraft" is as high as the
+// content of that panel, else it has the usual height.
+function fit() {
+  var strong = $("p-strong"), perac = $("p-perac"), c = charts.perac, height = 170;
+  if (!strong.hidden && strong.offsetTop === perac.offsetTop) {
+    var pb = strong.querySelector(".pb"), css = getComputedStyle(pb);
+    height = Math.max(height, Math.round(pb.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)));
+  }
+  if (c.options.height === height) return;
+  c.options.height = height;
+  c.chart.hide();
+  c.chart.draw();
+}
+// The content also changes with the width: the legend wraps, one column.
+if (window.ResizeObserver) {
+  var watch = new ResizeObserver(function() { fit(); });
+  watch.observe($("p-strong").querySelector(".pb"));
+  watch.observe($("panels"));
+} else window.addEventListener("resize", fit);
+
+// Long ranges change slowly and are costly to read.
+function interval() { return ["30d", "90d", "1y", "max"].indexOf(range) >= 0 ? 600000 : 60000; }
+var loaded = 0, request = 0;
+function load() {
+  var id = ++request, name = range, ref = ["1h", "6h", "24h"].indexOf(name) >= 0;
+  loaded = Date.now();
+  fetch(I18N.url("/api/metrics?range=" + name + "&keys=" + KEYS + (ref ? "&ref7=msgs" : ""))).then(function(r) {
+    if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", { code: r.status })); });
+    return r.json();
+  }, function() { throw new Error(t("common.unreachable")); }).then(function(data) {
+    if (id !== request) return; // another range has been chosen meanwhile
+    $("err").textContent = "";
+    render(data, name);
+  }).catch(function(e) {
+    if (id === request) $("err").textContent = e.message;
+  });
+  status();
+}
+function status() {
+  fetch(I18N.url("/api/status")).then(function(r) { return r.json(); }).then(function(st) {
+    var decoder = st.source === "readsb" ? "readsb/tar1090" : st.source ? t("status.decoder.fa_compatible") : "–";
+    $("rcv").textContent = t("reception.receiver", { decoder: decoder, state: st.online ? t("status.online") : t("status.offline") });
+  }).catch(function() { $("rcv").textContent = ""; });
+}
+
+var buttons = RANGES.map(function(name) {
+  var b = document.createElement("button");
+  b.type = "button";
+  b.textContent = t("reception.range." + name);
+  b.onclick = function() {
+    range = name;
+    try { localStorage.setItem(STORE, name); } catch (e) {}
+    mark();
+    load();
+  };
+  $("ranges").appendChild(b);
+  return b;
+});
+function mark() {
+  buttons.forEach(function(b, i) {
+    b.className = RANGES[i] === range ? "primary" : "";
+    b.setAttribute("aria-pressed", String(RANGES[i] === range));
+  });
+}
+
+// Updated only while the page can be seen.
+function due() { if (!document.hidden && Date.now() - loaded >= interval() - 1000) load(); }
+document.addEventListener("visibilitychange", due);
+setInterval(due, 5000);
+mark();
+load();
+});
+</script>
+</body>
+</html>

@@ -9,7 +9,8 @@ set -euo pipefail
 # Allow list: directories and files that are published. Everything else stays private.
 ALLOW=(
 	cmd internal pi scripts menubar dmg docs
-	testdata/sample.ndjson testdata/sample-readsb.ndjson testdata/reflist
+	testdata/sample.ndjson testdata/sample-readsb.ndjson testdata/reflist testdata/sysinfo
+	testdata/receiver.json testdata/stats-fa.json testdata/stats-readsb.json testdata/status-piaware.json
 	Makefile go.mod go.sum .gitignore LICENSE THIRD_PARTY.md README.md
 )
 

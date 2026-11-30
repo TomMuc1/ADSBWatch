@@ -33,6 +33,7 @@ func TestMigrationV4ToV5AddsEinsatz(t *testing.T) {
 	d.SQL.Exec(`ALTER TABLE passes DROP COLUMN einsatz`)
 	d.SQL.Exec(`ALTER TABLE passes DROP COLUMN einsatz_grund`)
 	d.SQL.Exec(`DROP TABLE meta`)
+	d.SQL.Exec(`DROP TABLE metrics`)
 	d.SQL.Exec(`PRAGMA user_version = 4`)
 	d.SQL.Exec(`INSERT INTO passes(hex, callsign) VALUES ('3c6444', 'GAF681')`)
 	d.Close()
@@ -41,7 +42,7 @@ func TestMigrationV4ToV5AddsEinsatz(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != 5 {
+	if v, _ := d.Version(); v != SchemaVersion() {
 		t.Fatalf("version %d", v)
 	}
 	if c, _ := einsatzOf(t, d, "3c6444"); c != "" {

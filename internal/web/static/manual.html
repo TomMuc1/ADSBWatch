@@ -66,6 +66,10 @@
   figcaption { font-size: 7.8pt; color: var(--mut); margin-top: 1.2mm; }
   .side { display: grid; grid-template-columns: 1fr 72mm; gap: 7mm; align-items: start; margin-bottom: 2mm; break-inside: avoid; }
   .side > div > :last-child { margin-bottom: 0; }
+  /* A picture too high for one page, shown in two parts: the upper 1007 and the lower 891 pixel rows */
+  img.part { object-fit: cover; }
+  img.part.upper { aspect-ratio: 1000 / 1007; object-position: top; }
+  img.part.lower { aspect-ratio: 1000 / 891; object-position: bottom; }
   .shot { position: relative; }
   .shot .num { position: absolute; transform: translate(-50%, -50%); }
   .num { display: inline-block; width: 4.6mm; height: 4.6mm; line-height: 4.6mm; border-radius: 50%; background: var(--acc);
@@ -98,6 +102,7 @@
   @page :first { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
   @media print {
     .cover + .toc { break-after: page; }
+    h3.page { break-before: page; margin-top: 0; }
   }
   @media screen {
     body { font-size: 16px; line-height: 1.55; max-width: 52em; margin: 0 auto; padding: 0 20px 60px; }
@@ -160,7 +165,7 @@
 <ol>
 <li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
 <li><span class="n">2</span><div><a class="t" href="#maintain">Update, uninstall, backup</a></div></li>
-<li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
+<li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-reception">Reception</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
 <li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-home">Home</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-database">Database</a></li><li><a href="#settings-aircraft-database">Aircraft database</a></li><li><a href="#settings-web">Web</a></li></ol></div></li>
 </ol>
 </nav>
@@ -220,7 +225,7 @@ simulated data.</p>
 <span class="num" style="left:42.2%;top:43.6%">2</span>
 <span class="num" style="left:49%;top:34.4%">3</span>
 <span class="num" style="left:27.6%;top:49.4%">4</span>
-<span class="num" style="left:47.4%;top:58.5%">5</span>
+<span class="num" style="left:56%;top:59%">5</span>
 <span class="num" style="left:7.5%;top:85%">6</span>
 <span class="num" style="left:77.5%;top:11%">7</span>
 <span class="num" style="left:79%;top:24.2%">8</span>
@@ -269,11 +274,55 @@ aircraft list.</p>
 recipients, status, attempt and error. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
 mails per hour was reached.</p>
 
+<h3 class="page" id="pages-reception">Reception</h3>
+<p>Shows how well your receiver is doing over time. Choose a period from <b>1 h</b> to <b>Max</b>; the browser
+remembers it. Move the mouse over a chart or tap it to read the values. Over longer periods one point stands for
+several minutes, hours or days, and the shaded area shows minimum and maximum. A gap means that the receiver was
+offline or ADSBWatch was not running. The history starts when ADSBWatch first records it; the hourly values are kept
+without a time limit.</p>
+<figure><img class="part upper" src="manual/reception.png" alt="Reception page, upper half"></figure>
+<table class="list"><tbody>
+<tr><td>Messages</td><td>Messages and positions received per second. Up to 24 h, a band and a line show minimum,
+maximum and average at the same time of day over the last 7 days, so you see whether today is unusual.</td></tr>
+<tr><td>Aircraft</td><td>Aircraft being received: all of them, and those with a position.</td></tr>
+<tr><td>New aircraft per hour</td><td>Aircraft newly picked up, as a rate per hour, and how many of them were heard
+only once. These are often faulty receptions rather than real aircraft.</td></tr>
+<tr><td>Range</td><td>How far away the aircraft with a position were: the maximum and the median (half were closer).
+The dashed line marks the highest value of the period.</td></tr>
+<tr><td>Signal and noise</td><td>Strongest signal, mean signal and noise in dBFS. 0 is the strongest level the
+receiver can measure, so lower values are weaker.</td></tr>
+</tbody></table>
+<figure><img class="part lower" src="manual/reception.png" alt="Reception page, lower half"></figure>
+<table class="list"><tbody>
+<tr><td>Strong signals</td><td>Share of messages above −3 dBFS, and the gain of the receiver below it. If more than
+about 5 to 10 % of the messages stay that strong, the receiver is being overdriven: lower the gain on the receiver
+(ADSBWatch does not change it).</td></tr>
+<tr><td>Messages per aircraft</td><td>Messages per second divided by the number of aircraft.</td></tr>
+</tbody></table>
+<p>Charts for which the receiver does not deliver data are hidden. Several need its <code>stats.json</code>.</p>
+<h4>Receiver device</h4>
+<p>These charts describe the computer that receives the aircraft data, which need not be the one ADSBWatch runs on.
+<b>Temperature</b> and <b>CPU load (whole device)</b> are only available from PiAware, which provides them in its
+<code>status.json</code>; otherwise they are hidden. <b>CPU load (whole device)</b> covers everything running there,
+with 100 % meaning all processor cores together. <b>Decoder CPU load</b> covers only the decoder program, and there
+100 % means one processor core fully used. The two values therefore cannot be compared directly.</p>
+
 <h3 id="pages-status">Status</h3>
 <figure><img src="manual/status.png" alt="Status page"></figure>
 <p>Look here if something does not work: version (32 or 64-bit), uptime and memory; whether the receiver is online,
-the detected decoder, the last error and the clock offset; database path, size, free space and the next write; and
-under <b>Recent system events</b> what the service has done and what went wrong.</p>
+the detected decoder, the last error and the clock offset; the state of the database, the next write and the free
+space; and under <b>Recent system events</b> what the service has done and what went wrong.</p>
+<p><b>Database files</b> shows the folder and the size of each file: <code>adsbwatch.db</code> holds the overflights,
+<code>aircraft.db</code> the aircraft data (with the number of aircraft and how many are unknown) and
+<code>reference.db</code> your <a href="#settings-aircraft-database">aircraft list</a> (when it was loaded and how many
+entries it has).</p>
+<figure><img src="manual/status-pi.png" alt="Card of the Raspberry Pi that runs ADSBWatch"></figure>
+<p><b>This Raspberry Pi (ADSBWatch)</b> always describes the computer ADSBWatch runs on, even if the receiver is
+another one. It shows CPU, temperature, memory, network and memory card. Choose one of the five fields to see it in
+the large chart below, with its lowest, average and highest value. The small curves in the fields always cover 24 h,
+even if you choose another period for the large chart. Swap on <code>zram</code> stays in memory and does not wear the
+memory card. <b>Power supply</b> tells you whether there has been undervoltage since ADSBWatch started; the line is
+missing if the Pi cannot report it. On systems other than Linux the whole card is hidden.</p>
 
 <div class="chapter"><span class="n">4</span><h2 id="settings">Settings</h2></div>
 <div class="side">

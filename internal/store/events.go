@@ -61,15 +61,23 @@ type DiskInfo struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// FileSize is the size of the database at path including its WAL and shared-memory file;
+// ok is false if the database file itself does not exist. It only looks, it never opens.
+func FileSize(path string) (size int64, ok bool) {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if st, err := os.Stat(path + suffix); err == nil {
+			size += st.Size()
+			ok = ok || suffix == ""
+		}
+	}
+	return size, ok
+}
+
 // Disk reports file sizes of the database at path and the free space where it lives. Missing
 // files count as 0; if the folder is gone (drive unmounted) Error says so.
 func Disk(path string) DiskInfo {
 	var d DiskInfo
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if st, err := os.Stat(path + suffix); err == nil {
-			d.DBBytes += st.Size()
-		}
-	}
+	d.DBBytes, _ = FileSize(path)
 	dir := path
 	for i := len(dir) - 1; i >= 0; i-- {
 		if dir[i] == '/' {

@@ -59,7 +59,7 @@ type Snapshot struct {
 
 func num(m map[string]json.RawMessage, k string) *float64 {
 	raw, ok := m[k]
-	if !ok {
+	if !ok || string(raw) == "null" {
 		return nil
 	}
 	var f float64

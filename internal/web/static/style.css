@@ -3,11 +3,13 @@
   --page:#121212; --bg:#1e1e1e; --hd:#272727; --inp:#151515; --line:#333; --fg:#e0e0e0; --mut:#9e9e9e;
   --acc:#d41216; --accfg:#fff; --ok:#4caf50; --warn:#ff9800; --bad:#f44336; --bar:#2196f3;
   --shadow:0 2px 6px rgba(0,0,0,.45); color-scheme:dark;
+  --c1:#3987e5; --c2:#d95926; --c3:#199e70;
 }
 html[data-theme="light"] {
   --page:#eceff1; --bg:#fff; --hd:#f3f4f6; --inp:#fff; --line:#d9dce1; --fg:#1d1d1f; --mut:#6e6e73;
   --acc:#d41216; --accfg:#fff; --ok:#1a8f3c; --warn:#b26a00; --bad:#c62828; --bar:#1e88e5;
   --shadow:0 1px 4px rgba(0,0,0,.18); color-scheme:light;
+  --c1:#2a78d6; --c2:#d95926; --c3:#199e70;
 }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
@@ -81,3 +83,28 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .ein { display:inline-block; padding:0 5px; border-radius:3px; cursor:help; }
 .ein.mil { background:rgba(229,57,53,.25); }
 .ein.gov { background:rgba(33,150,243,.25); }
+
+/* line charts (chart.js); drawn in real pixels, colours of the lines: --c1..--c3 */
+.chart { position:relative; }
+.chart svg { display:block; overflow:visible; touch-action:pan-y; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+.chart svg:focus { outline:none; }
+.chart svg:focus-visible { outline:2px solid var(--acc); }
+.chart text { fill:var(--mut); font-size:11px; }
+.chart .grid { stroke:var(--line); stroke-width:1; }
+.chart .line { fill:none; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
+.chart .fill { opacity:.14; }
+.chart .band { opacity:.22; }
+.chart .ref { stroke:var(--mut); stroke-width:1.5; stroke-dasharray:4 4; }
+.chart .cursor line { stroke:var(--mut); stroke-width:1; }
+.chart .cursor circle { stroke:var(--bg); stroke-width:1.5; }
+.chart-empty { position:absolute; left:0; right:0; top:0; text-align:center; color:var(--mut); }
+.chart-tip { position:absolute; top:4px; z-index:2; pointer-events:none; white-space:nowrap; background:var(--bg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); padding:5px 9px; font-size:12px; }
+.chart-when { color:var(--mut); }
+.chart-row { display:flex; align-items:center; gap:6px; } .chart-row b { margin-left:auto; padding-left:8px; }
+.chart-range { color:var(--mut); text-align:right; font-size:11px; }
+.chart-row i, .chart-legend i { flex:none; display:inline-block; width:12px; height:3px; border-radius:2px; }
+.chart-row i.area, .chart-legend i.area { height:10px; opacity:.35; }
+.chart-legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:6px; color:var(--mut); }
+.chart-legend span { display:inline-flex; align-items:center; gap:6px; }
+.chart-legend i.dash { height:0; border-radius:0; border-top:2px dashed var(--mut); }
+.chart-live { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }

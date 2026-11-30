@@ -10,6 +10,7 @@ import (
 	"adsbwatch/internal/mailer"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
+	"adsbwatch/internal/sysinfo"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -45,6 +46,8 @@ type Server struct {
 	MailSender func(s mailer.Settings, to []string, subject, body string) error
 	// DB returns the open database for /api/passes; nil = history not available.
 	DB func() (*store.DB, error)
+	// Metrics serves /api/metrics; nil = not available.
+	Metrics MetricsSource
 	// DBCopy copies the running database to a new file (switch with "copy"); nil = not available.
 	DBCopy func(dst string) error
 	// DBRotate archives the running database as ZIP and starts a new one; returns the archive's file name.
@@ -66,6 +69,8 @@ type Server struct {
 	ACDir  func() string
 	// RefList is the aircraft list (/api/reflist…); nil = not available.
 	RefList *reflist.Manager
+	// System returns the latest values of this computer for /api/system; nil = none.
+	System func() *sysinfo.Snapshot
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
 	InZone func() int
 
@@ -110,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/passes", s.passes)
 	mux.HandleFunc("/api/stats", s.stats)
 	mux.HandleFunc("/api/system", s.system)
+	mux.HandleFunc("/api/metrics", s.metricsAPI)
 	mux.HandleFunc("/api/passes/", s.passItem)
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))

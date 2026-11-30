@@ -39,7 +39,7 @@ func MaintDue(now, last time.Time, loc *time.Location) bool {
 }
 
 // Maintain applies the retention (positions older than retentionMonths are deleted, passes are
-// kept; 0 = keep everything), runs PRAGMA optimize and a WAL checkpoint, and vacuums when more
+// kept; 0 = keep everything), condenses the reception values, runs PRAGMA optimize and a WAL checkpoint, and vacuums when more
 // than 20 % of the file is free and the last vacuum is at least a month ago. It holds the
 // writer's lock, so queued data waits (and is written afterwards) while it runs.
 func (w *Writer) Maintain(now time.Time, retentionMonths int) (MaintResult, error) {
@@ -63,6 +63,9 @@ func (w *Writer) Maintain(now time.Time, retentionMonths int) (MaintResult, erro
 				break
 			}
 		}
+	}
+	if err := w.compactMetrics(now); err != nil {
+		return res, fmt.Errorf("metrics: %v", err)
 	}
 	if _, err := db.Exec(`PRAGMA optimize`); err != nil {
 		return res, fmt.Errorf("optimize: %v", err)

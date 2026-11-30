@@ -6,14 +6,17 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // Europe/Berlin even where the system has no zone database
 
+	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 )
 
@@ -391,7 +394,51 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, st)
 }
 
-// system serves GET /api/system: process, database files, free space and recent system events.
+// dbFile is one database file on the status page. Bytes is nil if the file does not exist.
+type dbFile struct {
+	Name  string `json:"name"`
+	Bytes *int64 `json:"bytes,omitempty"`
+}
+
+// listFile adds the state of the aircraft list; time and number are set only while one is loaded.
+type listFile struct {
+	dbFile
+	Loaded  bool  `json:"loaded"`
+	TimeMs  int64 `json:"time_ms,omitempty"`
+	Entries int   `json:"entries,omitempty"`
+}
+
+type dbFiles struct {
+	Dir         string   `json:"dir"`
+	Overflights dbFile   `json:"overflights"`
+	Aircraft    dbFile   `json:"aircraft"`
+	List        listFile `json:"list"`
+}
+
+func statFile(path string) dbFile {
+	f := dbFile{Name: filepath.Base(path)}
+	if n, ok := store.FileSize(path); ok {
+		f.Bytes = &n
+	}
+	return f
+}
+
+// files describes the three database files; path is the overflight database.
+func (s *Server) files(path string) dbFiles {
+	dir := filepath.Dir(path)
+	f := dbFiles{Dir: dir, Overflights: statFile(path),
+		Aircraft: statFile(filepath.Join(dir, acdb.FileName)),
+		List:     listFile{dbFile: statFile(filepath.Join(dir, reflist.FileName))}}
+	if s.RefList != nil {
+		if st := s.RefList.State(); st.Loaded {
+			f.List.Loaded, f.List.TimeMs, f.List.Entries = true, st.Origin.TimeMs, st.Origin.Entries
+		}
+	}
+	return f
+}
+
+// system serves GET /api/system: process, database files, free space, recent system events and,
+// on Linux, the values of the computer ("pi").
 func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
@@ -414,6 +461,7 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		d := store.Disk(path)
 		d.Error = s.tr(r, d.Error)
 		out["disk"] = d
+		out["files"] = s.files(path)
 	}
 	events := []store.Event{}
 	if s.Events != nil {
@@ -431,6 +479,11 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		st := s.ACStats()
 		st.Error = s.tr(r, st.Error)
 		out["acdb"] = st
+	}
+	if s.System != nil {
+		if v := s.System(); v != nil {
+			out["pi"] = v
+		}
 	}
 	writeJSON(w, out)
 }

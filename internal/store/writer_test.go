@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -285,5 +286,31 @@ func TestWriterEnrichFillsAircraftColumnsAndKeepsThem(t *testing.T) {
 	}
 	if typ, _ := q(); typ != "A320" {
 		t.Fatalf("erased: %q", typ)
+	}
+}
+
+// The last attempt on shutdown ignores the pause after a failure.
+func TestCloseTriesOnceMore(t *testing.T) {
+	w, p := newW(t)
+	good := *p
+	*p = filepath.Join(good, "x.db") // a file is in the way
+	if err := os.WriteFile(good, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w.Flush(t0) == nil {
+		t.Fatal("no error")
+	}
+	w.Add([]zone.Event{{Kind: zone.Closed, Pass: pass(1, "abc123", 1), Samples: []zone.Sample{sample(0, 900)}}})
+	*p = good
+	if err := w.Close(t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if n := count(t, d, `SELECT COUNT(*) FROM passes`); n != 1 {
+		t.Errorf("%d passes", n)
 	}
 }

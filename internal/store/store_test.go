@@ -140,7 +140,7 @@ func TestMigrationV3ToV4AddsSources(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v3.db")
 	d, _ := Open(p)
 	for _, q := range []string{`DROP INDEX passes_einsatz`, `ALTER TABLE passes DROP COLUMN einsatz`,
-		`ALTER TABLE passes DROP COLUMN einsatz_grund`, `DROP TABLE meta`, `ALTER TABLE passes DROP COLUMN sources`} {
+		`ALTER TABLE passes DROP COLUMN einsatz_grund`, `DROP TABLE meta`, `ALTER TABLE passes DROP COLUMN sources`, `DROP TABLE metrics`} {
 		if _, err := d.SQL.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}

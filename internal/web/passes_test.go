@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/store"
+	"adsbwatch/internal/sysinfo"
 )
 
 // passServer returns a server with a small history: 3 passes, the second with a track and an alarm.
@@ -228,6 +229,20 @@ func TestSystemAPI(t *testing.T) {
 	}
 	if c := getJSON(t, s, "/api/system", &j); c != 200 || j.UptimeS != 90 || j.Mem == 0 || j.Disk.Free == 0 || len(j.Events) != 1 || j.Events[0].Message != "hallo" {
 		t.Fatalf("%d %+v", c, j)
+	}
+	if body := get(s.Handler(), "/api/system", "127.0.0.1:1").Body.String(); strings.Contains(body, `"pi"`) {
+		t.Errorf("pi without values: %s", body)
+	}
+	cpu := 15.0
+	snap := &sysinfo.Snapshot{CPU: &cpu, Power: &sysinfo.Undervoltage{}}
+	s.System = func() *sysinfo.Snapshot { return snap }
+	want := `"pi":{"cpu_pct":15,"sd_card":false,"undervoltage":{"now":false,"seen":false}}`
+	if body := get(s.Handler(), "/api/system", "127.0.0.1:1").Body.String(); !strings.Contains(body, want) {
+		t.Errorf("pi: %s", body)
+	}
+	s.System = func() *sysinfo.Snapshot { return nil }
+	if body := get(s.Handler(), "/api/system", "127.0.0.1:1").Body.String(); strings.Contains(body, `"pi"`) {
+		t.Errorf("pi nil: %s", body)
 	}
 	s.Events = func(int) ([]store.Event, error) { return nil, errors.New("kaputt") }
 	w := get(s.Handler(), "/api/system", "127.0.0.1:1")

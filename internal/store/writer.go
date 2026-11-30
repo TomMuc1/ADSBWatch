@@ -67,8 +67,9 @@ type Writer struct {
 	mu          sync.Mutex
 	db          *DB
 	queue       []zone.Event
-	alarms      []AlarmRec // alarm log entries waiting for the next write
-	weight      int        // sum of (samples+1) over queue
+	alarms      []AlarmRec  // alarm log entries waiting for the next write
+	metrics     []metricRow // reception values waiting for the next write
+	weight      int         // sum of (samples+1) over queue
 	dropped     int64
 	droppedNew  int64 // dropped since last event entry
 	ids         map[uint64]idRec
@@ -363,14 +364,14 @@ func join(l []string) any {
 	return s
 }
 
-// write stores the queue (and pending system events) in one transaction. On success the
+// write stores everything waiting (passes, alarms, reception values, system events) in one transaction. On success the
 // queue is emptied; on error nothing is changed.
 func (w *Writer) write(now time.Time) error {
 	if w.droppedNew > 0 {
 		w.sysEvent(now, "warn", i18n.PackKey("event.buffer_full", "n", w.droppedNew))
 		w.droppedNew = 0
 	}
-	if len(w.queue) == 0 && len(w.sys) == 0 && len(w.alarms) == 0 {
+	if len(w.queue) == 0 && len(w.sys) == 0 && len(w.alarms) == 0 && len(w.metrics) == 0 {
 		return nil
 	}
 	tx, err := w.db.SQL.Begin()
@@ -451,6 +452,9 @@ func (w *Writer) write(now time.Time) error {
 	if err := w.writeAlarmsTx(tx); err != nil {
 		return err
 	}
+	if err := w.writeMetricsTx(tx); err != nil {
+		return err
+	}
 	if err := w.writeSysTx(tx); err != nil {
 		return err
 	}
@@ -465,7 +469,7 @@ func (w *Writer) write(now time.Time) error {
 			delete(w.ids, k)
 		}
 	}
-	w.queue, w.weight, w.sys, w.alarms = nil, 0, nil, nil
+	w.queue, w.weight, w.sys, w.alarms, w.metrics = nil, 0, nil, nil, nil
 	return nil
 }
 
@@ -499,6 +503,9 @@ func (w *Writer) writeSysTx(tx *sql.Tx) error {
 
 // Close makes a last attempt to write the queue and closes the database.
 func (w *Writer) Close(now time.Time) error {
+	w.mu.Lock()
+	w.lastTry = time.Time{} // no pause after a failure: there is no later attempt
+	w.mu.Unlock()
 	err := w.Flush(now)
 	w.mu.Lock()
 	defer w.mu.Unlock()
