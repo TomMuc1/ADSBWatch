@@ -74,6 +74,8 @@ type Server struct {
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
 	InZone func() int
 
+	statsCache statsCache
+
 	mailTestMu   sync.Mutex
 	mailTestLast time.Time
 

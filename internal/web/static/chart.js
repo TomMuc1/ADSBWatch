@@ -5,20 +5,26 @@
      zero      the value axis includes 0 (default true)
      unit      appended to the numbers of the value axis, e.g. " %" (default none)
      cover     [from, to]: the value axis includes at least this range
-     series    [{name, color, area, spread, line, format}]
+     whole     the values are counts: no ticks between whole numbers (default false)
+     series    [{name, color, area, gradient, peak, spread, line, format}]
                area: filled down to the axis; spread: shades minimum to maximum where the
                points are combined; line:false draws the shading only (always);
+               gradient: the area fades out towards the bottom; peak: a dot and
+               the number at the highest value
                format(v) is the text of a value in the readout
      refLines  [{value, name}] dashed horizontal lines
    data = {t:[ms], step_s, series:[{avg, min, max}]}, one entry per option series (or null).
+   With data.month the steps are calendar months and named like that in the readout.
    Missing values (null) are gaps. c.options may be changed before set().
    Chart.legend(element, items) lists {name, color, kind:"line"|"area"|"dash"}.
+   Chart.when(ms, step_s, month) names a step; Chart.scale(lo, hi, n) returns
+   round bounds and ticks of a value axis.
    It is drawn in real pixels and again when its width changes, so text keeps its size.
    Values are shown under the mouse, on tap and with the arrow keys. */
 (function() {
   var NS = "http://www.w3.org/2000/svg", TZ = "Europe/Berlin";
   var MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-  var charts = [];
+  var charts = [], gradients = 0;
 
   function el(name, attrs, parent, text) {
     var e = document.createElementNS(NS, name);
@@ -119,7 +125,8 @@
     return out;
   }
   // when is the heading of the readout.
-  function when(ms, step) {
+  function when(ms, step, month) {
+    if (month) return stamp(ms, "monthOf", { month: "long", year: "numeric" });
     if (step >= 7 * 86400) return I18N.date(ms) + " – " + I18N.date(ms + 6 * DAY + 12 * HOUR);
     if (step >= 86400) return I18N.date(ms);
     return I18N.date(ms) + " " + I18N.hourMinute(ms);
@@ -229,8 +236,10 @@
     if (o.zero !== false) { take(0); }
     if (o.cover) o.cover.forEach(take);
 
-    var T = 8, B = 20, R = 10;
-    var ys = scale(lo, hi, H < 120 ? 2 : 4);
+    var T = series.some(function(s) { return s.opt.peak; }) ? 18 : 8, B = 20, R = 10;
+    var count = H < 120 ? 2 : 4;
+    // counts up to the number of intervals get one tick per whole number
+    var ys = o.whole && hi - lo < count ? scale(lo, Math.max(hi, lo + 1), Math.max(1, Math.ceil(hi - lo))) : scale(lo, hi, count);
     var labels = ys.ticks.map(function(v) { return I18N.num(v, ys.digits) + (o.unit || ""); });
     // at least as wide as five characters, so that charts above each other share their time axis
     var L = 10 + 6.6 * Math.max.apply(null, labels.map(function(s) { return s.length; }).concat([5]));
@@ -256,7 +265,15 @@
     series.forEach(function(s) {
       if (s.opt.area) {
         var base = Math.max(ys.lo, Math.min(0, ys.hi));
-        el("path", { d: bandPath(n, xs, y, s.avg, function(i) { return has(s.avg[i]) ? base : null; }), "class": "fill", style: "fill:" + s.opt.color }, svg);
+        var shape = { d: bandPath(n, xs, y, s.avg, function(i) { return has(s.avg[i]) ? base : null; }), "class": "fill", style: "fill:" + s.opt.color };
+        if (s.opt.gradient) {
+          var id = "chart-fade-" + ++gradients;
+          var fade = el("linearGradient", { id: id, x1: 0, y1: 0, x2: 0, y2: 1 }, el("defs", {}, svg));
+          el("stop", { offset: 0, style: "stop-color:" + s.opt.color + ";stop-opacity:.32" }, fade);
+          el("stop", { offset: 1, style: "stop-color:" + s.opt.color + ";stop-opacity:.02" }, fade);
+          shape = { d: shape.d, style: "fill:url(#" + id + ")" };
+        }
+        el("path", shape, svg);
       }
       if (s.band) el("path", { d: bandPath(n, xs, y, s.max, function(i) { return s.min[i]; }), "class": "band", style: "fill:" + s.opt.color }, svg);
     });
@@ -265,6 +282,16 @@
     });
     series.forEach(function(s) {
       if (s.opt.line !== false) el("path", { d: linePath(n, xs, y, s.avg), "class": "line", style: "stroke:" + s.opt.color }, svg);
+    });
+    series.forEach(function(s) {
+      if (!s.opt.peak) return;
+      var at = -1;
+      for (var i = 0; i < n; i++) if (has(s.avg[i]) && (at < 0 || s.avg[i] >= s.avg[at])) at = i;
+      if (at < 0 || s.avg[at] <= 0) return;
+      var text = (s.opt.format || I18N.short)(s.avg[at]), half = 3.5 * text.length;
+      el("circle", { cx: xs[at], cy: y(s.avg[at]), r: 3.5, "class": "peak", style: "fill:" + s.opt.color }, svg);
+      el("text", { x: xs[at], y: y(s.avg[at]) - 7, "class": "peak",
+        "text-anchor": xs[at] + half > W ? "end" : xs[at] - half < L ? "start" : "middle" }, svg, text);
     });
 
     var cursor = el("g", { "class": "cursor", visibility: "hidden" }, svg);
@@ -281,7 +308,7 @@
     var g = this.geo, data = this.data;
     if (!g || i < 0 || i >= data.t.length) return;
     this.index = i;
-    var px = g.xs[i], tip = this.tip, spoken = [when(data.t[i], data.step_s)], any = false;
+    var px = g.xs[i], tip = this.tip, spoken = [when(data.t[i], data.step_s, data.month)], any = false;
     tip.textContent = "";
     div("chart-when", tip, spoken[0]);
     g.series.forEach(function(s, k) {
@@ -383,5 +410,7 @@
     });
   };
 
+  Chart.when = when;
+  Chart.scale = scale;
   window.Chart = Chart;
 })();

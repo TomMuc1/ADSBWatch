@@ -3,6 +3,7 @@ package alarm
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ type rig struct {
 	store  *config.Store
 	mu     sync.Mutex
 	mails  []string // subjects
+	bodies []string
 	log    []Entry
 	failN  int // number of sends that fail first
 	sleeps []time.Duration
@@ -54,6 +56,7 @@ func newRig(t *testing.T, rules ...config.AlarmRule) *rig {
 			return errors.New("server unreachable")
 		}
 		r.mails = append(r.mails, subj)
+		r.bodies = append(r.bodies, body)
 		return nil
 	}
 	e.Log = func(en Entry) { r.mu.Lock(); r.log = append(r.log, en); r.mu.Unlock() }
@@ -227,6 +230,103 @@ func TestTwoRulesTwoMails(t *testing.T) {
 	}
 }
 
+// The mail names the aircraft with what Lookup knows; the alert log keeps the callsign.
+func TestMailWithAircraftData(t *testing.T) {
+	cases := []struct {
+		name          string
+		callsign      string
+		lookup        func(string) (string, string, string, string)
+		subject, log  string
+		want, notWant []string
+	}{
+		{
+			name: "registration", callsign: "CHX12",
+			lookup:  func(string) (string, string, string, string) { return "D-HXYZ", "EC35", "Example Operator", "" },
+			subject: "CHX12 / D-HXYZ", log: "CHX12",
+			want: []string{"Rufzeichen: CHX12\n", "Kennzeichen: D-HXYZ\n", "Typ: EC35\n",
+				"Betreiber: Example Operator\n", "Einsatz: Behörde\n", "Hex: AAAAAA\n"},
+		},
+		{
+			name: "same", callsign: "DEX12",
+			lookup:  func(string) (string, string, string, string) { return "D-EX12", "", "", "" },
+			subject: "D-EX12", log: "DEX12",
+			want:    []string{"Rufzeichen: DEX12\n", "Kennzeichen: D-EX12\n"},
+			notWant: []string{"Typ:", "Betreiber:", "Einsatz:"},
+		},
+		{
+			name: "no callsign", callsign: "",
+			lookup:  func(string) (string, string, string, string) { return "D-EABC", "C172", "", "10" },
+			subject: "D-EABC", log: "AAAAAA",
+			want: []string{"Rufzeichen: unbekannt\n", "Kennzeichen: D-EABC\n", "Einsatz: Militär\n"},
+		},
+		{
+			name: "unknown registration", callsign: "DLH123",
+			lookup:  func(string) (string, string, string, string) { return "", "", "", "" },
+			subject: "DLH123", log: "DLH123",
+			want:    []string{"Kennzeichen: unbekannt\n"},
+			notWant: []string{"Typ:", "Betreiber:", "Einsatz:"},
+		},
+		{
+			name: "no lookup", callsign: "",
+			subject: "AAAAAA", log: "AAAAAA",
+			want:    []string{"Rufzeichen: unbekannt\n", "Kennzeichen: unbekannt\n"},
+			notWant: []string{"Typ:", "Betreiber:", "Einsatz:"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, rule("Nah"))
+			r.e.Lookup = c.lookup
+			p := r.plane("aaaaaa", 0.01, 500)
+			p.Flight = c.callsign
+			r.tick(p)
+			if r.count() != 1 {
+				t.Fatalf("mails %v", r.mails)
+			}
+			if want := "ADS-B Alarm: " + c.subject + " – "; !strings.HasPrefix(r.mails[0], want) {
+				t.Errorf("subject %q, want prefix %q", r.mails[0], want)
+			}
+			// The label column is as wide as the longest label, so ignore its padding.
+			body := regexp.MustCompile(`: +`).ReplaceAllString(r.bodies[0], ": ")
+			for _, w := range c.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("body lacks %q:\n%s", w, r.bodies[0])
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(body, w) {
+					t.Errorf("body must not contain %q:\n%s", w, r.bodies[0])
+				}
+			}
+			if c.name == "registration" {
+				if l := r.log[0]; l.Callsign != "CHX12" || l.Registration != "D-HXYZ" || l.Einsatz != "gov" || l.EinsatzGrund == "" {
+					t.Errorf("log values: %+v", l)
+				}
+			}
+			if len(r.log) != 1 || r.log[0].Aircraft != c.log {
+				t.Errorf("log %+v, want aircraft %q", r.log, c.log)
+			}
+		})
+	}
+}
+
+// The digest mail names the suppressed aircraft like the subject does.
+func TestSummaryUsesRegistration(t *testing.T) {
+	r := newRig(t, rule("Nah"))
+	c := r.store.Get()
+	c.Mail.MaxPerHour = 1
+	if err := r.store.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	r.e.Lookup = func(hex string) (string, string, string, string) { return "D-E" + strings.ToUpper(hex[:3]), "", "", "" }
+	r.tick(r.plane("aaaaaa", 0.01, 500), r.plane("bbbbbb", 0.01, 500))
+	r.now = r.now.Add(61 * time.Minute)
+	r.tick()
+	if r.count() != 2 || !strings.Contains(r.bodies[1], "DLHbbb / D-EBBB  (Regel: Nah)") {
+		t.Fatalf("summary: %v %v", r.mails, r.bodies)
+	}
+}
+
 func TestHourlyLimitAndSummary(t *testing.T) {
 	r := newRig(t, rule("Nah"))
 	c := r.store.Get()
@@ -242,6 +342,11 @@ func TestHourlyLimitAndSummary(t *testing.T) {
 	for _, l := range r.log {
 		if l.Status == StatusSuppressed {
 			supp++
+		}
+	}
+	for _, l := range r.log {
+		if l.Status == StatusSuppressed && l.Callsign == "" {
+			t.Errorf("suppressed entry without callsign: %+v", l)
 		}
 	}
 	if supp != 2 {

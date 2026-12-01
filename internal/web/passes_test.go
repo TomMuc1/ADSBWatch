@@ -187,20 +187,22 @@ func TestStatsAPI(t *testing.T) {
 	s := passServer(t)
 	s.Now = func() time.Time { return time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC) }
 	var st struct {
-		Days, Total int
-		PerDay      []struct {
-			Date  string
-			Count int
-		} `json:"per_day"`
-		Lowest []struct{ Hex string }
+		Step  string
+		T     []int64
+		Total struct{ Passes, Aircraft, Alarms int }
+		Alt   struct{ Width float64 }
+		Lists struct {
+			Lowest []struct{ Hex string }
+		}
 	}
-	if c := getJSON(t, s, "/api/stats", &st); c != 200 || st.Days != 30 || st.Total != 3 || len(st.PerDay) != 30 || st.PerDay[29].Date != "2026-11-23" || st.Lowest[0].Hex != "4d21a2" {
+	if c := getJSON(t, s, "/api/stats", &st); c != 200 || st.Step != "day" || len(st.T) != 30 || st.Total.Passes != 3 || st.Total.Aircraft != 3 ||
+		st.Total.Alarms != 1 || len(st.Lists.Lowest) != 3 || st.Lists.Lowest[0].Hex != "4d21a2" || st.Alt.Width != 250 {
 		t.Fatalf("stats: %d %+v", c, st)
 	}
-	if c := getJSON(t, s, "/api/stats?days=2", &st); c != 200 || st.Total != 1 {
-		t.Errorf("2 days: %d %+v", c, st)
+	if c := getJSON(t, s, "/api/stats?range=24h&units=aviation", &st); c != 200 || st.Step != "hour" || len(st.T) != 24 || st.Total.Passes != 0 {
+		t.Errorf("24h: %d %+v", c, st)
 	}
-	for p, want := range map[string]int{"/api/stats?days=0": 400, "/api/stats?days=x": 400, "/api/stats?days=400": 400} {
+	for p, want := range map[string]int{"/api/stats?range=2d": 400, "/api/stats?range=30D": 400, "/api/stats?range=max": 200} {
 		if c := getJSON(t, s, p, nil); c != want {
 			t.Errorf("%s: %d", p, c)
 		}

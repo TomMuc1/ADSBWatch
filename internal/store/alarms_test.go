@@ -109,3 +109,109 @@ func TestLegacyAlarmLogImportedOnce(t *testing.T) {
 		t.Errorf("imported twice: %d", n)
 	}
 }
+
+func TestMigrationV6ToV7KeepsAlarms(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "v6.db")
+	saved := migrations
+	migrations = saved[:6]
+	d, err := Open(p)
+	migrations = saved
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO passes(id, hex, callsign, registration, einsatz, einsatz_grund, first_ts)
+			VALUES (1, '3c6444', 'DLH1', 'D-AIXA', 'gov', 'operator', 1000)`,
+		`INSERT INTO positions(pass_id, ts, lat, lon) VALUES (1, 1000, 50, 8)`,
+		`INSERT INTO alarms(pass_id, rule_name, ts, status, aircraft, hex) VALUES (1, 'mit', 2000, 'sent', 'DLH1', '3c6444')`,
+		`INSERT INTO alarms(rule_name, ts, status, aircraft, hex) VALUES ('ohne', 1000, 'sent', 'ABC123', 'abc123')`,
+	} {
+		if _, err := d.SQL.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if v, _ := d.Version(); v != 6 {
+		t.Fatalf("setup: version %d", v)
+	}
+	d.Close()
+	d, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if v, _ := d.Version(); v != 7 {
+		t.Fatalf("version %d", v)
+	}
+	for tbl, want := range map[string]int{"passes": 1, "positions": 1, "alarms": 2} {
+		if n := count(t, d, `SELECT count(*) FROM `+tbl); n != want {
+			t.Errorf("%s: %d rows", tbl, n)
+		}
+	}
+	if n := count(t, d, `SELECT count(*) FROM alarms WHERE einsatz IS NULL AND callsign IS NULL AND registration IS NULL`); n != 2 {
+		t.Errorf("old alarms must stay without the new values: %d", n)
+	}
+	for name, want := range map[string]int{"passes_hex": 0, "passes_hex_ts": 1} {
+		if n := count(t, d, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = '`+name+`'`); n != want {
+			t.Errorf("index %s: %d", name, n)
+		}
+	}
+	w := &Writer{db: d}
+	l, err := w.ListAlarms(10)
+	if err != nil || len(l) != 2 {
+		t.Fatalf("%v %v", err, l)
+	}
+	// An old alarm takes everything from its pass; without a pass it stays empty.
+	if a := l[0]; a.Callsign != "DLH1" || a.Registration != "D-AIXA" || a.Einsatz != "gov" || a.EinsatzGrund != "operator" {
+		t.Errorf("old alarm with pass: %+v", a)
+	}
+	if a := l[1]; a.Callsign != "" || a.Registration != "" || a.Einsatz != "" || a.EinsatzGrund != "" {
+		t.Errorf("old alarm without pass: %+v", a)
+	}
+}
+
+// The values of the alarm come first; the pass fills a missing callsign or registration,
+// but not the mission of a new alarm that had none.
+func TestAlarmAircraftValues(t *testing.T) {
+	w, _ := newW(t)
+	w.Flush(t0)
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "ABC123", 30), Samples: []zone.Sample{sample(0, 900)}}})
+	if err := w.Flush(t0.Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.db.SQL.Exec(`UPDATE passes SET callsign='PASS1', registration='D-PASS', einsatz='mil', einsatz_grund='operator'`); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(10 * time.Second)
+	w.AddAlarm(AlarmRec{Rule: "own", Hex: "abc123", TS: at.Add(3 * time.Second), Trigger: at,
+		Callsign: "OWN1", Registration: "D-EOWN", Einsatz: "gov?", EinsatzGrund: "helicopter"})
+	w.AddAlarm(AlarmRec{Rule: "bare", Hex: "abc123", TS: at.Add(2 * time.Second), Trigger: at})
+	// No pass: an alarm of another aircraft.
+	w.AddAlarm(AlarmRec{Rule: "alone", Hex: "ffffff", TS: at.Add(time.Second), Trigger: at,
+		Callsign: "OWN2", Registration: "D-ETWO", Einsatz: "mil", EinsatzGrund: "registration"})
+	w.AddAlarm(AlarmRec{Rule: "system", Aircraft: "-", TS: at})
+	if err := w.Flush(t0.Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	l, err := w.ListAlarms(10)
+	if err != nil || len(l) != 4 {
+		t.Fatalf("%v %v", err, l)
+	}
+	for i, want := range [][4]string{
+		{"OWN1", "D-EOWN", "gov?", "helicopter"},
+		{"PASS1", "D-PASS", "", ""},
+		{"OWN2", "D-ETWO", "mil", "registration"},
+		{"", "", "", ""},
+	} {
+		a := l[i]
+		if got := [4]string{a.Callsign, a.Registration, a.Einsatz, a.EinsatzGrund}; got != want {
+			t.Errorf("%s: %q, want %q", a.Rule, got, want)
+		}
+	}
+	if n := count(t, w.db, `SELECT count(*) FROM alarms WHERE einsatz IS NULL`); n != 0 {
+		t.Errorf("new alarms must not store NULL: %d", n)
+	}
+	pa, err := w.db.PassAlarms(*l[0].PassID)
+	if err != nil || len(pa) != 2 || pa[1].Registration != "D-EOWN" {
+		t.Errorf("pass alarms: %v %+v", err, pa)
+	}
+}

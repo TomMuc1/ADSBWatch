@@ -63,7 +63,7 @@ func TestMigrationV5ToV6AddsMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != 6 {
+	if v, _ := d.Version(); v != SchemaVersion() {
 		t.Fatalf("version %d", v)
 	}
 	for _, tbl := range []string{"passes", "positions", "alarms", "events", "meta"} {

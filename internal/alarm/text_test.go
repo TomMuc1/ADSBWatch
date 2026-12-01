@@ -31,11 +31,11 @@ func full() Info {
 }
 
 func TestSubject(t *testing.T) {
-	if got, want := Subject("de", units.Metric, full()), "ADS-B Alarm: DLH123 – 850 m, 2,3 km"; got != want {
+	if got, want := Subject("de", units.Metric, full()), "ADS-B Alarm: DLH123 / D-AIXA – 850 m, 2,3 km"; got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
 	i := full()
-	i.Callsign = ""
+	i.Callsign, i.Reg = "", ""
 	if !strings.Contains(Subject("de", units.Metric, i), "3C6444") {
 		t.Error("hex fallback missing")
 	}
@@ -51,7 +51,8 @@ func TestBodyFull(t *testing.T) {
 		"12:30:05 CET", // Europe/Berlin in November
 		"Rufzeichen:        DLH123",
 		"Hex:               3C6444",
-		"D-AIXA A359",
+		"Kennzeichen:       D-AIXA",
+		"Typ:               A359",
 		"Flughöhe:          850 m (3500 ft, FL035)",
 		"2,3 km",
 		"NW (315°) vom Haus",
@@ -78,14 +79,14 @@ func TestBodyMinimal(t *testing.T) {
 }
 
 func TestBodyEnglishImperial(t *testing.T) {
-	if got, want := Subject("en", units.Imperial, full()), "ADS-B alert: DLH123 – 2789 ft, 1.5 mi"; got != want {
+	if got, want := Subject("en", units.Imperial, full()), "ADS-B alert: DLH123 / D-AIXA – 2789 ft, 1.5 mi"; got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
 	b := Body("en", units.Imperial, full())
 	for _, want := range []string{
-		"Rule:                Tiefflug",
+		"Rule:            Tiefflug",
 		"23/11/2026 12:30:05 CET",
-		"Altitude:            2789 ft (FL035)",
+		"Altitude:        2789 ft (FL035)",
 		"1.5 mi",
 		"NW (315°) from home",
 		"288 mph (250 kt)",

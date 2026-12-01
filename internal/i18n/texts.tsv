@@ -401,7 +401,9 @@ detail.now_squawk	Squawk {value}	Squawk {value}	Squawk {value}	Squawk {value}
 
 # Alert log page
 alarms.title	Alert log	Alarmprotokoll	Journal des alertes	Registro de alertas
-alarms.col.aircraft	Aircraft	Flugzeug	Avion	Avión
+alarms.col.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
+alarms.col.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+alarms.col.mission	Mission	Einsatz	Mission	Misión
 alarms.empty	No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.	Noch keine Alarme. Sobald ein Flugzeug eine Regel auslöst (oder ein Systemalarm fällig ist), erscheint hier jeder Versandversuch.	Aucune alerte pour l'instant. Dès qu'un avion déclenche une règle (ou qu'une alerte système est due), chaque tentative d'envoi apparaît ici.	Aún no hay alertas. En cuanto un avión active una regla (o toque una alerta del sistema), aquí aparecerá cada intento de envío.
 alarms.unreachable	Alert log not reachable.	Alarmprotokoll nicht erreichbar.	Journal des alertes inaccessible.	Registro de alertas no accesible.
 
@@ -457,23 +459,70 @@ reception.cpu_hint	Computing load of the decoder program on the device that rece
 reception.cpu_series	Decoder CPU	Decoder-CPU	CPU du décodeur	CPU del decodificador
 
 # Statistics page
-stats.per_day	Overflights per day	Überflüge pro Tag	Survols par jour	Sobrevuelos por día
-stats.per_hour	Overflights per hour (time of first contact, Europe/Berlin)	Überflüge pro Stunde (Uhrzeit des ersten Kontakts, Europe/Berlin)	Survols par heure (heure du premier contact, Europe/Berlin)	Sobrevuelos por hora (hora del primer contacto, Europe/Berlin)
-stats.hour_range	{h}:00–{h}:59	{h}:00–{h}:59 Uhr	{h}:00–{h}:59	{h}:00–{h}:59
-stats.lowest	Lowest overflights	Tiefste Überflüge	Survols les plus bas	Sobrevuelos más bajos
 stats.top_types	Most frequent aircraft types	Häufigste Flugzeugtypen	Types d'avion les plus fréquents	Tipos de avión más frecuentes
 stats.top_operators	Most frequent operators	Häufigste Betreiber	Exploitants les plus fréquents	Operadores más frecuentes
 stats.note	Type and operator are only known with an aircraft database.	Typ und Betreiber sind erst mit einer Flugzeugdatenbank bekannt.	Le type et l'exploitant ne sont connus qu'avec une base de données des avions.	El tipo y el operador solo se conocen con una base de datos de aviones.
-stats.tile.passes.one	Overflights in {n} day	Überflüge in {n} Tag	Survols en {n} jour	Sobrevuelos en {n} día
-stats.tile.passes.other	Overflights in {n} days	Überflüge in {n} Tagen	Survols en {n} jours	Sobrevuelos en {n} días
-stats.tile.per_day	per day on average	pro Tag im Schnitt	par jour en moyenne	por día de media
-stats.tile.with_alarm	with alert	mit Alarm	avec alerte	con alerta
-stats.tile.emergency	with emergency squawk	mit Notfall-Squawk	avec squawk d'urgence	con squawk de emergencia
-stats.tile.missions	Missions	Einsätze	Missions	Misiones
-stats.tile.missions_split	military {mil} · government {gov}	davon Militär {mil} · Behörde {gov}	dont militaire {mil} · État {gov}	militar {mil} · gobierno {gov}
 stats.no_passes	No overflights yet.	Noch keine Überflüge.	Aucun survol pour l'instant.	Aún no hay sobrevuelos.
-stats.no_data	No data.	Keine Daten.	Aucune donnée.	Sin datos.
 stats.db_unreachable	Database not reachable.	Datenbank nicht erreichbar.	Base de données inaccessible.	Base de datos no accesible.
+stats.loading	Computing statistics …	Statistik wird berechnet …	Calcul des statistiques …	Calculando estadísticas …
+stats.no_passes_range	No overflights in this period.	Keine Überflüge in diesem Zeitraum.	Aucun survol durant cette période.	No hay sobrevuelos en este periodo.
+stats.overview	Overview	Überblick	Vue d’ensemble	Resumen
+stats.tile_hint	Click a tile to see its course below	Kachel anklicken: Verlauf darunter	Cliquer sur une tuile pour voir son évolution ci-dessous	Haz clic en una ficha para ver su evolución abajo
+stats.fig.passes	Overflights	Überflüge	Survols	Sobrevuelos
+stats.fig.aircraft	Different aircraft	Verschiedene Flugzeuge	Avions différents	Aviones distintos
+stats.fig.missions	Missions	Einsätze	Missions	Misiones
+stats.fig.alarms	Alerts	Alarme	Alertes	Alertas
+stats.per.hour	{name} per hour	{name} pro Stunde	{name} par heure	{name} por hora
+stats.per.day	{name} per day	{name} pro Tag	{name} par jour	{name} por día
+stats.per.week	{name} per week	{name} pro Woche	{name} par semaine	{name} por semana
+stats.per.month	{name} per month	{name} pro Monat	{name} par mois	{name} por mes
+stats.avg7	7-day average	7-Tage-Mittel	Moyenne sur 7 jours	Media de 7 días
+stats.change	{change} % vs. before	{change} % gegenüber davor	{change} % par rapport à avant	{change} % respecto a antes
+stats.before	before: {n}	davor {n}	avant : {n}	antes: {n}
+stats.mil_gov	Military {mil} · Government {gov}	Militär {mil} · Behörde {gov}	Militaire {mil} · État {gov}	Militar {mil} · Gobierno {gov}
+stats.new	{n} seen for the first time	{n} erstmals	{n} vus pour la première fois	{n} por primera vez
+stats.fewest	fewest	wenigste	minimum	mínimo
+stats.average	average	Schnitt	moyenne	media
+stats.most	most	meiste	maximum	máximo
+stats.unit.hour	per hour	pro Stunde	par heure	por hora
+stats.unit.day	per day	pro Tag	par jour	por día
+stats.compared	compared with the period before	verglichen mit dem Zeitraum davor	comparé à la période précédente	comparado con el periodo anterior
+stats.computed	as of {time}	Stand {time}	état à {time}	a las {time}
+stats.when	When do they fly?	Wann wird geflogen?	Quand vole-t-on ?	¿Cuándo vuelan?
+stats.time_of_day	Time of day (overflights per day)	Tageszeit (Überflüge pro Tag)	Heure de la journée (survols par jour)	Hora del día (sobrevuelos por día)
+stats.week_hour	Weekday and time	Wochentag und Uhrzeit	Jour de la semaine et heure	Día de la semana y hora
+stats.peak_hour	most {from}:00–{to}:00	meiste {from}–{to} Uhr	maximum {from} h – {to} h	máximo {from}:00–{to}:00
+stats.peak_day	most {day}, {value} per day	meiste {day}, {value} pro Tag	maximum {day}, {value} par jour	máximo {day}, {value} por día
+stats.hour_range	{h}:00–{h}:59	{h}:00–{h}:59 Uhr	{h}:00–{h}:59	{h}:00–{h}:59
+stats.low	few	wenig	peu	pocos
+stats.high	many	viel	beaucoup	muchos
+stats.how_close	How low and how close?	Wie tief und wie nah?	À quelle hauteur et à quelle distance ?	¿A qué altura y a qué distancia?
+stats.alt	Lowest flight altitude ({unit})	Geringste Flughöhe ({unit})	Altitude de vol minimale ({unit})	Altitud de vuelo mínima ({unit})
+stats.dist	Closest distance ({unit})	Geringster Abstand ({unit})	Distance minimale ({unit})	Distancia mínima ({unit})
+stats.from	from {value}	ab {value}	dès {value}	desde {value}
+stats.median	Median {value}	Median {value}	Médiane {value}	Mediana {value}
+stats.special	Highlights in this period	Besonderes im Zeitraum	Faits marquants de la période	Lo destacado del periodo
+stats.busiest	Busiest hour	Vollste Stunde	Heure la plus chargée	Hora con más tráfico
+stats.count.one	{n} overflight	{n} Überflug	{n} survol	{n} sobrevuelo
+stats.count.other	{n} overflights	{n} Überflüge	{n} survols	{n} sobrevuelos
+stats.night	Night flights (22:00–06:00)	Nachtflüge (22–6 Uhr)	Vols de nuit (22 h – 6 h)	Vuelos nocturnos (22:00–06:00)
+stats.of_all	{share} of all overflights	{share} aller Überflüge	{share} de tous les survols	{share} de todos los sobrevuelos
+stats.duration	Time in the zone	Dauer in der Zone	Durée dans la zone	Tiempo en la zona
+stats.duration_note	Median per overflight	Median je Überflug	Médiane par survol	Mediana por sobrevuelo
+stats.longest	Longest overflight	Längster Überflug	Survol le plus long	Sobrevuelo más largo
+stats.minutes	{time} min	{time} min	{time} min	{time} min
+stats.percent	{n}%	{n} %	{n} %	{n} %
+stats.notable	Notable overflights	Bemerkenswerte Überflüge	Survols remarquables	Sobrevuelos destacados
+stats.list.lowest	Lowest	Tiefste	Les plus bas	Más bajos
+stats.list.nearest	Closest	Nächste	Les plus proches	Más cercanos
+stats.list.missions	Missions	Einsätze	Missions	Misiones
+stats.list.emergency	Emergency	Notfall	Urgence	Emergencia
+stats.list.new	Seen for the first time	Erstmals gesehen	Vus pour la première fois	Vistos por primera vez
+stats.list_empty	No such overflights in this period.	Keine solchen Überflüge in diesem Zeitraum.	Aucun survol de ce type durant cette période.	No hay sobrevuelos de este tipo en este periodo.
+stats.who	Who flies?	Wer fliegt?	Qui vole ?	¿Quién vuela?
+stats.regulars	Regulars	Stammgäste	Habitués	Habituales
+stats.share_note	Share of all overflights	Anteil an allen Überflügen	Part de tous les survols	Parte de todos los sobrevuelos
+stats.last_seen	last {time}	zuletzt {time}	dernier : {time}	última vez: {time}
 
 # Status page
 status.service	Service	Dienst	Service	Servicio
@@ -570,7 +619,10 @@ mail.rule	Rule	Regel	Règle	Regla
 mail.time	Time	Zeit	Heure	Hora
 mail.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
 mail.hex	Hex	Hex	Hex	Hex
-mail.reg_type	Registration/type	Kennzeichen/Typ	Immatriculation/type	Matrícula/tipo
+mail.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+mail.type	Type	Typ	Type	Tipo
+mail.operator	Operator	Betreiber	Exploitant	Operador
+mail.mission	Mission	Einsatz	Mission	Misión
 mail.altitude	Altitude	Flughöhe	Altitude	Altitud
 mail.distance	Distance	Entfernung	Distance	Distancia
 mail.bearing	Direction	Richtung	Direction	Dirección

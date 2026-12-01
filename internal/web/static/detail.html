@@ -103,8 +103,8 @@ function check(r) {
 function show(id, detail, track) {
   P = detail.pass; pts = track.positions.filter(function(p) { return p.lat != null && p.lon != null; });
   document.getElementById("main").hidden = false;
-  document.title = "ADSBWatch – " + (P.callsign || P.hex.toUpperCase());
-  document.getElementById("title").textContent = (P.callsign || "–") + " · " + P.hex.toUpperCase();
+  document.title = "ADSBWatch – " + (P.callsign || P.registration || P.hex.toUpperCase());
+  document.getElementById("title").textContent = (P.callsign || "–") + " · " + (P.registration || P.hex.toUpperCase());
   document.getElementById("gpx").href = "/api/passes/" + id + "/track?format=gpx";
   document.getElementById("csv").href = "/api/passes/" + id + "/track?format=csv";
   kv();

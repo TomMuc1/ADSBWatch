@@ -17,7 +17,9 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Overflight log:** define a zone around your house (radius and altitude range). Every flight that enters it is stored
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
-- **Statistics:** overflights per day and hour, the lowest overflights, most frequent aircraft types and operators.
+- **Statistics** from the last 24 hours to everything recorded, compared with the period before where possible:
+  overflights, different aircraft, government and military flights and alerts over time, time of day and weekday,
+  altitude and distance, notable passes, most frequent types, operators and regulars.
 - **Reception graphs:** messages and positions, aircraft, range, signal and noise, strong signals and more, from the
   last hour to everything recorded. With PiAware also temperature and CPU load of the receiver device and the CPU load
   of its decoder.

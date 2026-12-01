@@ -12,96 +12,505 @@
 <script src="i18n.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
+<script src="einsatz.js"></script>
+<script src="chart.js"></script>
+<script src="statcharts.js"></script>
 <style>
   main { padding:14px; max-width:1100px; }
-  .tiles { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
-  .tile { background:var(--bg); border:1px solid var(--line); box-shadow:var(--shadow); border-radius:6px; padding:8px 14px; min-width:120px; } .tile b { display:block; font-size:22px; } .tile span { color:var(--mut); font-size:12px; } .tile small { display:block; color:var(--mut); font-size:11px; }
-  svg.chart { width:100%; height:auto; display:block; } svg.chart text { fill:var(--mut); font-size:10px; } svg.chart .bar { fill:var(--bar); } svg.chart .grid { stroke:var(--line); }
-  .cols { display:flex; gap:24px; flex-wrap:wrap; } .cols > div { flex:1; min-width:280px; }
-  table { border-collapse:collapse; width:100%; } th, td { text-align:left; padding:4px 8px 4px 0; border-bottom:1px solid var(--line); } td.num { text-align:right; }
-  .mut { color:var(--mut); } #err { color:var(--bad); }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
+  #ranges { display:flex; flex-wrap:wrap; gap:6px; }
+  .panel > h2 { flex-wrap:wrap; justify-content:space-between; }
+  .panel > h2 .now { font-weight:400; color:var(--mut); }
+  .tiles { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px; }
+  @media (max-width:700px) { .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  button.tile { display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; text-align:left; padding:8px 10px; border-radius:6px; background:var(--inp); }
+  button.tile[aria-pressed="true"] { border-color:var(--acc); box-shadow:inset 0 0 0 1px var(--acc); }
+  .tile .name { color:var(--mut); }
+  .tile b { font-size:22px; }
+  .tile small { color:var(--mut); font-size:11px; min-height:16px; margin-bottom:auto; }
+  .spark { display:block; width:100%; height:28px; margin-top:4px; }
+  .spark .area { fill:var(--c1); opacity:.14; }
+  .spark .line { fill:none; stroke:var(--c1); stroke-width:1.3; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+  .spark .bars { fill:var(--c1); }
+  .spark .base { stroke:var(--line); vector-effect:non-scaling-stroke; }
+  #big { margin-top:14px; }
+  .foot { display:flex; flex-wrap:wrap; gap:4px 28px; color:var(--mut); margin-top:8px; }
+  .foot b { color:var(--fg); }
+  .grid2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:12px; }
+  @media (max-width:900px) { .grid2 { grid-template-columns:minmax(0, 1fr); } }
+  main h3 { font-size:14px; margin:4px 0 8px; }
+  .chart .main.line { stroke:var(--c1); stroke-width:1.8; }
+  .chart circle.main { fill:var(--c1); }
+  .chart .fade-top { stop-color:var(--c1); stop-opacity:.32; }
+  .chart .fade-bottom { stop-color:var(--c1); stop-opacity:.02; }
+  .chart .column { fill:var(--c1); opacity:.4; }
+  .chart .column.on { opacity:1; }
+  .chart .cell { fill:var(--c1); }
+  .chart .frame { fill:none; stroke:var(--fg); stroke-width:1.5; }
+  .records { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px 8px; }
+  .record { border-left:3px solid var(--line); padding:2px 10px; min-width:0; }
+  .record b { display:block; font-size:17px; }
+  .record span { display:block; color:var(--mut); }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; }
+  .tabs button { padding:1px 9px; font-size:12px; font-weight:400; }
+  .tw { overflow-x:auto; }
+  .pb table { width:100%; }
+  .pb th, .pb td { text-align:left; padding:4px 6px; white-space:nowrap; }
+  .pb th.num, .pb td.num { text-align:right; }
+  /* long names end with "…"; the full text is the tooltip */
+  .cut { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td .cut { max-width:200px; }
+  .track { display:block; height:4px; border-radius:2px; background:color-mix(in srgb, var(--line) 60%, transparent); }
+  .track i { display:block; height:100%; border-radius:2px; background:var(--c1); }
+  .ranks .row { display:grid; grid-template-columns:minmax(0, 4fr) minmax(40px, 5fr) 52px 52px; align-items:center; gap:0 10px; min-height:25px; }
+  .ranks .row .num, .ranks .row .share { text-align:right; }
+  .share { color:var(--mut); }
+  #regulars table { min-width:700px; table-layout:fixed; }
+  #regulars td { border-bottom:0; padding:3px 6px; }
+  #regulars td .cut { max-width:none; }
+  @media (max-width:700px) { .records { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  @media (max-width:480px) { .ranks .row { grid-template-columns:minmax(0, 1fr) 48px 36px 48px; gap:0 8px; } }
+  #err { color:var(--bad); }
+  #err:empty { display:none; }
 </style>
 </head>
 <body>
 <header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><span data-i18n="nav.stats">Statistics</span><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
-<p id="err"></p>
+<div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="period"></span></div>
+<p id="err" role="alert"></p>
+<p class="mut" id="loading" role="status" data-i18n="stats.loading" hidden>Computing statistics …</p>
+<p class="mut" id="empty" hidden></p>
 <div id="body" hidden>
-  <div class="tiles" id="tiles"></div>
-  <div class="panel"><h2 data-i18n="stats.per_day">Overflights per day</h2><div class="pb"><svg class="chart" id="day" viewBox="0 0 700 180"></svg></div></div>
-  <div class="panel"><h2 data-i18n="stats.per_hour">Overflights per hour (time of first contact, Europe/Berlin)</h2><div class="pb"><svg class="chart" id="hour" viewBox="0 0 700 160"></svg></div></div>
-  <div class="panel"><h2 data-i18n="stats.lowest">Lowest overflights</h2><div class="pb" style="overflow-x:auto">
-  <table id="low"><thead><tr><th data-i18n="search.col.time">Time</th><th data-i18n="detail.callsign">Callsign</th><th data-i18n="detail.hex">Hex</th><th class="num" data-i18n="search.col.min_alt" data-i18n-unit="alt">Min. altitude (m)</th><th class="num" data-i18n="search.col.min_dist" data-i18n-unit="dist">Min. dist. (km)</th><th></th></tr></thead><tbody></tbody></table>
+  <div class="panel"><h2><span data-i18n="stats.overview">Overview</span><span class="now" data-i18n="stats.tile_hint">Click a tile to see its course below</span></h2><div class="pb">
+    <div class="tiles" id="tiles"></div>
+    <div id="big"></div>
+    <div id="legend"></div>
+    <div class="foot" id="foot"></div>
   </div></div>
-  <div class="cols">
-    <div class="panel"><h2 data-i18n="stats.top_types">Most frequent aircraft types</h2><div class="pb"><table id="types"><tbody></tbody></table></div></div>
-    <div class="panel"><h2 data-i18n="stats.top_operators">Most frequent operators</h2><div class="pb"><table id="ops"><tbody></tbody></table></div></div>
+  <div id="when">
+    <h3 data-i18n="stats.when">When do they fly?</h3>
+    <div class="grid2">
+      <div class="panel"><h2><span data-i18n="stats.time_of_day">Time of day (overflights per day)</span><span class="now" id="hourNow"></span></h2><div class="pb"><div id="hour"></div></div></div>
+      <div class="panel"><h2><span data-i18n="stats.week_hour">Weekday and time</span><span class="now" id="heatNow"></span></h2><div class="pb"><div id="heat"></div></div></div>
+    </div>
   </div>
-  <p class="mut" id="note" data-i18n="stats.note">Type and operator are only known with an aircraft database.</p>
+  <h3 data-i18n="stats.how_close">How low and how close?</h3>
+  <div class="grid2">
+    <div class="panel"><h2><span data-i18n="stats.alt" data-i18n-unit="alt">Lowest flight altitude (m)</span><span class="now" id="altNow"></span></h2><div class="pb"><div id="alt"></div></div></div>
+    <div class="panel"><h2><span data-i18n="stats.dist" data-i18n-unit="dist">Closest distance (km)</span><span class="now" id="distNow"></span></h2><div class="pb"><div id="dist"></div></div></div>
+  </div>
+  <div class="panel"><h2><span data-i18n="stats.special">Highlights in this period</span></h2><div class="pb records" id="records"></div></div>
+  <div class="panel"><h2><span data-i18n="stats.notable">Notable overflights</span><span class="tabs" id="tabs" role="group" data-i18n-aria="stats.notable"></span></h2><div class="pb"><div class="tw" id="passes"></div></div></div>
+  <h3 data-i18n="stats.who">Who flies?</h3>
+  <div class="grid2">
+    <div class="panel"><h2><span data-i18n="stats.top_types">Most frequent aircraft types</span><span class="now" data-i18n="stats.share_note">Share of all overflights</span></h2><div class="pb ranks" id="types"></div></div>
+    <div class="panel"><h2><span data-i18n="stats.top_operators">Most frequent operators</span></h2><div class="pb ranks" id="operators"></div></div>
+  </div>
+  <div class="panel"><h2><span data-i18n="stats.regulars">Regulars</span><span class="now" data-i18n="stats.share_note">Share of all overflights</span></h2><div class="pb"><div class="tw" id="regulars"></div></div></div>
+  <p class="mut" data-i18n="stats.note">Type and operator are only known with an aircraft database.</p>
 </div>
 </main>
 <script>
 "use strict";
 I18N.ready.then(function() {
-var DAYS = 30;
-// "2026-11-25" -> day and month in the format of the language.
-var dayFmt = new Intl.DateTimeFormat(I18N.locale, { timeZone:"UTC", day:"2-digit", month:"2-digit" });
-var dateFmt = new Intl.DateTimeFormat(I18N.locale, { timeZone:"UTC", day:"2-digit", month:"2-digit", year:"numeric" });
-function day(iso) { return new Date(iso + "T00:00:00Z"); }
-function svgEl(n, a, text) { var e = document.createElementNS("http://www.w3.org/2000/svg", n); for (var k in a) e.setAttribute(k, a[k]); if (text != null) e.textContent = text; return e; }
-function td(tr, text, cls) { var c = document.createElement("td"); c.textContent = text; if (cls) c.className = cls; tr.appendChild(c); return c; }
+function $(id) { return document.getElementById(id); }
+var RANGES = ["24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.statsrange";
+// How long the server keeps its results; the page asks again at the same pace.
+var TTL = { "24h": 60000, "7d": 60000, "30d": 600000, "90d": 600000, "1y": 3600000, "max": 3600000 };
+var STEP_S = { hour: 3600, day: 86400, week: 7 * 86400, month: 30 * 86400 };
+var FIGURES = ["passes", "aircraft", "missions", "alarms"];
+var range = "30d";
+try { if (RANGES.indexOf(localStorage.getItem(STORE)) >= 0) range = localStorage.getItem(STORE); } catch (e) {}
+var figure = "passes", data = null; // data of the range in `shown`
+var shown = "", loaded = 0, request = 0, pending = false;
 
-// Bar chart: values[i] with labels[i]; every labelEvery-th label is drawn.
-function bars(svg, values, labels, labelEvery, titles) {
-  svg.textContent = "";
-  var W = 700, H = +svg.getAttribute("viewBox").split(" ")[3], L = 30, B = 18, T = 8, max = Math.max.apply(null, values.concat([1]));
-  var step = max <= 5 ? 1 : Math.pow(10, Math.floor(Math.log10(max / 3)));
-  if (max > 5) step = max / step > 30 ? step * 5 : max / step > 15 ? step * 2 : step;
-  var top = Math.ceil(max / step) * step, bw = (W - L) / values.length;
-  for (var v = 0; v <= top; v += step) {
-    var y = H - B - v / top * (H - B - T);
-    svg.appendChild(svgEl("line", { x1:L, x2:W, y1:y, y2:y, "class":"grid" }));
-    svg.appendChild(svgEl("text", { x:L - 4, y:y + 3, "text-anchor":"end" }, String(v)));
+function node(tag, cls, text, parent) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function count(v) { return I18N.short(v); }
+
+// The texts of the four figures: tile, and legend of the chart per step.
+function names() {
+  return {
+    passes: t("stats.fig.passes"), aircraft: t("stats.fig.aircraft"),
+    missions: t("stats.fig.missions"), alarms: t("stats.fig.alarms")
+  };
+}
+function perStep(name) {
+  var params = { name: name };
+  return { hour: t("stats.per.hour", params), day: t("stats.per.day", params), week: t("stats.per.week", params),
+    month: t("stats.per.month", params) }[data.step];
+}
+
+// change describes the difference to the window before.
+function change(n, before) {
+  if (!before) return t("stats.before", { n: I18N.num(before) });
+  var pc = Math.round((n / before - 1) * 100);
+  return t("stats.change", { change: (pc > 0 ? "▲ " : pc < 0 ? "▼ " : "± ") + I18N.num(Math.abs(pc)) });
+}
+function tileNote(key) {
+  var parts = [], prev = data.prev, n = data.total[key];
+  if (key === "missions") parts.push(t("stats.mil_gov", { mil: I18N.num(data.mil), gov: I18N.num(data.gov) }));
+  if (prev) parts.push(key === "passes" || key === "aircraft" ? change(n, prev[key]) : t("stats.before", { n: I18N.num(prev[key]) }));
+  if (key === "aircraft" && data.new != null) parts.push(t("stats.new", { n: I18N.num(data.new) }));
+  return parts.join(" · ");
+}
+
+var tiles = {};
+FIGURES.forEach(function(key) {
+  var b = node("button", "tile", null, $("tiles"));
+  b.type = "button";
+  b.onclick = function() {
+    figure = key;
+    big.hide();
+    draw();
+  };
+  tiles[key] = { button: b, name: node("span", "name", names()[key], b), value: node("b", null, null, b), note: node("small", null, null, b), spark: null };
+});
+
+var bigOptions = { height: 220, whole: true, series: [] };
+var big = Chart($("big"), bigOptions);
+
+// stepName names a step in the line below the chart.
+function stepName(i) { return Chart.when(data.t[i], STEP_S[data.step], data.step === "month"); }
+
+// extremes returns the indices of the fewest and the most, of equal ones the latest.
+// The running step and steps before the first pass do not count as the fewest.
+function extremes(values) {
+  var min = -1, max = -1;
+  values.forEach(function(v, i) {
+    if (max < 0 || v >= values[max]) max = i;
+    var before = i + 1 < data.t.length && data.t[i + 1] <= data.first;
+    if (i < values.length - 1 && !before && (min < 0 || v <= values[min])) min = i;
+  });
+  return { min: min, max: max };
+}
+
+function foot(values) {
+  var root = $("foot"), e = extremes(values);
+  root.textContent = "";
+  function item(text, value, rest) {
+    var s = node("span", null, text + " ", root);
+    node("b", null, value, s);
+    if (rest) s.appendChild(document.createTextNode(" " + rest));
   }
-  values.forEach(function(n, i) {
-    var h = n / top * (H - B - T), r = svgEl("rect", { x:L + i * bw + 1, y:H - B - h, width:Math.max(bw - 2, 1), height:h, "class":"bar" });
-    r.appendChild(svgEl("title", {}, titles[i] + ": " + n)); svg.appendChild(r);
-    if (i % labelEvery === 0) svg.appendChild(svgEl("text", { x:L + i * bw + bw / 2, y:H - 4, "text-anchor":"middle" }, labels[i]));
+  if (!data.total.passes) return;
+  if (e.min >= 0) item(t("stats.fewest"), I18N.num(values[e.min]), "(" + stepName(e.min) + ")");
+  // With weeks and months an aircraft counts once per step: no mean per day follows from that.
+  var summable = figure !== "aircraft" || data.step === "hour" || data.step === "day";
+  if (data.days && summable) {
+    var sum = values.reduce(function(a, b) { return a + b; }, 0);
+    item(t("stats.average"), I18N.num(sum / data.days, 1), data.step === "hour" ? t("stats.unit.hour") : t("stats.unit.day"));
+  }
+  if (e.max >= 0) item(t("stats.most"), I18N.num(values[e.max]), "(" + stepName(e.max) + ")");
+}
+
+function draw() {
+  var labels = names();
+  FIGURES.forEach(function(key) {
+    var tile = tiles[key];
+    tile.button.setAttribute("aria-pressed", String(key === figure));
+    tile.value.textContent = I18N.num(data.total[key]);
+    tile.note.textContent = tileNote(key);
+    var spark = StatCharts.spark(data.series[key], key === "missions" || key === "alarms");
+    if (tile.spark) tile.button.replaceChild(spark, tile.spark);
+    else tile.button.appendChild(spark);
+    tile.spark = spark;
+  });
+
+  var values = data.series[figure], name = perStep(labels[figure]);
+  var avg = data.avg7 && data.avg7[figure];
+  if (avg && !avg.some(function(v) { return v != null; })) avg = null;
+  bigOptions.label = name;
+  bigOptions.series = [{ name: name, color: "var(--c1)", format: count, area: true, gradient: true, peak: true }];
+  var series = [{ avg: values }];
+  if (avg) {
+    bigOptions.series.push({ name: t("stats.avg7"), color: "var(--c2)", format: count });
+    series.push({ avg: avg });
+  }
+  big.set({ t: data.t, step_s: STEP_S[data.step], month: data.step === "month", series: series });
+  Chart.legend($("legend"), bigOptions.series.map(function(s) { return { name: s.name, color: s.color, kind: "line" }; }));
+  foot(values);
+}
+
+function periodText() {
+  function stamp(ms) { return shown === "24h" ? I18N.date(ms) + " " + I18N.hourMinute(ms) : I18N.date(ms); }
+  var parts = [stamp(data.from) + " – " + stamp(data.to)];
+  if (data.prev) parts.push(t("stats.compared"));
+  parts.push(t("stats.computed", { time: I18N.hourMinute(data.computed) }));
+  return parts.join(" · ");
+}
+
+var hourPlot = StatCharts.plot($("hour"), "line", 190), heatPlot = StatCharts.heat($("heat"));
+var altPlot = StatCharts.plot($("alt"), "hist", 180), distPlot = StatCharts.plot($("dist"), "hist", 180);
+function label(id) { return $(id).closest(".panel").querySelector("h2 span").textContent; }
+// Small means above zero would read as zero with one decimal.
+function mean(v) { return I18N.num(v, v > 0 && v < 0.095 ? 2 : 1); }
+function clock(h) { return (h < 10 ? "0" : "") + h; }
+function hourRange(h) { return t("stats.hour_range", { h: clock(h) }); }
+// Weekday names of the language, Monday first (1 January 2024 was a Monday).
+var weekdayFmt = new Intl.DateTimeFormat(I18N.locale, { weekday: "short", timeZone: "UTC" });
+var WEEKDAYS = [0, 1, 2, 3, 4, 5, 6].map(function(i) { return weekdayFmt.format(new Date(Date.UTC(2024, 0, 1 + i))); });
+function highest(v) { return v.indexOf(Math.max.apply(null, v)); }
+
+// For 24 hours the large chart already shows the times of day.
+function times() {
+  $("when").hidden = shown === "24h";
+  if ($("when").hidden) return;
+  var any = data.total.passes > 0, h = highest(data.per_hour);
+  var week = data.heat.map(function(r) { return r.reduce(function(a, b) { return a + b; }, 0); });
+  var w = highest(week), hours = [];
+  for (var i = 0; i < 24; i++) hours.push(i);
+  $("hourNow").textContent = any ? t("stats.peak_hour", { from: h, to: h + 1 }) : "";
+  $("heatNow").textContent = any ? t("stats.peak_day", { day: WEEKDAYS[w], value: mean(week[w]) }) : "";
+  hourPlot.set({ label: label("hour"), name: perStepDay(), values: data.per_hour, labels: hours.map(String),
+    titles: hours.map(hourRange), format: mean });
+  heatPlot.set({ label: label("heat"), name: perStepDay(), values: data.heat, rows: WEEKDAYS,
+    titles: function(row, h) { return WEEKDAYS[row] + " " + hourRange(h); }, format: mean,
+    low: t("stats.low"), high: t("stats.high") });
+}
+function perStepDay() { return t("stats.per.day", { name: t("stats.fig.passes") }); }
+
+// histogram shows a distribution: kind is "alt" or "dist", metric turns the metres of
+// the reply into the metric base unit of that kind. ranges labels the axis with
+// both limits of a field, else with the lower one.
+function histogram(chart, kind, d, metric, ranges) {
+  var width = d.width * metric / U.size(kind), digits = 0;
+  while (digits < 2 && Math.abs(width * Math.pow(10, digits) - Math.round(width * Math.pow(10, digits))) > 1e-6) digits++;
+  function at(i) { return I18N.num(i * width, digits); }
+  var labels = [], titles = [];
+  d.counts.forEach(function(n, i) {
+    var open = d.open && i === d.counts.length - 1;
+    var span = at(i) + "–" + at(i + 1);
+    labels.push(open || !ranges ? t("stats.from", { value: at(i) }) : span);
+    titles.push((open ? t("stats.from", { value: at(i) }) : span) + " " + U.sym(kind));
+  });
+  chart.set({ label: label(kind), name: t("stats.fig.passes"), values: d.counts, labels: labels, titles: titles, format: count });
+  $(kind + "Now").textContent = d.median == null ? "" : t("stats.median", { value: U[kind](d.median * metric) });
+}
+
+// ---- lower part: highlights, notable passes, who flies ----
+function dayTime(ms) { return I18N.date(ms) + " " + I18N.hourMinute(ms); }
+function percent(n) {
+  var v = data.total.passes ? n * 100 / data.total.passes : 0;
+  return t("stats.percent", { n: I18N.num(v, 1) });
+}
+function minutes(seconds) {
+  var s = Math.round(seconds), rest = s % 60;
+  return t("stats.minutes", { time: Math.floor(s / 60) + ":" + (rest < 10 ? "0" : "") + rest });
+}
+function cut(text, parent) {
+  var s = node("span", "cut", text || "–", parent);
+  if (text) s.title = text;
+  return s;
+}
+function bar(n, max, parent) {
+  node("i", null, null, node("span", "track", null, parent)).style.width = (n * 100 / max) + "%";
+}
+function detailLink(id, text, parent) {
+  node("a", null, text, parent).href = "detail.html?id=" + id;
+}
+// The best name of an aircraft: the hex only if nothing else is known.
+function aircraftName(p) { return p.registration || p.callsign || p.hex.toUpperCase(); }
+
+function records() {
+  var root = $("records");
+  root.textContent = "";
+  function item(title, value, note) {
+    var box = node("div", "record", null, root);
+    node("span", null, title, box);
+    node("b", null, value, box);
+    return node("span", null, note, box);
+  }
+  var busy = data.busiest, long = data.dur_max;
+  if (busy) {
+    item(t("stats.busiest"), tn("stats.count", busy.count, { n: I18N.num(busy.count) }),
+      dayTime(busy.ts) + "–" + I18N.hourMinute(busy.ts + 3600000));
+  } else item(t("stats.busiest"), "–", "");
+  item(t("stats.night"), I18N.num(data.night), data.total.passes ? t("stats.of_all", { share: percent(data.night) }) : "");
+  item(t("stats.duration"), data.dur_median_s == null ? "–" : minutes(data.dur_median_s),
+    data.dur_median_s == null ? "" : t("stats.duration_note"));
+  var note = item(t("stats.longest"), long ? minutes(long.s) : "–", "");
+  if (long) {
+    note.textContent = aircraftName(long.pass) + " · " + dayTime(long.pass.first_ts) + " · ";
+    detailLink(long.pass.id, t("common.details"), note);
+  }
+}
+
+var LISTS = ["lowest", "nearest", "missions", "emergency", "new"], list = "lowest", tabs = {};
+LISTS.forEach(function(key) {
+  var b = tabs[key] = node("button", null, t("stats.list." + key), $("tabs"));
+  b.type = "button";
+  b.onclick = function() {
+    list = key;
+    notable();
+  };
+});
+
+function notable() {
+  // Without older passes nobody is seen for the first time.
+  tabs["new"].hidden = data.new == null;
+  var key = list === "new" && data.new == null ? "lowest" : list;
+  LISTS.forEach(function(k) {
+    tabs[k].className = k === key ? "primary" : "";
+    tabs[k].setAttribute("aria-pressed", String(k === key));
+  });
+  var root = $("passes"), passes = data.lists[key], missions = key === "missions";
+  root.textContent = "";
+  if (!passes.length) {
+    node("p", "mut", t("stats.list_empty"), root);
+    return;
+  }
+  var table = node("table", null, null, root), head = node("tr", null, null, node("thead", null, null, table));
+  var columns = [t("search.col.time"), t("search.callsign"), t("search.registration"), t("search.type"), t("detail.operator")];
+  if (missions) columns.push(t("search.mission"));
+  columns.forEach(function(c) { node("th", null, c, head); });
+  node("th", "num", t("search.col.min_alt", { unit: U.sym("alt") }), head);
+  node("th", "num", t("search.col.min_dist", { unit: U.sym("dist") }), head);
+  node("th", null, null, head);
+  var body = node("tbody", null, null, table);
+  passes.forEach(function(p) {
+    var tr = node("tr", null, null, body);
+    node("td", null, dayTime(p.first_ts), tr);
+    node("td", null, p.callsign || (p.registration ? "–" : p.hex.toUpperCase()), tr);
+    node("td", null, p.registration || "–", tr);
+    cut(p.type_desc || p.type_code, node("td", null, null, tr));
+    cut(p.operator, node("td", null, null, tr));
+    if (missions) {
+      var cell = node("td", null, null, tr), badge = einsatzNode(p.einsatz, p.einsatz_grund);
+      if (badge) cell.appendChild(badge);
+      else cell.textContent = "–";
+    }
+    node("td", "num", U.num("alt", p.min_height_m), tr);
+    node("td", "num", U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), tr);
+    detailLink(p.id, t("common.details"), node("td", null, null, tr));
   });
 }
 
-fetch("/api/stats?days=" + DAYS).then(function(r) {
-  if (!r.ok) return r.text().then(function(body) { throw new Error(r.status === 503 ? t("stats.db_unreachable") : (body.trim() || t("common.error_code", {code:r.status}))); });
-  return r.json();
-}).then(function(s) {
-  var tiles = document.getElementById("tiles");
-  [[s.total, tn("stats.tile.passes", s.days)], [I18N.short(s.total / s.days), t("stats.tile.per_day")], [s.with_alarm, t("stats.tile.with_alarm")], [s.emergency, t("stats.tile.emergency")],
-   [s.einsatz_mil + s.einsatz_gov, t("stats.tile.missions"), t("stats.tile.missions_split", {mil:s.einsatz_mil, gov:s.einsatz_gov})]].forEach(function(tile) {
-    var d = document.createElement("div"); d.className = "tile"; var b = document.createElement("b"); b.textContent = String(tile[0]); var sp = document.createElement("span"); sp.textContent = tile[1]; d.appendChild(b); d.appendChild(sp);
-    if (tile[2]) { var sm = document.createElement("small"); sm.textContent = tile[2]; d.appendChild(sm); }
-    tiles.appendChild(d);
+function ranking(id, entries) {
+  var root = $(id);
+  root.textContent = "";
+  if (!entries.length) node("p", "mut", t("chart.no_data"), root);
+  entries.forEach(function(e) {
+    var row = node("div", "row", null, root);
+    cut(e.name, row);
+    bar(e.count, entries[0].count, row);
+    node("span", "num", I18N.num(e.count), row);
+    node("span", "share", percent(e.count), row);
   });
-  bars(document.getElementById("day"), s.per_day.map(function(d) { return d.count; }),
-    s.per_day.map(function(d) { return dayFmt.format(day(d.date)); }), 5, s.per_day.map(function(d) { return dateFmt.format(day(d.date)); }));
-  var hrs = []; for (var h = 0; h < 24; h++) hrs.push(String(h));
-  bars(document.getElementById("hour"), s.per_hour, hrs, 1, hrs.map(function(h) { return t("stats.hour_range", {h:h}); }));
-  var tb = document.querySelector("#low tbody");
-  if (!s.lowest.length) { var tr = document.createElement("tr"); td(tr, t("stats.no_passes"), "mut"); tb.appendChild(tr); }
-  s.lowest.forEach(function(p) {
-    var tr = document.createElement("tr");
-    td(tr, I18N.dateTime(p.first_ts)); td(tr, p.callsign || "–"); td(tr, p.hex.toUpperCase());
-    td(tr, U.num("alt", p.min_height_m), "num"); td(tr, U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), "num");
-    var c = document.createElement("td"), a = document.createElement("a"); a.href = "detail.html?id=" + p.id; a.textContent = t("common.details"); c.appendChild(a); tr.appendChild(c);
-    tb.appendChild(tr);
+}
+
+function regulars() {
+  var root = $("regulars"), entries = data.regulars;
+  root.textContent = "";
+  if (!entries.length) {
+    node("p", "mut", t("chart.no_data"), root);
+    return;
+  }
+  var table = node("table", null, null, root), columns = node("colgroup", null, null, table);
+  ["11%", "17%", "19%", "21%", "18%", "6%", "8%"].forEach(function(w) { node("col", null, null, columns).style.width = w; });
+  var body = node("tbody", null, null, table);
+  entries.forEach(function(r) {
+    var tr = node("tr", null, null, body);
+    cut(r.registration || r.hex.toUpperCase(), node("td", null, null, tr));
+    cut(r.type, node("td", null, null, tr));
+    cut(r.operator, node("td", null, null, tr));
+    cut(t("stats.last_seen", { time: dayTime(r.last_ts) }), node("td", "mut", null, tr));
+    bar(r.count, entries[0].count, node("td", null, null, tr));
+    node("td", "num", I18N.num(r.count), tr);
+    node("td", "num share", percent(r.count), tr);
   });
-  [["types", s.top_types], ["ops", s.top_operators]].forEach(function(x) {
-    var body = document.querySelector("#" + x[0] + " tbody");
-    if (!x[1].length) { var tr = document.createElement("tr"); td(tr, t("stats.no_data"), "mut"); body.appendChild(tr); }
-    x[1].forEach(function(n) { var tr = document.createElement("tr"); td(tr, n.name); td(tr, String(n.count), "num"); body.appendChild(tr); });
+}
+
+function render() {
+  var none = !data.first;
+  $("period").textContent = none ? "" : periodText();
+  $("empty").textContent = none ? t("stats.no_passes") : data.total.passes ? "" : t("stats.no_passes_range");
+  $("empty").hidden = !$("empty").textContent;
+  $("body").hidden = none;
+  if (none) return;
+  draw(); // after showing, the charts need their width
+  times();
+  histogram(altPlot, "alt", data.alt, 1, false);
+  histogram(distPlot, "dist", data.dist, 0.001, true);
+  records();
+  notable();
+  ranking("types", data.top_types);
+  ranking("operators", data.top_operators);
+  regulars();
+}
+
+// While another range is computed, nothing of the previous one stays visible.
+function clear() {
+  data = null;
+  shown = "";
+  big.hide();
+  [hourPlot, heatPlot, altPlot, distPlot].forEach(function(p) { p.hide(); });
+  $("body").hidden = $("empty").hidden = true;
+  $("period").textContent = "";
+}
+
+function load() {
+  var id = ++request, name = range;
+  loaded = Date.now();
+  pending = true;
+  if (name !== shown) clear();
+  $("loading").hidden = !!data;
+  fetch(I18N.url("/api/stats?range=" + name)).then(function(r) {
+    if (!r.ok) return r.text().then(function(body) {
+      throw new Error(r.status === 503 ? t("stats.db_unreachable") : (body.trim() || t("common.error_code", { code: r.status })));
+    });
+    return r.json();
+  }, function() { throw new Error(t("common.unreachable")); }).then(function(reply) {
+    if (id !== request) return; // another range has been chosen meanwhile
+    pending = false;
+    $("loading").hidden = true;
+    $("err").textContent = "";
+    data = reply;
+    shown = name;
+    render();
+  }).catch(function(e) {
+    if (id !== request) return;
+    pending = false;
+    $("loading").hidden = true;
+    $("err").textContent = e.message;
   });
-  document.getElementById("note").hidden = s.top_types.length > 0 || s.top_operators.length > 0;
-  document.getElementById("body").hidden = false;
-}).catch(function(e) { document.getElementById("err").textContent = e.message; });
+}
+
+var buttons = RANGES.map(function(name) {
+  var b = node("button", null, t("reception.range." + name), $("ranges"));
+  b.type = "button";
+  b.onclick = function() {
+    range = name;
+    try { localStorage.setItem(STORE, name); } catch (e) {}
+    $("err").textContent = "";
+    mark();
+    load();
+  };
+  return b;
+});
+function mark() {
+  buttons.forEach(function(b, i) {
+    b.className = RANGES[i] === range ? "primary" : "";
+    b.setAttribute("aria-pressed", String(RANGES[i] === range));
+  });
+}
+
+// Updated only while the page can be seen; after a failure again after a minute.
+function due() {
+  if (document.hidden || pending) return;
+  var every = $("err").textContent ? 60000 : TTL[range];
+  if (Date.now() - loaded >= every - 1000) load();
+}
+document.addEventListener("visibilitychange", due);
+setInterval(due, 5000);
+mark();
+load();
 });
 </script>
 </body>

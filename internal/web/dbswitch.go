@@ -141,6 +141,7 @@ func (s *Server) dbSwitch(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnprocessableEntity, s.msg(r, err))
 		return
 	}
+	s.statsCache.clear()
 	writeJSON(w, map[string]interface{}{"ok": true, "path": p, "mode": req.Mode})
 }
 

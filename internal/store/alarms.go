@@ -30,6 +30,10 @@ type AlarmRec struct {
 	Status     string
 	Attempt    int
 	Error      string
+
+	// The aircraft when the rule fired. Einsatz is the mission code of einsatz.Classify.
+	Callsign, Registration string
+	Einsatz, EinsatzGrund  string
 }
 
 // AddAlarm queues an alarm log entry for the next Flush; the zone pass is looked up then.
@@ -69,9 +73,11 @@ func insertAlarm(tx *sql.Tx, a AlarmRec) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO alarms(pass_id, rule_name, ts, recipients, status, error, aircraft, hex, attempt, trigger_ts)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`, passID, a.Rule, a.TS.UnixMilli(), join(a.Recipients), a.Status, ns(a.Error),
-		ns(a.Aircraft), ns(a.Hex), a.Attempt, ms(a.Trigger)); err != nil {
+	// einsatz is stored even if empty: NULL marks rows from before schema 7.
+	if _, err := tx.Exec(`INSERT INTO alarms(pass_id, rule_name, ts, recipients, status, error, aircraft, hex, attempt, trigger_ts,
+		callsign, registration, einsatz, einsatz_grund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		passID, a.Rule, a.TS.UnixMilli(), join(a.Recipients), a.Status, ns(a.Error), ns(a.Aircraft), ns(a.Hex), a.Attempt,
+		ms(a.Trigger), ns(a.Callsign), ns(a.Registration), a.Einsatz, a.EinsatzGrund); err != nil {
 		return err
 	}
 	if passID != nil && (a.Status == "sent" || a.Status == "gesendet") { // "gesendet": older logs
@@ -83,6 +89,8 @@ func insertAlarm(tx *sql.Tx, a AlarmRec) error {
 }
 
 // ListAlarms returns the newest limit alarm entries from the database, newest first.
+// Callsign, registration and mission that an alarm does not have come from its zone pass;
+// an empty mission stays empty, only rows from before schema 7 take the one of the pass.
 // It needs an open database; it never opens one itself.
 func (w *Writer) ListAlarms(limit int) ([]AlarmRec, error) {
 	w.flushIfPending()
@@ -92,8 +100,12 @@ func (w *Writer) ListAlarms(limit int) ([]AlarmRec, error) {
 	if db == nil {
 		return nil, ErrNoDB
 	}
-	rows, err := db.SQL.Query(`SELECT id, pass_id, COALESCE(rule_name,''), COALESCE(aircraft,''), COALESCE(hex,''), ts, trigger_ts,
-		COALESCE(recipients,''), COALESCE(status,''), COALESCE(attempt,0), COALESCE(error,'') FROM alarms ORDER BY ts DESC, id DESC LIMIT ?`, limit)
+	rows, err := db.SQL.Query(`SELECT a.id, a.pass_id, COALESCE(a.rule_name,''), COALESCE(a.aircraft,''), COALESCE(a.hex,''), a.ts, a.trigger_ts,
+		COALESCE(a.recipients,''), COALESCE(a.status,''), COALESCE(a.attempt,0), COALESCE(a.error,''),
+		COALESCE(NULLIF(a.callsign,''), p.callsign, ''), COALESCE(NULLIF(a.registration,''), p.registration, ''),
+		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz ELSE a.einsatz END, ''),
+		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz_grund ELSE a.einsatz_grund END, '')
+		FROM alarms a LEFT JOIN passes p ON p.id = a.pass_id ORDER BY a.ts DESC, a.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +120,8 @@ func scanAlarms(rows *sql.Rows) ([]AlarmRec, error) {
 		var pid, trig sql.NullInt64
 		var ts int64
 		var rcpt string
-		if err := rows.Scan(&a.ID, &pid, &a.Rule, &a.Aircraft, &a.Hex, &ts, &trig, &rcpt, &a.Status, &a.Attempt, &a.Error); err != nil {
+		if err := rows.Scan(&a.ID, &pid, &a.Rule, &a.Aircraft, &a.Hex, &ts, &trig, &rcpt, &a.Status, &a.Attempt, &a.Error,
+			&a.Callsign, &a.Registration, &a.Einsatz, &a.EinsatzGrund); err != nil {
 			return nil, err
 		}
 		if pid.Valid {

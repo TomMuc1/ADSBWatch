@@ -12,9 +12,10 @@
 <script src="i18n.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
+<script src="einsatz.js"></script>
 <style>
   main { padding:14px; }
-  table { border-collapse:collapse; width:100%; min-width:720px; }
+  table { border-collapse:collapse; width:100%; min-width:860px; }
   th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { background:var(--hd); position:sticky; top:0; }
   td.ok { color:var(--ok); } td.bad { color:var(--bad); } td.warn { color:var(--warn); }
@@ -26,7 +27,7 @@
 <main class="t12">
 <div class="panel"><h2 data-i18n="alarms.title">Alert log</h2><div class="pb" style="overflow-x:auto">
 <p id="empty" hidden data-i18n="alarms.empty">No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.</p>
-<table id="t" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.aircraft">Aircraft</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th><th data-i18n="detail.overflight">Overflight</th></tr></thead><tbody></tbody></table>
+<table id="t" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.callsign">Callsign</th><th data-i18n="alarms.col.registration">Registration</th><th data-i18n="alarms.col.mission">Mission</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th><th data-i18n="detail.overflight">Overflight</th></tr></thead><tbody></tbody></table>
 <p id="err" style="color:var(--bad)"></p>
 </div></div>
 </main>
@@ -41,7 +42,12 @@ function load() {
       var tr = document.createElement("tr");
       cell(tr, I18N.dateTime(Date.parse(e.time)));
       cell(tr, I18N.alarmRule(e.rule));
-      cell(tr, e.aircraft + (e.hex ? " (" + e.hex.toUpperCase() + ")" : ""));
+      // The hex code only stands in when neither is known; system entries have no aircraft.
+      cell(tr, e.callsign || (!e.registration && e.hex ? e.hex.toUpperCase() : "–"));
+      cell(tr, e.registration || "–");
+      var mc = document.createElement("td"), mn = einsatzNode(e.einsatz, e.einsatz_grund);
+      if (mn) mc.appendChild(mn); else mc.textContent = "–";
+      tr.appendChild(mc);
       cell(tr, (e.recipients || []).join(", "));
       var st = I18N.alarmStatus(e.status);
       cell(tr, st.text, st.cls);

@@ -29,6 +29,7 @@ func metaVersion(d *DB) string {
 func TestMigrationV4ToV5AddsEinsatz(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v4.db")
 	d, _ := Open(p)
+	undoV7(t, d)
 	d.SQL.Exec(`DROP INDEX passes_einsatz`)
 	d.SQL.Exec(`ALTER TABLE passes DROP COLUMN einsatz`)
 	d.SQL.Exec(`ALTER TABLE passes DROP COLUMN einsatz_grund`)

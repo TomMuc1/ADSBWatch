@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/config"
+	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/geo"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
@@ -28,6 +29,11 @@ type Entry struct {
 	Status     string    `json:"status"`            // one of the Status* codes (older entries: German words)
 	Attempt    int       `json:"attempt,omitempty"` // 1-based, only for sent/error/gave_up
 	Error      string    `json:"error,omitempty"`
+	// The aircraft when the rule fired; empty if unknown and for digest and system entries.
+	Callsign     string `json:"callsign,omitempty"`
+	Registration string `json:"registration,omitempty"`
+	Einsatz      string `json:"einsatz,omitempty"` // code of einsatz.Classify
+	EinsatzGrund string `json:"einsatz_grund,omitempty"`
 }
 
 // Rule values of entries that do not belong to an alert rule; the pages translate them.
@@ -69,6 +75,9 @@ type Engine struct {
 	// BaseURL returns the address for the detail link in the mail; it is called for every
 	// mail. nil or "" means no link.
 	BaseURL func() string
+	// Lookup returns what is known about an aircraft (empty strings if nothing). It must
+	// not block, so a registration that is not known yet stays missing in the mail. nil = none.
+	Lookup func(hex string) (reg, typ, operator, flags string)
 	// Send delivers one mail; nil means mailer.Send (injectable for tests).
 	Send func(s mailer.Settings, to []string, subject, body string) error
 	// Log receives protocol entries; may be called from several goroutines.
@@ -249,7 +258,8 @@ func (e *Engine) windowCount(now time.Time) int {
 
 func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) {
 	info := e.info(cfg, r, t, now, lat, lon)
-	ent := Entry{Time: now, Trigger: now, Rule: r.Name, Aircraft: info.Name(), Hex: t.Hex, Recipients: cfg.Mail.Recipients}
+	ent := Entry{Time: now, Trigger: now, Rule: r.Name, Aircraft: info.callsignOrHex(), Hex: t.Hex, Recipients: cfg.Mail.Recipients,
+		Callsign: info.Callsign, Registration: info.Reg, Einsatz: info.Einsatz, EinsatzGrund: info.EinsatzGrund}
 	if len(cfg.Mail.Recipients) == 0 {
 		ent.Status = StatusNoRecipient
 		e.log(ent)
@@ -285,6 +295,16 @@ func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
 
 func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) Info {
 	i := Info{RuleName: r.Name, Time: now, Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk}
+	// The same input as for the live list (web.aircraftDTOs).
+	ei := einsatz.Input{Hex: t.Hex, Callsign: t.Flight, Category: t.Category}
+	if t.Squawk != "" {
+		ei.Squawks = []string{t.Squawk}
+	}
+	if e.Lookup != nil {
+		i.Reg, i.Type, i.Operator, ei.Flags = e.Lookup(t.Hex)
+		ei.Registration, ei.Operator = i.Reg, i.Operator
+	}
+	i.Einsatz, i.EinsatzGrund = einsatz.Classify(ei)
 	if e.BaseURL != nil {
 		i.BaseURL = e.BaseURL()
 	}

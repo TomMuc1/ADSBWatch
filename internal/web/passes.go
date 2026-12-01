@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -367,31 +368,55 @@ func writeGPX(w http.ResponseWriter, p store.Pass, track []store.Position) {
 	w.Write([]byte(b.String()))
 }
 
-// stats serves GET /api/stats?days=30.
+// errStatsNoDB marks a computation that failed because the database could not be opened.
+var errStatsNoDB = errors.New("database unreachable")
+
+// stats serves GET /api/stats?range=30d (and ?units= like the pages) from the cache; a hit
+// does not touch the database.
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	days := 30
-	if v := r.URL.Query().Get("days"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 366 {
-			http.Error(w, "days: 1 to 366", http.StatusBadRequest)
-			return
+	rng := r.URL.Query().Get("range")
+	if rng == "" {
+		rng = store.Range30d
+	}
+	if !store.ValidRange(rng) {
+		http.Error(w, "range: 24h, 7d, 30d, 90d, 1y or max", http.StatusBadRequest)
+		return
+	}
+	if s.DB == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+		return
+	}
+	path := ""
+	if s.Config != nil {
+		path = s.Config.DBPath()
+	}
+	system, now := s.units(r), s.now()
+	e := s.statsCache.get(path, statsKey{rng, system}, now, func() (store.Stats, bool, error) {
+		db, err := s.DB()
+		if err != nil {
+			return store.Stats{}, false, errStatsNoDB
 		}
-		days = n
+		st, err := db.Stats(now, berlin, rng, system)
+		// Right after a change of the path the old database may still be the open one.
+		return st, path == "" || db.Path == path, err
+	})
+	select {
+	case <-e.done:
+	case <-r.Context().Done():
+		return // the computation goes on, for the next request
 	}
-	db := s.openDB(w, r)
-	if db == nil {
-		return
+	switch {
+	case e.err == errStatsNoDB:
+		s.httpError(w, r, http.StatusServiceUnavailable, "err.db.unreachable")
+	case e.err != nil:
+		s.dbFail(w, r, e.err)
+	default:
+		writeJSON(w, e.reply)
 	}
-	st, err := db.Stats(s.now(), berlin, days)
-	if err != nil {
-		s.dbFail(w, r, err)
-		return
-	}
-	writeJSON(w, st)
 }
 
 // dbFile is one database file on the status page. Bytes is nil if the file does not exist.

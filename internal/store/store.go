@@ -64,6 +64,14 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);`,
 	// v6: reception values. res is the length of a record in seconds, ts its start; data
 	// is the encoding of metrics.Values.
 	`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID;`,
+	// v7: what was known about the aircraft when the alarm fired (einsatz is NULL only in
+	// older rows); the index by hex and time serves "first seen" in the statistics
+	`ALTER TABLE alarms ADD COLUMN callsign TEXT;
+ALTER TABLE alarms ADD COLUMN registration TEXT;
+ALTER TABLE alarms ADD COLUMN einsatz TEXT;
+ALTER TABLE alarms ADD COLUMN einsatz_grund TEXT;
+DROP INDEX passes_hex;
+CREATE INDEX passes_hex_ts ON passes(hex, first_ts);`,
 }
 
 // SchemaVersion is the schema version this build creates and expects.

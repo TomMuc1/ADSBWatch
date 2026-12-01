@@ -182,7 +182,7 @@ func cmdServe(args []string) error {
 					return "", err
 				}
 				return filepath.Base(info.Archive), nil
-			}, AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr) }, Version: version, Started: time.Now(),
+			}, AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
 			InZone: func() int { return int(inZone.Load()) },
 			DBStatus: func() web.DBStatusDTO {
 				st := wr.Status()
@@ -215,10 +215,15 @@ func cmdServe(args []string) error {
 		}
 		return fmt.Sprintf("http://%s:%d", host, *port)
 	}
+	eng.Lookup = func(hex string) (string, string, string, string) {
+		in := ac.Get(hex)
+		return in.Registration, in.TypeCode, in.Operator, in.MissionFlags()
+	}
 	eng.Log = func(e alarm.Entry) {
 		proto.Add(e)
 		wr.AddAlarm(store.AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time, Trigger: e.Trigger,
-			Recipients: e.Recipients, Status: e.Status, Attempt: e.Attempt, Error: e.Error})
+			Recipients: e.Recipients, Status: e.Status, Attempt: e.Attempt, Error: e.Error,
+			Callsign: e.Callsign, Registration: e.Registration, Einsatz: e.Einsatz, EinsatzGrund: e.EinsatzGrund})
 		log.Printf("Alarm [%s] %s (%s): %s %s", e.Rule, e.Aircraft, strings.Join(e.Recipients, ","), e.Status, i18n.Unpack(i18n.Default, e.Error))
 	}
 	tickDone := make(chan struct{})
@@ -413,7 +418,7 @@ func applyReference(ac *acdb.Lookup, refs *reflist.Manager, loaded bool) int {
 }
 
 // listAlarms reads the alarm log from the database as protocol entries.
-func listAlarms(wr *store.Writer) ([]alarm.Entry, error) {
+func listAlarms(wr *store.Writer, peek func(hex string) acdb.Info) ([]alarm.Entry, error) {
 	recs, err := wr.ListAlarms(1000)
 	if err != nil {
 		return nil, err
@@ -421,9 +426,23 @@ func listAlarms(wr *store.Writer) ([]alarm.Entry, error) {
 	out := make([]alarm.Entry, len(recs))
 	for i, r := range recs {
 		out[i] = alarm.Entry{Time: r.TS, Trigger: r.Trigger, PassID: r.PassID, Rule: r.Rule, Aircraft: r.Aircraft, Hex: r.Hex,
-			Recipients: r.Recipients, Status: r.Status, Attempt: r.Attempt, Error: r.Error}
+			Recipients: r.Recipients, Status: r.Status, Attempt: r.Attempt, Error: r.Error,
+			Callsign: r.Callsign, Registration: r.Registration, Einsatz: r.Einsatz, EinsatzGrund: r.EinsatzGrund}
+		completeAlarm(&out[i], peek)
 	}
 	return out, nil
+}
+
+// completeAlarm fills, for display only, what neither the alarm nor its zone pass has: the
+// registration from the aircraft database, the callsign from the aircraft column of older
+// entries (which holds the hex code if there was no callsign).
+func completeAlarm(e *alarm.Entry, peek func(hex string) acdb.Info) {
+	if e.Registration == "" && e.Hex != "" {
+		e.Registration = peek(e.Hex).Registration
+	}
+	if e.Callsign == "" && e.Aircraft != "-" && !strings.EqualFold(e.Aircraft, e.Hex) {
+		e.Callsign = e.Aircraft
+	}
 }
 
 // nextMS converts a time to UTC milliseconds (0 for the zero time).

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/units"
 )
@@ -18,15 +19,18 @@ type Info struct {
 	Time      time.Time
 	Callsign  string
 	Hex       string
-	Reg, Type string   // registration / aircraft type, if known
-	HeightM   *float64 // flight altitude in m (as sent by the transponder)
-	AltFt     *float64 // same altitude in ft
-	DistKm    *float64
-	Bearing   *float64 // degrees from house
-	SpeedKmh  *float64
-	ClimbMs   *float64 // m/s, negative = descending
-	Squawk    string
-	BaseURL   string // e.g. http://192.168.1.10:8090
+	Reg, Type string // registration / aircraft type, if known
+	Operator  string
+	// Mission classification (einsatz.Classify): code and reason codes, empty if none.
+	Einsatz, EinsatzGrund string
+	HeightM               *float64 // flight altitude in m (as sent by the transponder)
+	AltFt                 *float64 // same altitude in ft
+	DistKm                *float64
+	Bearing               *float64 // degrees from house
+	SpeedKmh              *float64
+	ClimbMs               *float64 // m/s, negative = descending
+	Squawk                string
+	BaseURL               string // e.g. http://192.168.1.10:8090
 }
 
 // Compass returns the 16-point compass name for a bearing in degrees in the given language.
@@ -39,12 +43,33 @@ func Compass(lang string, deg float64) string {
 	return names[int(math.Floor(d/22.5+0.5))%16]
 }
 
-// Name is the callsign or, if missing, the hex code.
+// Name is "callsign / registration", otherwise whichever of the two is known, otherwise
+// the hex code. If both are the same apart from hyphens and case, it is the registration.
 func (i Info) Name() string {
+	plain := func(s string) string { return strings.ReplaceAll(s, "-", "") }
+	switch {
+	case i.Callsign != "" && i.Reg != "":
+		if strings.EqualFold(plain(i.Callsign), plain(i.Reg)) {
+			return i.Reg
+		}
+		return i.Callsign + " / " + i.Reg
+	case i.Reg != "":
+		return i.Reg
+	}
+	return i.callsignOrHex()
+}
+
+func (i Info) callsignOrHex() string {
 	if i.Callsign != "" {
 		return i.Callsign
 	}
 	return strings.ToUpper(i.Hex)
+}
+
+// missionKeys maps the codes of einsatz.Classify to their texts.
+var missionKeys = map[string]string{
+	einsatz.Mil: "mission.mil", einsatz.MilMaybe: "mission.mil_maybe",
+	einsatz.Gov: "mission.gov", einsatz.GovMaybe: "mission.gov_maybe",
 }
 
 func berlin() *time.Location {
@@ -65,7 +90,7 @@ func value(lang, system, kind string, v float64) string {
 	return units.Format(system, kind, v, i18n.T(lang, "fmt.decimal"))
 }
 
-// Subject: ADS-B alert: <callsign/hex> – <altitude>, <distance>
+// Subject: ADS-B alert: <name> – <altitude>, <distance>
 func Subject(lang, system string, i Info) string {
 	h, d := "? "+units.Sym(system, "alt"), "? "+units.Sym(system, "dist")
 	if i.HeightM != nil {
@@ -91,10 +116,17 @@ func Body(lang, system string, i Info) string {
 	line(i18n.T(lang, "mail.rule"), i.RuleName)
 	line(i18n.T(lang, "mail.time"), stamp(lang, i.Time)+" "+i.Time.In(berlin()).Format("MST"))
 	line(i18n.T(lang, "mail.callsign"), orUnknown(i.Callsign))
-	line(i18n.T(lang, "mail.hex"), strings.ToUpper(i.Hex))
-	if i.Reg != "" || i.Type != "" {
-		line(i18n.T(lang, "mail.reg_type"), strings.TrimSpace(i.Reg+" "+i.Type))
+	line(i18n.T(lang, "mail.registration"), orUnknown(i.Reg))
+	if i.Type != "" {
+		line(i18n.T(lang, "mail.type"), i.Type)
 	}
+	if i.Operator != "" {
+		line(i18n.T(lang, "mail.operator"), i.Operator)
+	}
+	if k := missionKeys[i.Einsatz]; k != "" {
+		line(i18n.T(lang, "mail.mission"), i18n.T(lang, k))
+	}
+	line(i18n.T(lang, "mail.hex"), strings.ToUpper(i.Hex))
 	alt := ""
 	if i.HeightM != nil {
 		ft := *i.HeightM / 0.3048

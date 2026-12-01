@@ -265,13 +265,29 @@ the track as GPX or CSV.</li>
 
 <h3 id="pages-statistics">Statistics</h3>
 <figure><img src="manual/stats.png" alt="Statistics page"></figure>
-<p>For the last 30 days: totals, overflights per day and per hour of the day, the lowest overflights and the most
-frequent types and operators. Type and operator are only known with aircraft data from the receiver or from an
-aircraft list.</p>
+<p>Choose a period from <b>24 h</b> to <b>Max</b>; the browser remembers it. If your data reach back far enough, the
+numbers are compared with the period of the same length just before.</p>
+<ul>
+<li><b>Overview:</b> four tiles for overflights, different aircraft (with those seen for the first time), missions and
+alerts. Click a tile to see its course in the large chart below, with the fewest, the average and the most. With one
+point per day (except for <b>7 days</b>), a second line shows the 7-day average; different aircraft have none.</li>
+<li><b>When do they fly?</b> The average by time of day, and by weekday and time (the stronger the colour, the more).
+Not shown for <b>24 h</b>.</li>
+<li><b>How low and how close?</b> How the lowest altitude and the closest distance of the overflights are spread. The
+median is the middle value: half of them were below it.</li>
+<li><b>Highlights</b> (busiest hour, night flights from 22:00 to 06:00, typical and longest time in the zone) and
+<b>Notable overflights</b>: lowest, closest, missions, emergencies and aircraft seen for the first time.</li>
+<li><b>Who flies?</b> The most frequent aircraft types and operators, and the regulars. Type and operator are only
+known with aircraft data from the receiver or from an aircraft list.</li>
+</ul>
+<p>Long periods can take a while on a small Pi. ADSBWatch therefore keeps the result for some time: up to one minute
+for <b>24 h</b> and <b>7 days</b>, ten minutes for <b>30 days</b> and <b>3 months</b>, one hour for <b>1 year</b> and
+<b>Max</b>. The top line shows when it was computed.</p>
 
 <h3 id="pages-alerts">Alerts</h3>
-<p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, aircraft,
-recipients, status, attempt and error. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
+<p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, callsign,
+registration, mission, recipients, status, attempt and error. If neither callsign nor registration is known, the hex
+code is shown instead. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
 mails per hour was reached.</p>
 
 <h3 class="page" id="pages-reception">Reception</h3>
@@ -401,8 +417,10 @@ minute and is reachable again. <span class="def">Default: on</span></td></tr>
 </tbody></table>
 
 <h3 id="settings-mail-alert-mails">Mail (alert mails)</h3>
-<p>Mails are plain text in the chosen language and units. An alert mail contains the aircraft data, distance and
-direction, and a link to the overflight in your network.</p>
+<p>Mails are plain text in the chosen language and units. An alert mail contains callsign, registration and, if known,
+type, operator and mission, along with altitude, distance, direction and a link to the overflight in your network.
+The subject names the aircraft by callsign and registration. If the registration is not known yet when the alert
+fires, the mail is sent without it.</p>
 <table class="fields"><tbody>
 <tr data-field="mail.preset"><td>Preset</td><td>web.de, GMX or Custom server. For web.de and GMX the next three fields are filled in and locked. <span class="def">Default: web.de</span></td></tr>
 <tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:

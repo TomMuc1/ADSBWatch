@@ -94,6 +94,8 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .chart .line { fill:none; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; }
 .chart .fill { opacity:.14; }
 .chart .band { opacity:.22; }
+.chart circle.peak { stroke:var(--bg); stroke-width:1.5; }
+.chart text.peak { fill:var(--fg); }
 .chart .ref { stroke:var(--mut); stroke-width:1.5; stroke-dasharray:4 4; }
 .chart .cursor line { stroke:var(--mut); stroke-width:1; }
 .chart .cursor circle { stroke:var(--bg); stroke-width:1.5; }

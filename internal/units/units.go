@@ -51,6 +51,9 @@ func lookup(system, kind string) unit {
 // Sym returns the unit symbol of a kind; an unknown system counts as metric.
 func Sym(system, kind string) string { return lookup(system, kind).sym }
 
+// Size returns the size of one unit of a kind in the metric base unit (see systems).
+func Size(system, kind string) float64 { return lookup(system, kind).size }
+
 // Format converts the metric value v and returns it with its unit; decimal is the
 // decimal separator.
 func Format(system, kind string, v float64, decimal string) string {

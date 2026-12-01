@@ -513,7 +513,7 @@ map.on("click", function(e) {
 });
 function labelFor(a) {
   var h = a.ground ? t("map.ground") : (a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "");
-  return (a.flight || a.hex) + (h ? " " + h : "");
+  return (a.flight || a.reg || a.hex) + (h ? " " + h : "");
 }
 function makeMarker(a) {
   var m = L.marker([a.lat, a.lon], { icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ac"><svg viewBox="0 0 32 32"></svg><span class="lbl"></span></div>' }), keyboard:false });
@@ -614,7 +614,7 @@ function showInfo() {
   if (!a) { box.style.display = "none"; if (selected) selected = null; return; }
   box.textContent = "";
   var x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; x.onclick = function() { selectAc(null); };
-  var h = document.createElement("h2"); h.textContent = (a.flight || "–") + " · " + a.hex;
+  var h = document.createElement("h2"); h.textContent = (a.flight || "–") + " · " + (a.reg || a.hex);
   box.appendChild(x); box.appendChild(h);
   var rows = [
     [t("map.info.registration"), a.reg || "–"], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],

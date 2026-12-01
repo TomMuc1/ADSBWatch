@@ -48,5 +48,6 @@ func (s *Server) dbRotate(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, code, map[string]interface{}{"ok": false, "error": s.msg(r, err)})
 		return
 	}
+	s.statsCache.clear() // the new database has the same path
 	writeJSON(w, map[string]interface{}{"ok": true, "archive": name})
 }

@@ -277,7 +277,9 @@ func (d *DB) PassTrack(id int64) ([]Position, error) {
 // PassAlarms returns the alarm log entries of a pass, oldest first.
 func (d *DB) PassAlarms(id int64) ([]AlarmRec, error) {
 	rows, err := d.SQL.Query(`SELECT id, pass_id, COALESCE(rule_name,''), COALESCE(aircraft,''), COALESCE(hex,''), ts, trigger_ts,
-		COALESCE(recipients,''), COALESCE(status,''), COALESCE(attempt,0), COALESCE(error,'') FROM alarms WHERE pass_id = ? ORDER BY ts, id`, id)
+		COALESCE(recipients,''), COALESCE(status,''), COALESCE(attempt,0), COALESCE(error,''),
+		COALESCE(callsign,''), COALESCE(registration,''), COALESCE(einsatz,''), COALESCE(einsatz_grund,'')
+		FROM alarms WHERE pass_id = ? ORDER BY ts, id`, id)
 	if err != nil {
 		return nil, err
 	}

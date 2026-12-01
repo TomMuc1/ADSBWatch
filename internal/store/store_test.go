@@ -136,9 +136,24 @@ func TestCheckWritable(t *testing.T) {
 	}
 }
 
+// undoV7 turns a current database back into one of schema 6, for the tests that go back further.
+func undoV7(t *testing.T, d *DB) {
+	t.Helper()
+	for _, q := range []string{
+		`ALTER TABLE alarms DROP COLUMN callsign`, `ALTER TABLE alarms DROP COLUMN registration`,
+		`ALTER TABLE alarms DROP COLUMN einsatz`, `ALTER TABLE alarms DROP COLUMN einsatz_grund`,
+		`DROP INDEX passes_hex_ts`, `CREATE INDEX passes_hex ON passes(hex)`,
+	} {
+		if _, err := d.SQL.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+}
+
 func TestMigrationV3ToV4AddsSources(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v3.db")
 	d, _ := Open(p)
+	undoV7(t, d)
 	for _, q := range []string{`DROP INDEX passes_einsatz`, `ALTER TABLE passes DROP COLUMN einsatz`,
 		`ALTER TABLE passes DROP COLUMN einsatz_grund`, `DROP TABLE meta`, `ALTER TABLE passes DROP COLUMN sources`, `DROP TABLE metrics`} {
 		if _, err := d.SQL.Exec(q); err != nil {
