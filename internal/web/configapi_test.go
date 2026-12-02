@@ -150,35 +150,6 @@ func postDBCheck(s *Server, body, ctype string) *httptest.ResponseRecorder {
 	return w
 }
 
-func TestDBCheck(t *testing.T) {
-	s := cfgServer(t)
-	var got struct {
-		OK    bool   `json:"ok"`
-		Path  string `json:"path"`
-		Error string `json:"error"`
-	}
-	// empty path = default location, which is writable
-	w := postDBCheck(s, `{"path":""}`, "application/json")
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.OK || !strings.HasSuffix(got.Path, "adsbwatch.db") {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	// folder that does not exist (drive not mounted)
-	w = postDBCheck(s, `{"path":"/Volumes/GibtEsNicht/x.db"}`, "application/json")
-	got.OK = true
-	json.Unmarshal(w.Body.Bytes(), &got)
-	if got.OK || !strings.Contains(got.Error, "does not exist") {
-		t.Fatalf("%s", w.Body)
-	}
-	if w := postDBCheck(s, `{"path":""}`, "text/plain"); w.Code != 415 {
-		t.Fatalf("content type %d", w.Code)
-	}
-	if w := postDBCheck(s, `{`, "application/json"); w.Code != 400 {
-		t.Fatalf("bad json %d", w.Code)
-	}
-}
-
-// Errors shown in the UI follow the language: ?lang= of the request, then ?lang= of
-// the page (Referer), then the configured language.
 func TestErrorLanguage(t *testing.T) {
 	s := cfgServer(t)
 	try := func(target, referer string) string {

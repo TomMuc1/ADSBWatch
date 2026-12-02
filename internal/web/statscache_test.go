@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 )
 
@@ -161,25 +162,18 @@ func TestStatsCacheClear(t *testing.T) {
 	if *calls != 1 {
 		t.Fatalf("hit: %d calls", *calls)
 	}
-	s.DBRotate = func() (string, error) { return "", errors.New("no") }
-	postBody(s, "/api/db/rotate", `{}`)
+	m := reflist.NewManager(reflist.Options{Dir: t.TempDir})
+	t.Cleanup(m.Close)
+	s.RefList = m
+	s.ClearDB = func() error { return errors.New("no") }
+	postBody(s, "/api/db/clear", `{}`)
 	if askStats(t, s, "range=30d"); *calls != 1 {
-		t.Errorf("failed archiving clears nothing: %d calls", *calls)
+		t.Errorf("a failed clear drops nothing: %d calls", *calls)
 	}
-	s.DBRotate = func() (string, error) { return "a.zip", nil }
-	postBody(s, "/api/db/rotate", `{}`)
+	s.ClearDB = func() error { return nil }
+	postBody(s, "/api/db/clear", `{}`)
 	if askStats(t, s, "range=30d"); *calls != 2 {
-		t.Errorf("after archiving: %d calls", *calls)
-	}
-	// To another database and back: nothing old is served.
-	before := s.Config.DBPath()
-	for _, p := range []string{filepath.Join(t.TempDir(), "other.db"), before} {
-		if w := postBody(s, "/api/db/switch", `{"path":"`+p+`","mode":"new"}`); w.Code != 200 {
-			t.Fatalf("switch: %d %s", w.Code, w.Body)
-		}
-	}
-	if askStats(t, s, "range=30d"); *calls != 3 {
-		t.Errorf("after switching twice: %d calls", *calls)
+		t.Errorf("after clearing: %d calls", *calls)
 	}
 	// The path changed in another way.
 	c := s.Config.Get()
@@ -187,7 +181,7 @@ func TestStatsCacheClear(t *testing.T) {
 	if err := s.Config.Update(c); err != nil {
 		t.Fatal(err)
 	}
-	if askStats(t, s, "range=30d"); *calls != 4 {
+	if askStats(t, s, "range=30d"); *calls != 3 {
 		t.Errorf("other path: %d calls", *calls)
 	}
 }

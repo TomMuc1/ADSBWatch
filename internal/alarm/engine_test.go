@@ -440,3 +440,32 @@ func TestGlobMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestMailsOffLogsOnly(t *testing.T) {
+	r := newRig(t, rule("Low"))
+	c := r.store.Get()
+	if !c.Mail.Send {
+		t.Fatal("sending must be on by default")
+	}
+	c.Mail.Send = false
+	c.Mail.MaxPerHour = 1
+	c.Alarm.SystemAlarms = true
+	if err := r.store.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(r.plane("abc001", 0.01, 500), r.plane("abc002", 0.01, 500))
+	r.e.SystemTick(false, r.now.Add(-time.Hour), "", r.now)
+	r.e.DBTick(true, r.now.Add(-time.Hour), "", r.now)
+	r.e.wg.Wait()
+	if len(r.mails) != 0 || len(r.e.suppressed) != 0 {
+		t.Fatalf("mails %v, suppressed %d", r.mails, len(r.e.suppressed))
+	}
+	if len(r.log) != 4 {
+		t.Fatalf("log entries: %+v", r.log)
+	}
+	for _, en := range r.log {
+		if en.Status != StatusMailOff {
+			t.Errorf("status %q", en.Status)
+		}
+	}
+}

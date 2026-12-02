@@ -25,7 +25,8 @@ const (
 	longestRef  = "24h" // ref7 is for this range and shorter ones
 	refDays     = 7     // days the reference line is made of
 	lastMaxAge  = 3 * time.Minute
-	refRes      = int64(300) // resolution of the reference values, s
+	recentAge   = 5 * time.Minute // a value this young is still delivered
+	refRes      = int64(300)      // resolution of the reference values, s
 	minuteRes   = int64(60)
 	hourRes     = int64(3600)
 	millisInDay = int64(24 * 60 * 60 * 1000)
@@ -117,6 +118,7 @@ type metricsDTO struct {
 	StepS  int64                 `json:"step_s"`
 	Series map[string]*seriesDTO `json:"series"`
 	Last   map[string]*float64   `json:"last"`
+	Recent map[string]bool       `json:"recent"` // keys with a value in the last 5 minutes
 	Ref    *seriesDTO            `json:"ref,omitempty"`
 	DBOK   bool                  `json:"db_ok"`
 }
@@ -179,12 +181,13 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 		if err != nil {
 			return nil, err
 		}
-		first = now
-		if found {
-			first = time.UnixMilli(ts)
-		}
-		if !first.After(now.AddDate(-weeksFrom, 0, 0)) {
-			step = weekStep
+		// At least as wide as "1y", further back if there are older values.
+		first = metricsRanges["1y"].firstShown(now)
+		if oldest := time.UnixMilli(ts); found && oldest.Before(first) {
+			first = oldest
+			if !oldest.After(now.AddDate(-weeksFrom, 0, 0)) {
+				step = weekStep
+			}
 		}
 	}
 	starts := stepStarts(first, now, step)
@@ -225,6 +228,9 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 	for _, k := range keys {
 		out.Last[k.String()] = jsonValue(last[k].Avg)
 	}
+	if out.Recent, err = s.recent(keys, now); err != nil {
+		return nil, err
+	}
 	if ref >= 0 {
 		if out.Ref, err = s.reference(ref, starts, to); err != nil {
 			return nil, err
@@ -243,6 +249,20 @@ func (s *Server) lastMinute(now time.Time) (metrics.Values, error) {
 		}
 	})
 	return best, err
+}
+
+// recent returns the keys which had a value in one of the minutes of the last
+// 5 minutes, whatever the range shown.
+func (s *Server) recent(keys []metrics.Key, now time.Time) (map[string]bool, error) {
+	out := map[string]bool{}
+	_, err := s.Metrics.ReadMetrics(minuteRes, now.Add(-recentAge).UnixMilli(), now.UnixMilli(), func(_ int64, v *metrics.Values) {
+		for _, k := range keys {
+			if v[k].OK() {
+				out[k.String()] = true
+			}
+		}
+	})
+	return out, err
 }
 
 // reference returns for every step the values of key at the same time on the last

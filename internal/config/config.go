@@ -89,7 +89,7 @@ func Default() Config {
 		Database: Database{RetentionMonths: 0},
 		Reflist:  Reflist{URL: DefaultReflistURL},
 		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
-		Mail:     Mail{Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
+		Mail:     Mail{Send: true, Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
 	}
 }
 

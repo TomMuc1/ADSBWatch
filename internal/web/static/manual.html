@@ -166,7 +166,7 @@
 <li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
 <li><span class="n">2</span><div><a class="t" href="#maintain">Update, uninstall, backup</a></div></li>
 <li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-reception">Reception</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
-<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-home">Home</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-database">Database</a></li><li><a href="#settings-aircraft-database">Aircraft database</a></li><li><a href="#settings-web">Web</a></li></ol></div></li>
+<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-web-interface">Web interface</a></li></ol></div></li>
 </ol>
 </nav>
 
@@ -192,9 +192,9 @@ its port to the internet.</div>
 
 <h3 id="install-first-steps">First steps</h3>
 <p>Open <b>Settings</b> (chapter 4), choose language and units, check the <a href="#settings-receiver">receiver
-address</a>, set your <a href="#settings-home">home</a> and the <a href="#settings-storage-zone">storage zone</a>, and
+address</a>, set your <a href="#settings-location">location</a> and the <a href="#settings-storage-zone">storage zone</a>, and
 <b>Save</b>. Mail and alert rules are only needed for e-mail alerts. With readsb, registration and aircraft type appear
-only if readsb runs with an aircraft database, or if you load an <a href="#settings-aircraft-database">aircraft
+only if readsb runs with an aircraft database, or if you load an <a href="#settings-aircraft-list">aircraft
 list</a>.</p>
 
 <div class="chapter"><span class="n">2</span><h2 id="maintain">Update, uninstall, backup</h2></div>
@@ -204,18 +204,20 @@ data are kept. The installer also puts this manual into <code>~/ADSBWatch/MANUAL
 <tr><td>Uninstall</td><td><code>sudo bash install.sh --uninstall</code> in the installer folder. Settings, database and
 logs are kept.</td></tr>
 <tr><td>Delete everything</td><td><code>sudo bash install.sh --purge</code> keeps only <code>~/ADSBWatch</code>; it asks first.</td></tr>
+<tr><td>Back up the data</td><td><b>Settings</b> → <a href="#settings-databases">Databases</a> → <span class="btn">Download
+backup</span> saves all databases in one ZIP file on your computer; <span class="btn">Restore from backup …</span> puts
+them back. The settings are not in it.</td></tr>
 <tr><td>Back up the settings</td><td>Copy <code>~/ADSBWatch/config.json</code>, for example with
 <code>scp &lt;user&gt;@&lt;pi-ip&gt;:ADSBWatch/config.json .</code> It holds your mail password in plain text: do not
 share it or put it into Git or cloud folders.</td></tr>
-<tr><td>Restore</td><td>Copy <code>config.json</code> back to <code>~/ADSBWatch/</code>, then run
+<tr><td>Restore the settings</td><td>Copy <code>config.json</code> back to <code>~/ADSBWatch/</code>, then run
 <code>sudo bash install.sh</code> in the installer folder.</td></tr>
-<tr><td>Data</td><td>The databases can be downloaded on the Settings page. ADSBWatch writes to disk once an hour and
-when the service stops, so a power failure may lose up to one hour of data. <code>README.txt</code> in the package
-explains logs and how to keep the database on a USB stick or SSD.</td></tr>
+<tr><td>Writing to disk</td><td>ADSBWatch writes to disk once an hour and when the service stops, so a power failure may
+lose up to one hour of data. <code>README.txt</code> in the package explains where to find the logs.</td></tr>
 </tbody></table>
 
 <div class="chapter"><span class="n">3</span><h2 id="pages">The pages</h2></div>
-<p>The links at the top lead to all pages; ☀/☾ switches between a light and a dark interface. All pictures show
+<p>The links at the top lead to all pages, <b>ADSBWatch</b> leads back to the Live page; ☀/☾ switches between a light and a dark interface. All pictures show
 simulated data.</p>
 
 <h3 id="pages-live">Live</h3>
@@ -232,9 +234,9 @@ simulated data.</p>
 <span class="num" style="left:66%;top:2.8%">9</span>
 </figure>
 <ol class="legend">
-<li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Storage zone</b> (zoom to it), <b>Set home</b> (then click your
-house and confirm), light or dark map, <b>Labels</b> (off, selected, all), distance <b>Rings</b>.</span></li>
-<li><span class="num">2</span><span>Your home and the storage zone (blue).</span></li>
+<li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Storage zone</b> (zoom to it), <b>Set location</b> (then click your
+location and confirm), light or dark map, <b>Labels</b> (off, selected, all), distance <b>Rings</b>.</span></li>
+<li><span class="num">2</span><span>Your location (red crosshair) and the storage zone (blue).</span></li>
 <li><span class="num">3</span><span>The zone of an alert rule (red).</span></li>
 <li><span class="num">4</span><span>The selected aircraft with its track since first reception (up to 4 hours), coloured
 by altitude.</span></li>
@@ -244,7 +246,9 @@ or position older than 15 s; red = emergency. Click to fold.</span></li>
 <li><span class="num">7</span><span>State of receiver and database.</span></li>
 <li><span class="num">8</span><span>The aircraft list (below the map on narrow screens). Click a header to sort;
 <b>Columns</b> chooses and orders them, <b>Filter</b> limits to the storage zone or one alert rule, radius and
-altitude, <b>?</b> explains the colours. Orange background = inside an alert zone.</span></li>
+altitude, <b>?</b> explains the colours. Orange background = inside an alert zone. Here and on the other pages a click
+on a registration opens planespotters.net, on a callsign FlightAware (on a hex code shown instead of both, ADS-B
+Exchange), in a new tab; nothing is sent there before the click.</span></li>
 <li><span class="num">9</span><span>Shows or hides the list; drag the divider to change its width. These choices are
 remembered in each browser.</span></li>
 </ol>
@@ -288,7 +292,7 @@ for <b>24 h</b> and <b>7 days</b>, ten minutes for <b>30 days</b> and <b>3 month
 <p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, callsign,
 registration, mission, recipients, status, attempt and error. If neither callsign nor registration is known, the hex
 code is shown instead. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
-mails per hour was reached.</p>
+mails per hour was reached, <b>Mails off</b> that <a href="#settings-mail-alert-mails">Send mails</a> is switched off.</p>
 
 <h3 class="page" id="pages-reception">Reception</h3>
 <p>Shows how well your receiver is doing over time. Choose a period from <b>1 h</b> to <b>Max</b>; the browser
@@ -315,7 +319,9 @@ about 5 to 10 % of the messages stay that strong, the receiver is being overdriv
 (ADSBWatch does not change it).</td></tr>
 <tr><td>Messages per aircraft</td><td>Messages per second divided by the number of aircraft.</td></tr>
 </tbody></table>
-<p>Charts for which the receiver does not deliver data are hidden. Several need its <code>stats.json</code>.</p>
+<p>Charts for which the receiver has not delivered data in the last 5 minutes are hidden in every period; they come
+back with their history as soon as data arrives again. Several need its <code>stats.json</code>. While the receiver is
+off (no messages at all in the last 5 minutes), nothing is hidden.</p>
 <h4>Receiver device</h4>
 <p>These charts describe the computer that receives the aircraft data, which need not be the one ADSBWatch runs on.
 <b>Temperature</b> and <b>CPU load (whole device)</b> are only available from PiAware, which provides them in its
@@ -330,7 +336,7 @@ the detected decoder, the last error and the clock offset; the state of the data
 space; and under <b>Recent system events</b> what the service has done and what went wrong.</p>
 <p><b>Database files</b> shows the folder and the size of each file: <code>adsbwatch.db</code> holds the overflights,
 <code>aircraft.db</code> the aircraft data (with the number of aircraft and how many are unknown) and
-<code>reference.db</code> your <a href="#settings-aircraft-database">aircraft list</a> (when it was loaded and how many
+<code>reference.db</code> your <a href="#settings-aircraft-list">aircraft list</a> (when it was loaded and how many
 entries it has).</p>
 <figure><img src="manual/status-pi.png" alt="Card of the Raspberry Pi that runs ADSBWatch"></figure>
 <p><b>This Raspberry Pi (ADSBWatch)</b> always describes the computer ADSBWatch runs on, even if the receiver is
@@ -373,13 +379,13 @@ receiver. <b>Detected</b> below shows the kind of receiver, or “–” while i
 </section>
 
 <section class="keep">
-<h3 id="settings-home">Home</h3>
-<p>The centre of the storage zone and of all alert zones; distances and directions are measured from it. Without it
+<h3 id="settings-location">Location</h3>
+<p>The position of your receiving station: the centre of the storage zone and of all alert zones; distances and directions are measured from it. Without it
 there is no storage zone and no alert for aircraft.</p>
 <table class="fields"><tbody>
-<tr data-field="house.lat house.lon"><td>Latitude / Longitude (°)</td><td>−90 to 90 and −180 to 180; south and west are negative. Give both, or click <b>Set home</b> on the Live
-page and then your house. <span class="def">Default: empty</span></td></tr>
-<tr data-field="house.elevation_m"><td>Elevation of your home</td><td>Height above sea level, −500 to 9000 m. It is only stored; no calculation uses it yet. <span class="def">Default: empty, optional</span></td></tr>
+<tr data-field="house.lat house.lon"><td>Latitude / Longitude (°)</td><td>−90 to 90 and −180 to 180; south and west are negative. Give both, or click <b>Set location</b> on the Live
+page and then the map. <span class="def">Default: empty</span></td></tr>
+<tr data-field="house.elevation_m"><td>Elevation of the location</td><td>Height above sea level, −500 to 9000 m. It is only stored; no calculation uses it yet. <span class="def">Default: empty, optional</span></td></tr>
 </tbody></table>
 </section>
 
@@ -389,13 +395,13 @@ page and then your house. <span class="def">Default: empty</span></td></tr>
 last reception (at most 4 hours before it entered). A flight ends after 5 minutes without reception. Aircraft that
 never enter the zone are not stored.</p>
 <table class="fields"><tbody>
-<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your home: 0.1 to 200 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 200 km. <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 </tbody></table>
 </section>
 
 <h3 id="settings-alert-rules">Alert rules</h3>
-<p>Each rule has its own zone around your home. You get one mail when a matching aircraft enters it; the next mail for
+<p>Each rule has its own zone around your location. You get one mail when a matching aircraft enters it; the next mail for
 the same aircraft and rule comes only after it has left the zone and the lockout time has passed. Only airborne
 aircraft with a current position and altitude are checked. All filled-in filters must match; empty ones match all.</p>
 <table class="fields"><tbody>
@@ -404,7 +410,7 @@ active, off or not saved yet.</td></tr>
 <tr data-field="rule.name"><td>Name</td><td>Required and unique; it appears in the mail and in the alert log. <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.enabled"><td>active</td><td>Only active rules send mails. <span class="def">Default: on</span></td></tr>
 <tr data-field="rule.delete"><td><span class="btn">Delete</span></td><td>Removes the rule when you save.</td></tr>
-<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your home: 0.1 to 400 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 400 km. <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="rule.height_from_m rule.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder. “From” must be lower than “to”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 <tr data-field="rule.lockout_min"><td>Lockout (min)</td><td>Minimum time between two mails of this rule for the same aircraft: 0 to 1440. <span class="def">Default: 30</span></td></tr>
 <tr data-field="rule.category"><td>Category</td><td>One category as sent by the transponder: a letter A to D and a digit 0 to 7, for example A7 (helicopter). <span class="def">Default: empty</span></td></tr>
@@ -422,6 +428,7 @@ type, operator and mission, along with altitude, distance, direction and a link 
 The subject names the aircraft by callsign and registration. If the registration is not known yet when the alert
 fires, the mail is sent without it.</p>
 <table class="fields"><tbody>
+<tr data-field="mail.send"><td>Send mails</td><td>Off: no alert, summary or system mail is sent; alerts are still recorded in the alert log as “Mails off”. The test mail still works. <span class="def">Default: on</span></td></tr>
 <tr data-field="mail.preset"><td>Preset</td><td>web.de, GMX or Custom server. For web.de and GMX the next three fields are filled in and locked. <span class="def">Default: web.de</span></td></tr>
 <tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:
 usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in your own network. Certificates are checked. <span class="def">Default: smtp.web.de / 587 / STARTTLS</span></td></tr>
@@ -436,27 +443,25 @@ usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in yo
 web.de and GMX, first enable external access (POP3/IMAP) in your mailbox settings.</td></tr>
 </tbody></table>
 
-<h3 id="settings-database">Database</h3>
-<p>All overflights, tracks and alerts are stored in one SQLite file.</p>
-<table class="fields"><tbody>
-<tr data-field="database.path"><td>Path of the database file</td><td>The full path of the file; empty means <code>adsbwatch.db</code> in the settings folder. On the Pi, use
-<code>~/ADSBWatch</code> (written out in full) or a permanently mounted drive under <code>/mnt</code>; see
-<code>README.txt</code>. When you save a new path, you choose: <b>Take existing data along (copy)</b>, <b>Start from
-scratch</b> or, if there is already an ADSBWatch database, <b>Use existing database</b>. The old file stays unchanged; no
-restart is needed. <span class="def">Default: set by the installer; new installation <code>/home/<wbr>&lt;user&gt;/<wbr>ADSBWatch/<wbr>adsbwatch.db</code></span></td></tr>
-<tr data-field="dbcheck"><td><span class="btn">Check path</span></td><td>Tests whether ADSBWatch can write there, without saving. Below it, the page suggests folders and mounted drives;
-click one to enter its path.</td></tr>
-<tr data-field="dbdl"><td>Archive the overflight database: Download</td><td>Size and number of overflights of the current database, with a download. The list below offers each archive
-for download.</td></tr>
-<tr data-field="rotate"><td><span class="btn">Start new database …</span></td><td>After a question, acts at once: packs the current database as <code>adsbwatch-YYYYMMDD-HHMM.zip</code> in the
-same folder and starts an empty one. Search and statistics then show only new data; the aircraft database stays. To look
-at an archive, unpack it and enter it as the path with <b>Use existing database</b>.</td></tr>
-<tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>
-</tbody></table>
-
-<h3 id="settings-aircraft-database">Aircraft database</h3>
+<h3 id="settings-databases">Databases</h3>
 <div class="side">
 <div>
+<p>ADSBWatch keeps its data in three SQLite files in one folder, which the box shows. Its buttons act at once, without
+<b>Save</b>; deleting and replacing ask first and offer <b>Download backup first</b>. The folder cannot be changed on this page.
+Archive and backup files made by versions before 1.6.0 stay in it, but are no longer shown. The third part of the box,
+the <a href="#settings-aircraft-list">aircraft list</a>, is described below.</p>
+</div>
+<figure><img src="manual/settings-databases.png" alt="Databases box on the Settings page"><figcaption>The Databases box, with an invented aircraft list loaded</figcaption></figure>
+</div>
+<table class="fields"><tbody>
+<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases. Store it on your computer.</td></tr>
+<tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases; the current data is lost. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
+<tr data-field="ovclear"><td>Overflights: <span class="btn">Clear …</span></td><td>Deletes all overflights, tracks, alert log entries and the history of the measurements.</td></tr>
+<tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>
+<tr data-field="acclear"><td>Aircraft: <span class="btn">Clear …</span></td><td>Deletes what is stored about each aircraft (<code>aircraft.db</code>: type, description, country). Aircraft are added again when they are received.</td></tr>
+</tbody></table>
+
+<h3 id="settings-aircraft-list">Aircraft list</h3>
 <p>Receivers do not send everything; PiAware often has no registration. You can load your own <b>aircraft list</b> to
 fill such gaps. ADSBWatch does not include any aircraft list data.</p>
 <ul>
@@ -464,24 +469,18 @@ fill such gaps. ADSBWatch does not include any aircraft list data.</p>
 mission of all stored overflights is checked again.</li>
 <li>No automatic update: load the list again for a newer one.</li>
 <li>Only a complete import counts; if it fails, the previous list stays.</li>
-<li>A large list can take a while on a small Pi; the buttons stay locked until it is done. It needs at least 1 GB of
-free space.</li>
+<li>A large list can take a while on a small Pi; loading, restoring and all <span class="btn">Clear …</span> buttons
+stay locked until it is done. It needs at least 1 GB of free space.</li>
 </ul>
-</div>
-<figure><img src="manual/settings-aircraft.png" alt="Aircraft database box with a loaded list"><figcaption>With an invented list loaded</figcaption></figure>
-</div>
 <table class="fields"><tbody>
 <tr data-field="rlurl"><td>Address of the aircraft list (CSV, may be gzip)</td><td>An <code>http</code> or <code>https</code> address. The field holds a suggestion; you can enter any other.</td></tr>
 <tr data-field="rlload"><td><span class="btn">Load</span></td><td>Downloads and imports the list at once and remembers the address. The Pi needs internet access for an address
 on the internet.</td></tr>
 <tr data-field="rlfile"><td>or from a file</td><td>Choose a file on your computer; the import starts at once. The line below shows the progress, then date,
 source, number of aircraft and skipped lines, or the error.</td></tr>
-<tr data-field="rlremove"><td><span class="btn">Remove</span></td><td>After a question: deletes the list and all data it added to stored aircraft, as if it had never been loaded.
-Data from the receiver stays.</td></tr>
-<tr data-field="rldl"><td>Download (aircraft list)</td><td>The stored list as <code>adsbwatch-aircraft-YYYY-MM-DD.csv.gz</code>, with a header line; it can be loaded again.</td></tr>
+<tr data-field="rlclear"><td>Aircraft list: <span class="btn">Clear …</span></td><td>Deletes the list and all data it added to stored aircraft, as if it had never been loaded.
+Data from the receiver and the address stay.</td></tr>
 </tbody></table>
-<p class="after">If you change the database path, the list moves along; a list already in the new folder is used
-instead and never overwritten.</p>
 
 <h4>What the file must look like</h4>
 <ul>
@@ -528,14 +527,9 @@ F00201,XX-CAA,Demo Air Force,Airbus A400M Atlas,A400,yes,no</pre>
 <tr><td>Not enough free space</td><td>Free at least 1 GB.</td></tr>
 </tbody></table>
 
-<p><b>Stored aircraft:</b> what ADSBWatch knows about each aircraft it has seen (type, description, country), in
-<code>aircraft.db</code> next to the overflight database; kept when you start a new database.</p>
-<table class="fields"><tbody>
-<tr data-field="acdl acbackup"><td>Download / <span class="btn">Back up</span></td><td><b>Download</b> gets <code>aircraft.db</code>; <b>Back up</b> puts a ZIP copy into the same folder at once, offered for download under <b>Backups</b>.</td></tr>
-</tbody></table>
-
 <section class="keep">
-<h3 id="settings-web">Web</h3>
+<h3 id="settings-web-interface">Web interface</h3>
+<p>Port under which this web interface is reached in your home network. It is not reachable from the internet.</p>
 <table class="fields"><tbody>
 <tr data-field="web.port"><td>Port</td><td>1024 to 65535. Applies after <code>sudo systemctl restart adsbwatchd</code> on the Pi; then use the new port in the
 address. <span class="def">Default: 8090</span></td></tr>

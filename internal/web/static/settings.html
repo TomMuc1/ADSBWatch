@@ -34,22 +34,20 @@
   #msg ul { margin:4px 0 0; padding-left:18px; }
   button.primary[type=submit] { transition:opacity .15s; }
   button.primary[type=submit]:disabled { opacity:.4; cursor:default; filter:none; }
-  #vols button { padding:2px 10px; margin:2px 6px 2px 0; } #vols button[disabled] { opacity:.5; cursor:default; }
   .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
-  #rlstatus { margin:12px 0 4px; overflow-wrap:anywhere; }
-  #acinfo { overflow-wrap:anywhere; }
-  #rlerr { margin:4px 0; color:var(--bad); overflow-wrap:anywhere; }
-  #rldl { margin-left:10px; } #rldl[hidden] { display:none; }
+  .dbtop { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0; }
+  .dbs { overflow-wrap:anywhere; } .dbs p { margin:6px 0; }
+  .dbs .hd { justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; }
+  .dbs .hd .dot { margin:0; } .dbs .hd small { margin:0; font-weight:400; } .dbs .hd .size { font-weight:400; }
   #ov { position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.45); z-index:10; display:flex; align-items:center; justify-content:center; padding:14px; }
   #ov[hidden] { display:none; }
   #dlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:520px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
-  #dlg h3 { margin:0 0 8px; font-size:16px; } #dlg p { margin:6px 0; word-break:break-all; }
-  #dlg label.opt { display:flex; gap:8px; align-items:flex-start; margin:8px 0; } #dlg label.opt input { width:auto; margin-top:3px; } #dlg label.opt small { margin:0; }
-  #dlg .btns { display:flex; gap:10px; justify-content:flex-end; margin-top:12px; }
+  #dlg h3 { margin:0 0 8px; font-size:16px; } #dlg p { margin:6px 0; }
+  #dlg .btns { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:12px; } #dlgbackup { margin-right:auto; }
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><span data-i18n="nav.settings">Settings</span></header>
+<header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><span data-i18n="nav.settings">Settings</span></header>
 <main class="t12">
 <div class="panel"><div class="pb" id="manualhint"></div></div>
 <div id="msg"></div>
@@ -69,14 +67,14 @@
   </div>
   <small data-i18n="settings.receiver_hint">Address and interval apply immediately.</small>
 </div></fieldset>
-<fieldset class="panel"><div class="ph" data-i18n="settings.home">Home</div><div class="pb">
+<fieldset class="panel"><div class="ph" data-i18n="settings.home">Location</div><div class="pb">
   <div class="row">
     <div><label for="house.lat" data-i18n="settings.lat">Latitude (°)</label><input id="house.lat" data-t="numnull" inputmode="decimal"></div>
     <div><label for="house.lon" data-i18n="settings.lon">Longitude (°)</label><input id="house.lon" data-t="numnull" inputmode="decimal"></div>
   </div>
-  <label for="house.elevation_m" data-i18n="settings.elevation" data-i18n-unit="alt">Elevation of your home (m above sea level, optional)</label>
+  <label for="house.elevation_m" data-i18n="settings.elevation" data-i18n-unit="alt">Elevation of the location (m above sea level, optional)</label>
   <input id="house.elevation_m" data-t="numnull" data-kind="alt" inputmode="decimal" style="max-width:140px">
-  <small data-i18n="settings.home_hint">You can also set the position by clicking the map (“Set home” on the start page).</small>
+  <small data-i18n="settings.home_hint">You can also set the position by clicking the map (“Set location” on the start page).</small>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.zone">Storage zone</div><div class="pb">
   <div class="row">
@@ -90,9 +88,10 @@
   <div id="rules"></div>
   <button type="button" id="addrule" data-i18n="settings.rules.add">+ Add rule</button>
   <small data-i18n="settings.rules.hint">For each aircraft and rule there is one mail per overflight: another one only after the aircraft has left the zone and the lockout time has passed. Altitude = as sent by the transponder. Empty filters apply to all aircraft. Category e.g. A7 = helicopter; callsign pattern with * (e.g. DLH*); hex codes separated by commas.</small>
-  <div class="chk"><input type="checkbox" id="alarm.system_alarms"><label for="alarm.system_alarms" style="margin:0" data-i18n="settings.rules.system_alarms">Send system alerts (receiver offline / back online)</label></div>
+  <div class="chk"><input type="checkbox" id="alarm.system_alarms"><label for="alarm.system_alarms" style="margin:0" data-i18n="settings.rules.system_alarms">Send system alerts</label></div>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.mail">Mail (alert mails)</div><div class="pb">
+  <div class="chk"><input type="checkbox" id="mail.send"><label for="mail.send" style="margin:0" data-i18n="settings.mail.send">Send mails</label></div>
   <label for="mail.preset" data-i18n="settings.mail.preset">Preset</label>
   <select id="mail.preset" data-t="str"><option value="web.de">web.de</option><option value="gmx">GMX</option><option value="custom" data-i18n="settings.mail.custom">Custom server</option></select>
   <div class="row">
@@ -111,48 +110,46 @@
   <small data-i18n="settings.mail.hint">With web.de/GMX, enable external access under POP3/IMAP in your mailbox settings.</small>
   <p><button type="button" id="mailtest" data-i18n="settings.mail.test">Save and send test mail</button></p>
 </div></fieldset>
-<fieldset class="panel"><div class="ph" data-i18n="settings.db">Database</div><div class="pb">
-  <label for="database.path" data-i18n="settings.db.path">Path of the database file</label><input id="database.path" data-t="str" placeholder="empty = default in the settings folder" data-i18n-placeholder="settings.db.path_default" autocomplete="off">
-  <p><button type="button" id="dbcheck" data-i18n="settings.db.check">Check path</button> <span id="dbcheckres"></span></p>
-  <small data-i18n="settings.db.volumes_hint">Mounted drives (click to enter a suggestion):</small>
-  <div id="vols"><small data-i18n="common.loading">Loading …</small></div>
-  <p style="margin:12px 0 4px"><b data-i18n="settings.archive">Archive the overflight database</b></p>
-  <div><span id="archinfo" data-i18n="common.loading">Loading …</span> · <a id="dbdl" href="/api/download/adsbwatch.db" download data-i18n="settings.download">Download</a></div>
-  <ul id="archlist" style="margin:4px 0 8px;padding-left:18px"></ul>
-  <p><button type="button" id="rotate" data-i18n="settings.archive.new">Start new database …</button> <span id="rotres"></span></p>
-  <small data-i18n="settings.archive.hint">The current overflight database is archived as a ZIP file in the same folder (name adsbwatch-YYYYMMDD-HHMM.zip, opens with a double click), then an empty one starts. Search and statistics then show only new data. The aircraft database stays. To view an archive: unpack it and enter it as the path with “Use existing database”.</small>
-  <label for="database.retention_months" data-i18n="settings.db.retention">Keep tracks (months, 0 = unlimited)</label><input id="database.retention_months" data-t="int" inputmode="numeric" style="max-width:140px">
-  <small data-i18n="settings.db.retention_hint">Overflights themselves are kept without limit. The path can be changed at any time without a restart. When you save a new path, you are asked whether to take the existing data with you; the old file always stays unchanged.</small>
+<fieldset class="panel"><div class="ph" data-i18n="settings.dbs">Databases</div><div class="pb">
+  <div class="dbtop"><button type="button" id="dbdownload" data-i18n="settings.dbs.download">Download backup</button><button type="button" id="dbrestore" disabled data-i18n="settings.dbs.restore">Restore from backup …</button></div>
+  <input type="file" id="dbfile" accept=".zip" hidden>
+  <small><span data-i18n="settings.dbs.backup_hint">Contains all three databases. Store it on your computer.</span> <span id="dbdir"></span></small>
+  <p id="dbres" aria-live="polite" hidden></p>
+  <div class="rule dbs">
+    <div class="hd"><span class="dot" id="ovdot"></span><span data-i18n="settings.dbs.overflights"></span><small id="ovname"></small><span class="sp"></span><span class="size" id="ovsize"></span><button type="button" id="ovclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
+    <p id="ovinfo" data-i18n="common.loading">Loading …</p>
+    <p id="overr" class="bad" role="alert" hidden></p>
+    <label for="database.retention_months" data-i18n="settings.db.retention">Keep tracks (months, 0 = unlimited)</label><input id="database.retention_months" data-t="int" inputmode="numeric" style="max-width:140px">
+  </div>
+  <div class="rule dbs">
+    <div class="hd"><span class="dot" id="acdot"></span><span data-i18n="settings.dbs.aircraft"></span><small id="acname"></small><span class="sp"></span><span class="size" id="acsize"></span><button type="button" id="acclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
+    <p id="acinfo" data-i18n="common.loading">Loading …</p>
+    <p id="acerr" class="bad" role="alert" hidden></p>
+  </div>
+  <div class="rule dbs">
+    <div class="hd"><span class="dot" id="rldot"></span><span data-i18n="settings.dbs.list"></span><small id="rlname"></small><span class="sp"></span><span class="size" id="rlsize"></span><button type="button" id="rlclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
+    <p id="rlstatus" aria-live="polite" data-i18n="common.loading">Loading …</p>
+    <p id="rlerr" class="bad" role="alert" hidden></p>
+    <label for="rlurl" data-i18n="settings.reflist.url">Address of the aircraft list (CSV, may be gzip)</label>
+    <div class="inl"><input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button></div>
+    <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
+    <input type="file" id="rlfile" disabled>
+    <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration.</small>
+  </div>
 </div></fieldset>
-<fieldset class="panel"><div class="ph" data-i18n="settings.acdb">Aircraft database</div><div class="pb">
-  <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration. Data from the receiver always takes priority.</small>
-  <label for="rlurl" data-i18n="settings.reflist.url">Address of the aircraft list (CSV, may be gzip)</label>
-  <div class="inl"><input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button></div>
-  <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
-  <input type="file" id="rlfile" disabled>
-  <p id="rlstatus" aria-live="polite" data-i18n="common.loading">Loading …</p>
-  <p id="rlerr" class="bad" role="alert" hidden></p>
-  <p><button type="button" id="rlremove" disabled data-i18n="settings.reflist.remove">Remove</button> <a id="rldl" href="/api/download/reflist" download data-i18n="settings.download" hidden>Download</a></p>
-  <small data-i18n="settings.reflist.hint">“Load”, choosing a file and “Remove” take effect at once, without “Save”. To update the list, load it again.</small>
-  <p style="margin:16px 0 4px;border-top:1px solid var(--line);padding-top:10px"><b data-i18n="settings.acdb.stored">Stored aircraft</b> (<span id="acpath"></span>)</p>
-  <div><span id="acinfo" data-i18n="common.loading">Loading …</span> · <a id="acdl" href="/api/download/aircraft.db" download data-i18n="settings.download">Download</a></div>
-  <p><button type="button" id="acbackup" data-i18n="settings.acdb.backup">Back up</button> <span id="acbackres"></span></p>
-  <small data-i18n="settings.acdb.backups">Backups</small>
-  <ul id="aclist" style="margin:4px 0 8px;padding-left:18px"></ul>
-  <small data-i18n="settings.acdb.hint">Type, description and country of each aircraft (type from the receiver's database, country from the hex address). Stored as aircraft.db next to the overflight database and kept when you start a new database. “Back up” creates a ZIP file in the same folder.</small>
-</div></fieldset>
-<fieldset class="panel"><div class="ph" data-i18n="settings.web">Web</div><div class="pb">
+<fieldset class="panel"><div class="ph" data-i18n="settings.web">Web interface</div><div class="pb">
   <label for="web.port" data-i18n="settings.web.port">Port</label><input id="web.port" data-t="int" inputmode="numeric" style="max-width:140px">
+  <small data-i18n="settings.web.reach">Port under which this web interface is reached in your home network. It is not reachable from the internet.</small>
   <small data-i18n="settings.web.hint">A change applies only after the service is restarted.</small>
 </div></fieldset>
 <button class="primary" type="submit" data-i18n="common.save">Save</button> <button type="button" id="reload" data-i18n="common.reset">Reset</button>
 </form>
 </main>
-<div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h3 id="dlgt"></h3><div id="dlgb"></div><div class="btns"><button type="button" id="dlgno" data-i18n="common.cancel">Cancel</button><button type="button" id="dlgyes" class="primary" data-i18n="settings.dlg.apply">Apply</button></div></div></div>
+<div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h3 id="dlgt"></h3><div id="dlgb"></div><div class="btns"><button type="button" id="dlgbackup" data-i18n="settings.dbs.backup_first">Download backup first</button><button type="button" id="dlgno" data-i18n="common.cancel">Cancel</button><button type="button" id="dlgyes" class="primary"></button></div></div></div>
 <script>
 "use strict";
 I18N.ready.then(function() {
-var loadedDBPath = "", loadedLang = "", langChanged = false; // language or units: both need a reload
+var loadedLang = "", langChanged = false; // language or units: both need a reload
 var inputs = Array.prototype.slice.call(document.querySelectorAll("input[data-t],select[data-t],textarea[data-t]"));
 function $(id) { return document.getElementById(id); }
 function getPath(o, p) { return p.split(".").reduce(function(x, k) { return x == null ? x : x[k]; }, o); }
@@ -168,30 +165,6 @@ function msg(cls, text, list) {
   var m = $("msg"); m.className = cls; m.textContent = text;
   if (list) { var ul = document.createElement("ul"); list.forEach(function(e) { var li = document.createElement("li"); li.textContent = e; ul.appendChild(li); }); m.appendChild(ul); }
 }
-$("dbcheck").addEventListener("click", function() {
-  var out = $("dbcheckres"); out.textContent = t("settings.db.checking");
-  fetch("/api/db/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: $("database.path").value.trim() }) })
-    .then(function(r) { return r.json(); })
-    .then(function(j) { out.textContent = j.ok ? t("settings.db.writable", {path:j.path}) : "✘ " + j.error; })
-    .catch(function() { out.textContent = "✘ " + t("common.unreachable"); });
-});
-function loadAC() {
-  fetch("/api/acdb").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(a) {
-    var text = t("settings.acdb.count", {total:I18N.num(a.total), unknown:I18N.num(a.unknown)});
-    if (a.last_added_ms) text += ", " + t("settings.acdb.last_added", {time:new Date(a.last_added_ms).toLocaleString(I18N.locale, { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })});
-    if (!a.ok) text += " – " + t("settings.acdb.source_error", {error:a.error});
-    $("acinfo").textContent = text; $("acpath").textContent = a.path;
-    fileList($("aclist"), a.backups || [], "settings.acdb.no_backups");
-  }).catch(function() { $("acinfo").textContent = t("common.unavailable"); });
-}
-$("acbackup").addEventListener("click", function() {
-  var out = $("acbackres"); out.textContent = t("settings.acdb.backing_up");
-  fetch("/api/acdb/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-    .then(function(r) { return r.json(); })
-    .then(function(j) { out.textContent = j.ok ? "✔ " + j.path + " (" + (j.size / 1024).toFixed(0) + " KB)" : "✘ " + j.error; loadAC(); })
-    .catch(function() { out.textContent = "✘ " + t("common.unreachable"); });
-});
-loadAC();
 // The decoder is detected from the data; "–" before the first poll and while offline.
 function loadDetected() {
   function show(source) {
@@ -201,50 +174,6 @@ function loadDetected() {
 }
 loadDetected(); setInterval(loadDetected, 5000);
 function fmtSize(b) { return b >= 1073741824 ? I18N.num(b / 1073741824, 1) + " GB" : b >= 1048576 ? I18N.num(b / 1048576, 1) + " MB" : I18N.num(Math.max(1, Math.round(b / 1024))) + " KB"; }
-// fileList fills ul with "name – size · Download" per file (no link while a file is still packed).
-function fileList(ul, files, noneKey) {
-  ul.textContent = "";
-  files.forEach(function(x) {
-    var li = document.createElement("li");
-    li.textContent = x.name + " – " + fmtSize(x.size_bytes) + (x.packing ? " " + t("settings.archive.packing") : "");
-    if (!x.packing) {
-      var a = document.createElement("a");
-      a.href = "/api/download/" + encodeURIComponent(x.name); a.download = x.name; a.textContent = t("settings.download");
-      li.appendChild(document.createTextNode(" · ")); li.appendChild(a);
-    }
-    ul.appendChild(li);
-  });
-  if (!files.length) { var none = document.createElement("li"), sm = document.createElement("small"); sm.textContent = t(noneKey); none.appendChild(sm); ul.appendChild(none); }
-}
-function passCount(n) { return tn("settings.passes", n, {n:I18N.num(n)}); }
-var archTimer = null, curInfo = null;
-function loadArchives() {
-  return fetch("/api/db/archives").then(function(r) { return r.json(); }).then(function(a) {
-    curInfo = a.current;
-    var c = a.current, text = t("settings.archive.current", {size:fmtSize(c.size_bytes)});
-    if (c.ok) text += ", " + passCount(c.passes) + (c.first_ts ? " " + t("settings.archive.since", {date:I18N.date(c.first_ts)}) : "");
-    $("archinfo").textContent = text + " (" + a.dir + ")";
-    var packing = a.archives.some(function(x) { return x.packing; });
-    fileList($("archlist"), a.archives, "settings.archive.none");
-    $("rotate").disabled = !a.can_rotate;
-    clearTimeout(archTimer); if (packing) archTimer = setTimeout(loadArchives, 3000);
-  }).catch(function() { $("archinfo").textContent = t("common.unavailable"); });
-}
-$("rotate").addEventListener("click", function() {
-  var out = $("rotres"), c = curInfo || {};
-  var now = new Date(), pad = function(n) { return String(n).padStart(2, "0"); };
-  var intro = [t("settings.archive.confirm", { details:fmtSize(c.size_bytes || 0) + (c.ok ? ", " + passCount(c.passes) : ""),
-    file:"adsbwatch-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + ".zip" })];
-  ask(t("settings.archive.title"), intro, [{ mode:"go", label:t("settings.archive.go"), help:t("settings.archive.go_help") }]).then(function(m) {
-    if (!m) return;
-    out.textContent = t("settings.archive.running");
-    return fetch("/api/db/rotate", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-      .then(function(r) { return r.json(); })
-      .then(function(j) { out.textContent = j.ok ? t("settings.archive.done", {name:j.archive}) : "✘ " + j.error; return loadArchives(); })
-      .catch(function() { out.textContent = "✘ " + t("common.unreachable"); });
-  });
-});
-loadArchives();
 // ---- "Each setting is explained in the manual." with a link on the placeholder ----
 (function() {
   var parts = t("settings.manual_hint").split("{manual}"), a = document.createElement("a");
@@ -253,8 +182,48 @@ loadArchives();
   $("manualhint").append(parts[0], a, parts[1] || "");
   I18N.apply($("manualhint")); // keeps ?lang on the link
 })();
-// ---- aircraft list (SPEC 3a): its buttons act at once, independent of "Save" ----
+// ---- databases (SPEC 8) and aircraft list (SPEC 3a): their buttons act at once, independent of "Save" ----
 var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURL = "", rlSeq = 0;
+var dbBusy = false; // a clear or a restore is running
+function getJSON(url) { return fetch(url).then(function(r) { if (!r.ok) throw 0; return r.json(); }); }
+function setText(id, text) { $(id).textContent = text; $(id).hidden = !text; }
+function dot(id, cls) { $(id).className = "dot " + cls; }
+function shortTime(ms) { return new Date(ms).toLocaleString(I18N.locale, { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+// File names, sizes and the folder.
+function loadFiles() {
+  getJSON("/api/system").then(function(s) {
+    var f = s.files;
+    if (!f) return;
+    $("dbdir").textContent = f.dir;
+    [["ov", f.overflights, true], ["ac", f.aircraft, true], ["rl", f.list, f.list.loaded]].forEach(function(x) {
+      $(x[0] + "name").textContent = x[1].name;
+      $(x[0] + "size").textContent = x[2] && x[1].bytes != null ? fmtSize(x[1].bytes) : "";
+    });
+  }).catch(function() {});
+}
+function loadOverflights() {
+  Promise.all([getJSON("/api/db"), getJSON("/api/status")]).then(function(x) {
+    var d = x[0], w = x[1].db, ok = d.ok && (!w || w.ok), text = t("common.unavailable");
+    if (d.ok) {
+      text = tn("settings.passes", d.passes, {n:I18N.num(d.passes)});
+      if (d.first_ts) text += " " + t("settings.dbs.since", {date:I18N.date(d.first_ts)});
+      if (d.written_ms) text += ", " + t("settings.dbs.written", {time:shortTime(d.written_ms)});
+    }
+    $("ovinfo").textContent = text;
+    setText("overr", w && !w.ok ? "✘ " + (w.error || t("status.unreachable")) : "");
+    dot("ovdot", ok ? "ok" : "bad");
+  }).catch(function() { $("ovinfo").textContent = t("common.unavailable"); dot("ovdot", "bad"); });
+}
+function loadAC() {
+  getJSON("/api/acdb").then(function(a) {
+    var text = t("settings.acdb.count", {total:I18N.num(a.total), unknown:I18N.num(a.unknown)});
+    if (a.last_added_ms) text += ", " + t("settings.acdb.last_added", {time:shortTime(a.last_added_ms)});
+    if (!a.ok) text += " – " + t("settings.acdb.source_error", {error:a.error});
+    $("acinfo").textContent = text;
+    dot("acdot", a.ok ? "ok" : "bad");
+  }).catch(function() { $("acinfo").textContent = t("common.unavailable"); dot("acdot", "bad"); });
+}
+function loadDBs() { loadFiles(); loadOverflights(); loadAC(); }
 function fillListURL(u) {
   if ($("rlurl").value === rlShownURL) $("rlurl").value = u; // keep what is being typed
   rlShownURL = u;
@@ -262,34 +231,37 @@ function fillListURL(u) {
 function listStatus(s) {
   var j = s.job, o = s.origin, text;
   if (j.running) {
+    if (!j.phase) return t("common.loading");
     text = t("settings.reflist.phase." + j.phase);
     if (j.total_bytes > 0) text += " " + I18N.num(Math.min(100, Math.floor(j.done_bytes * 100 / j.total_bytes))) + " %";
     else if (j.done_bytes > 0) text += " " + fmtSize(j.done_bytes);
     return text;
   }
-  if (!s.loaded) return t("settings.reflist.none");
+  if (!s.loaded) return t("settings.dbs.not_loaded");
   return t("settings.reflist.loaded", { time:I18N.dateTime(o.time_ms), source:o.source, entries:I18N.num(o.entries),
     skipped:I18N.num(o.skipped), read:I18N.num(o.read) });
 }
+// While a list is imported, nothing else can be cleared or restored (and the other way round).
 function showList() {
-  var s = rlState, busy = rlSending || !s || s.job.running;
+  var s = rlState, busy = dbBusy || rlSending || !s || s.job.running;
   var error = s && !s.job.running ? s.job.error || rlRequestError : "";
   if (s) $("rlstatus").textContent = listStatus(s);
-  $("rlerr").hidden = !error; $("rlerr").textContent = error ? "✘ " + error : "";
+  setText("rlerr", error ? "✘ " + error : "");
+  if (s) dot("rldot", error ? "bad" : s.loaded ? "ok" : "");
   $("rlload").disabled = $("rlfile").disabled = busy;
+  $("dbrestore").disabled = $("ovclear").disabled = $("acclear").disabled = busy;
   // With an error there may be a damaged file, which must be removable too.
-  $("rlremove").disabled = busy || !(s.loaded || s.job.error);
-  $("rldl").hidden = !(s && s.loaded);
+  $("rlclear").disabled = busy || !(s.loaded || s.job.error);
 }
 // loadList fetches the state and asks again every 2 s while a job runs.
 function loadList() {
   var seq = ++rlSeq;
   clearTimeout(rlTimer);
-  return fetch("/api/reflist").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(s) {
+  return getJSON("/api/reflist").then(function(s) {
     if (seq !== rlSeq) return; // a newer request is on its way
     rlState = s;
     var running = s.job.running;
-    if (rlWasRunning && !running) loadAC(); // the stored aircraft have changed
+    if (rlWasRunning && !running) loadDBs(); // the stored aircraft have changed
     rlWasRunning = running;
     showList();
     if (running || rlSending) rlTimer = setTimeout(loadList, 2000);
@@ -299,16 +271,85 @@ function loadList() {
     if (rlWasRunning || rlSending) rlTimer = setTimeout(loadList, 2000);
   });
 }
+function readReply(r) { return r.json().catch(function() { return { error:t("settings.bad_response") }; }); }
 // listAction sends a request that starts a job.
 function listAction(url, options) {
   rlSending = true; rlRequestError = ""; showList();
   var sent = fetch(url, options)
-    .then(function(r) { return r.json().catch(function() { return { error:t("settings.bad_response") }; }); })
+    .then(readReply)
     .then(function(j) { if (!j.ok) rlRequestError = j.error || t("common.unknown_error"); })
     .catch(function() { rlRequestError = t("common.unreachable"); });
   rlTimer = setTimeout(loadList, 500); // progress while a file is still being sent
   return sent.then(function() { rlSending = false; rlWasRunning = true; return loadList(); });
 }
+var EMPTY_JSON = { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" };
+function downloadBackup() {
+  var a = document.createElement("a"); a.href = "/api/backup"; a.download = "";
+  document.body.appendChild(a); a.click(); a.remove();
+}
+$("dbdownload").addEventListener("click", downloadBackup);
+$("dlgbackup").addEventListener("click", downloadBackup); // the question stays open
+// confirmDialog asks before data is deleted or replaced; resolves true or false.
+function confirmDialog(title, text, yesLabel) {
+  return new Promise(function(resolve) {
+    var p = document.createElement("p"), yes = $("dlgyes"), no = $("dlgno");
+    p.textContent = text; $("dlgb").textContent = ""; $("dlgb").appendChild(p);
+    $("dlgt").textContent = title; yes.textContent = yesLabel;
+    function done(v) { $("ov").hidden = true; yes.onclick = no.onclick = $("ov").onkeydown = null; resolve(v); }
+    yes.onclick = function() { done(true); };
+    no.onclick = function() { done(false); };
+    $("ov").onkeydown = function(e) { if (e.key === "Escape") done(false); };
+    $("ov").hidden = false; no.focus();
+  });
+}
+// clearDB empties one of the two databases ADSBWatch fills itself.
+function clearDB(url, errorID, titleKey, textKey) {
+  confirmDialog(t(titleKey), t(textKey), t("common.delete")).then(function(yes) {
+    if (!yes) return;
+    dbBusy = true; showList(); setText(errorID, "");
+    fetch(url, EMPTY_JSON).then(readReply)
+      .then(function(j) { if (!j.ok) setText(errorID, "✘ " + (j.error || t("common.unknown_error"))); })
+      .catch(function() { setText(errorID, "✘ " + t("common.unreachable")); })
+      .then(function() { dbBusy = false; loadDBs(); loadList(); });
+  });
+}
+$("ovclear").addEventListener("click", function() { clearDB("/api/db/clear", "overr", "settings.dbs.clear_overflights_title", "settings.dbs.clear_overflights"); });
+$("acclear").addEventListener("click", function() { clearDB("/api/acdb/clear", "acerr", "settings.dbs.clear_aircraft_title", "settings.dbs.clear_aircraft"); });
+$("rlclear").addEventListener("click", function() {
+  confirmDialog(t("settings.dbs.clear_list_title"), t("settings.dbs.clear_list"), t("common.delete")).then(function(yes) {
+    if (yes) listAction("/api/reflist/remove", EMPTY_JSON);
+  });
+});
+function restoreStatus(cls, text) { var p = $("dbres"); p.className = cls; setText("dbres", text); }
+// XMLHttpRequest, because fetch cannot report the progress of an upload.
+function restore(file) {
+  var x = new XMLHttpRequest();
+  function fail(text) { dbBusy = false; restoreStatus("bad", "✘ " + text); loadDBs(); loadList(); }
+  dbBusy = true; showList();
+  restoreStatus("", t("settings.dbs.uploading", {percent:I18N.num(0)}));
+  x.open("POST", "/api/backup/restore");
+  x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.upload.onprogress = function(e) {
+    if (e.lengthComputable) restoreStatus("", t("settings.dbs.uploading", {percent:I18N.num(Math.floor(e.loaded * 100 / e.total))}));
+  };
+  x.upload.onload = function() { restoreStatus("", t("settings.dbs.restoring")); };
+  x.onload = function() {
+    var j;
+    try { j = JSON.parse(x.responseText); } catch (e) { j = { error:t("settings.bad_response") }; }
+    if (!j.ok) { fail(j.error || t("common.unknown_error")); return; }
+    sessionStorage.setItem("adsbw.msg", JSON.stringify(["ok", t("settings.dbs.restored")]));
+    location.reload();
+  };
+  x.onerror = function() { fail(t("common.unreachable")); };
+  x.send(file);
+}
+$("dbrestore").addEventListener("click", function() { $("dbfile").click(); });
+$("dbfile").addEventListener("change", function() {
+  var f = this.files[0];
+  this.value = ""; // the same file can be chosen again
+  if (!f) return;
+  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace")).then(function(yes) { if (yes) restore(f); });
+});
 $("rlload").addEventListener("click", function() {
   var u = $("rlurl").value.trim(); $("rlurl").value = u;
   listAction("/api/reflist/load", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ url:u }) });
@@ -324,12 +365,7 @@ $("rlfile").addEventListener("change", function() {
   listAction("/api/reflist/upload?name=" + encodeURIComponent(f.name), { method:"POST", headers:{ "Content-Type":"application/octet-stream" }, body:f })
     .then(function() { input.value = ""; }); // the same file can be chosen again
 });
-$("rlremove").addEventListener("click", function() {
-  confirmDialog(t("settings.reflist.remove_title"), t("settings.reflist.remove_confirm"), t("settings.reflist.remove")).then(function(yes) {
-    if (yes) listAction("/api/reflist/remove", { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" });
-  });
-});
-loadList();
+loadDBs(); loadList();
 function load() {
   return fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
     inputs.forEach(function(i) {
@@ -338,7 +374,6 @@ function load() {
       else i.value = i.dataset.t === "list" ? (v || []).join("\n") : i.dataset.t === "pw" ? "" : i.tagName === "SELECT" || i.dataset.t === "str" ? (v == null ? "" : v) : show(v);
       i.classList.remove("err");
     });
-    loadedDBPath = (c.database && c.database.path) || "";
     fillListURL((c.reflist && c.reflist.url) || "");
     var shown = c.language + " " + c.units;
     if (loadedLang && loadedLang !== shown) langChanged = true;
@@ -347,6 +382,7 @@ function load() {
     applyPreset(false);
     renderRules(c.alarm && c.alarm.rules);
     $("alarm.system_alarms").checked = !!(c.alarm && c.alarm.system_alarms);
+    $("mail.send").checked = !!(c.mail && c.mail.send);
     baseline = formState(); updateDirty();
     return c;
   }).catch(function() { msg("bad", t("settings.load_failed")); });
@@ -439,15 +475,13 @@ function collect() {
     setPath(cfg, i.id, v);
   });
   cfg.alarm = { rules: collectRules(errors), system_alarms: $("alarm.system_alarms").checked };
+  setPath(cfg, "mail.send", $("mail.send").checked);
   return { cfg: cfg, errors: errors };
 }
 // Saves the form; resolves true on success, false after showing the error.
 function save(quiet) {
   var r = collect();
   if (r.errors.length) { msg("bad", t("settings.please_fix"), r.errors); return Promise.resolve(false); }
-  return dbFlow().then(function(go) { return go ? putConfig(r, quiet) : false; });
-}
-function putConfig(r, quiet) {
   return fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(r.cfg) })
     .then(function(res) { return res.json().then(function(j) { return { ok:res.ok, j:j }; }); })
     .then(function(x) {
@@ -457,7 +491,7 @@ function putConfig(r, quiet) {
         if (warn || x.j.restart_required) msg("ok", t("settings.saved") + (x.j.restart_required ? " " + t("settings.saved_port") : "") + warn);
         else msg("", "");
       }
-      loadList();
+      loadDBs(); loadList();
       return load().then(function() {
         if (!quiet) reloadForLanguage();
         return true;
@@ -477,73 +511,6 @@ function reloadForLanguage() {
   sessionStorage.removeItem("adsbw.msg");
   var v = JSON.parse(kept), m = $("msg"); m.className = v[0]; m.innerHTML = v[1];
 })();
-// ---- database path change: ask what to do with the data ----
-function postJSON(url, body) {
-  return fetch(url, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) })
-    .then(function(r) { return r.json().catch(function() { return { error:t("settings.bad_response") }; }).then(function(j) { j.httpOk = r.ok; return j; }); });
-}
-function ask(title, intro, options) { // resolves the chosen option's mode, or null
-  return new Promise(function(resolve) {
-    var body = $("dlgb"); body.textContent = ""; $("dlgt").textContent = title;
-    intro.forEach(function(line) { var p = document.createElement("p"); p.textContent = line; body.appendChild(p); });
-    options.forEach(function(o, i) {
-      var l = document.createElement("label"); l.className = "opt";
-      var r = document.createElement("input"); r.type = "radio"; r.name = "dbmode"; r.value = o.mode; r.checked = i === 0; l.appendChild(r);
-      var d = document.createElement("div"), b = document.createElement("b"), sm = document.createElement("small"); b.textContent = o.label; sm.textContent = o.help; d.appendChild(b); d.appendChild(sm); l.appendChild(d);
-      body.appendChild(l);
-    });
-    function done(v) { $("ov").hidden = true; $("dlgyes").onclick = $("dlgno").onclick = null; resolve(v); }
-    $("dlgyes").onclick = function() { var c = body.querySelector("input[name=dbmode]:checked"); done(c ? c.value : null); };
-    $("dlgno").onclick = function() { done(null); };
-    $("ov").hidden = false; $("dlgyes").focus();
-  });
-}
-// confirmDialog is ask() without options; resolves true or false.
-function confirmDialog(title, text, yesLabel) {
-  return new Promise(function(resolve) {
-    var body = $("dlgb"), yes = $("dlgyes"), label = yes.textContent;
-    body.textContent = ""; $("dlgt").textContent = title;
-    var p = document.createElement("p"); p.textContent = text; p.style.wordBreak = "normal"; body.appendChild(p); // no paths here
-    yes.textContent = yesLabel;
-    function done(v) { $("ov").hidden = true; yes.textContent = label; yes.onclick = $("dlgno").onclick = null; resolve(v); }
-    yes.onclick = function() { done(true); };
-    $("dlgno").onclick = function() { done(false); };
-    $("ov").hidden = false; $("dlgno").focus();
-  });
-}
-function dbFlow() {
-  var p = $("database.path").value.trim();
-  if (p === loadedDBPath) return Promise.resolve(true);
-  return postJSON("/api/db/inspect", { path:p }).then(function(m) {
-    if (!m.httpOk && !m.path) { msg("bad", t("settings.path.check_failed")); return false; }
-    if (m.same) return true;
-    if (m.error) { msg("bad", t("settings.path.unusable"), [m.error]); return false; }
-    var f = m.file, opts = [];
-    if (f.exists && !f.valid) { msg("bad", t("settings.path.unusable"), [f.error || t("settings.path.not_ours")]); return false; }
-    if (f.exists) opts.push({ mode:"use", label:t("settings.path.use"), help:f.passes ? t("settings.path.use_help_count", {passes:passCount(f.passes)}) : t("settings.path.use_help") });
-    else {
-      if (m.current_ok) opts.push({ mode:"copy", label:t("settings.path.copy"), help:t("settings.path.copy_help") });
-      opts.push({ mode:"new", label:t("settings.path.new"), help:m.current_ok ? t("settings.path.new_help") : t("settings.path.new_help_nocopy") });
-    }
-    return ask(t("settings.path.title"), [t("settings.path.old", {path:m.current_path}), t("settings.path.new_path", {path:m.path})], opts).then(function(mode) {
-      if (!mode) { msg("bad", t("settings.path.unchanged")); return false; }
-      return postJSON("/api/db/switch", { path:p, mode:mode }).then(function(j) {
-        if (!j.ok) { msg("bad", t("settings.path.switch_failed"), [j.error || t("common.unknown_error")]); return false; }
-        loadedDBPath = p; return true;
-      });
-    });
-  }).catch(function() { msg("bad", t("common.unreachable")); return false; });
-}
-fetch("/api/db/volumes").then(function(r) { return r.json(); }).then(function(res) {
-  var list = res.volumes || [];
-  var box = $("vols"); box.textContent = "";
-  if (!list.length) { var s = document.createElement("small"); s.textContent = t("settings.db.no_volumes", {root:res.root}); box.appendChild(s); return; }
-  list.forEach(function(v) {
-    var b = document.createElement("button"); b.type = "button"; b.textContent = v.writable ? v.name : t("settings.db.not_writable", {name:v.name}); b.disabled = !v.writable;
-    b.onclick = function() { $("database.path").value = v.path + "/adsbwatch.db"; };
-    box.appendChild(b);
-  });
-}).catch(function() { $("vols").textContent = ""; });
 $("f").onsubmit = function(e) { e.preventDefault(); save(false); };
 $("mailtest").onclick = function() {
   var b = this; b.disabled = true;

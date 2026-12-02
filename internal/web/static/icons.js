@@ -439,3 +439,13 @@
 
   window.ADSBIcons = { setZoom: setZoom, classify: classify, apply: apply, setColor: setColor, shapes: SHAPES };
 })();
+
+// The marker of the location on the maps: crosshair, open inside, centred on the position.
+function locationIcon() {
+  var lines = '<circle cx="14" cy="14" r="6"/><path d="M14 2v6M14 20v6M2 14h6M20 14h6"/></g>';
+  return L.divIcon({ className:"", iconSize:[28,28], iconAnchor:[14,14], html:
+    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke-linecap="round">' +
+    '<g stroke="#fff" stroke-width="4">' + lines +
+    '<g stroke="#e53935" stroke-width="2">' + lines +
+    '<circle cx="14" cy="14" r="1.8" fill="#e53935" stroke="#fff" stroke-width="1"/></svg>' });
+}

@@ -1,18 +1,14 @@
 package store
 
 import (
-	"archive/zip"
 	"encoding/binary"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"adsbwatch/internal/metrics"
-	"adsbwatch/internal/zone"
 )
 
 var minute0 = t0.Truncate(time.Minute)
@@ -244,79 +240,5 @@ func TestMetricsOnPathChange(t *testing.T) {
 	defer old.Close()
 	if msgsAt(t, old, 0) != 1 {
 		t.Error("record not in the old database")
-	}
-}
-
-func TestRotateTakesMetricsAlong(t *testing.T) {
-	w, p := newW(t)
-	w.Flush(t0)
-	w.AddMetrics(rec(0, 1))
-	w.Flush(t0.Add(time.Minute))
-	if _, err := w.db.SQL.Exec(`INSERT INTO metrics(res, ts, data) VALUES (3600, 0, x'00')`); err != nil {
-		t.Fatal(err)
-	}
-	w.AddMetrics(rec(1, 2)) // still waiting
-	w.Add([]zone.Event{{Kind: zone.Closed, Pass: pass(1, "abc123", 1), Samples: []zone.Sample{sample(0, 900)}}})
-	info, err := w.Rotate(t0.Add(2 * time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-info.Done; err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, w.db, `SELECT count(*) FROM metrics`); n != 3 || msgsAt(t, w.db, 0) != 1 || msgsAt(t, w.db, 1) != 2 {
-		t.Fatalf("new database: %d records", n)
-	}
-	if n := count(t, w.db, `SELECT count(*) FROM passes`); n != 0 {
-		t.Errorf("new database has %d passes", n)
-	}
-	ents, _ := os.ReadDir(filepath.Dir(*p))
-	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), "adsbwatch-") && !strings.HasSuffix(e.Name(), ".zip") {
-			t.Errorf("left over: %s", e.Name())
-		}
-	}
-	// the archive still opens and has its passes
-	zr, err := zip.OpenReader(info.Archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zr.Close()
-	f, err := zr.File[0].Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(f)
-	f.Close()
-	restored := filepath.Join(t.TempDir(), "r.db")
-	os.WriteFile(restored, b, 0o600)
-	old, err := Open(restored)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
-	if count(t, old, `SELECT count(*) FROM positions`) != 1 || count(t, old, `SELECT count(*) FROM metrics`) != 3 {
-		t.Error("archive incomplete")
-	}
-}
-
-func TestRotateContinuesWhenMetricsCannotBeCopied(t *testing.T) {
-	w, _ := newW(t)
-	w.Flush(t0)
-	if _, err := w.db.SQL.Exec(`DROP TABLE metrics`); err != nil {
-		t.Fatal(err)
-	}
-	info, err := w.Rotate(t0.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-info.Done; err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Flush(t0.Add(2 * time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, w.db, `SELECT count(*) FROM events WHERE message LIKE '%event.metrics_copy_failed%'`); n != 1 {
-		t.Errorf("failure reported %d times", n)
 	}
 }

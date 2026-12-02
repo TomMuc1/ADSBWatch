@@ -162,12 +162,6 @@ func TestJobUploadRemoveAndReopen(t *testing.T) {
 	}
 	noParts(t, f.dir)
 
-	// an export stays complete while the list is removed
-	snap, err := f.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer snap.Close()
 	if err := f.Remove(); err != nil {
 		t.Fatal(err)
 	}
@@ -177,13 +171,6 @@ func TestJobUploadRemoveAndReopen(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, FileName)); !os.IsNotExist(err) {
 		t.Fatal("file still there")
-	}
-	var out strings.Builder
-	if err := snap.Export(&out); err != nil || out.Len() == 0 {
-		t.Fatalf("export of the snapshot: %v", err)
-	}
-	if _, err := f.Snapshot(); !errors.Is(err, ErrNotLoaded) {
-		t.Fatalf("snapshot without list: %v", err)
 	}
 	if err := f.Remove(); !errors.Is(err, ErrNotLoaded) {
 		t.Fatalf("second remove: %v", err)
@@ -233,78 +220,6 @@ func TestJobBusyAndClose(t *testing.T) {
 	noParts(t, f.dir)
 	if !errors.Is(f.LoadURL(srv.URL+"/good.csv"), ErrBusy) {
 		t.Error("job started after Close")
-	}
-}
-
-func TestFollow(t *testing.T) {
-	var moving atomic.Int32
-	f := newFixture(t, Options{Moving: func() { moving.Add(1) }})
-	upload := func(list string) {
-		t.Helper()
-		if err := f.Upload("a.csv", strings.NewReader(list), -1); err != nil {
-			t.Fatal(err)
-		}
-		f.Wait()
-	}
-	reg := func() string {
-		e, _ := f.Lookup("f00001")
-		return e.Registration
-	}
-	first := f.dir
-	f.Follow() // nothing there, nothing to do
-	upload(goodList)
-	f.Follow() // same folder
-	if moving.Load() != 0 || f.loaded.Load() != 1 {
-		t.Fatalf("followed without a move: %d %d", moving.Load(), f.loaded.Load())
-	}
-
-	// a folder that does not exist (drive missing): the list stays until it appears
-	second := filepath.Join(t.TempDir(), "drive")
-	f.dir = second
-	f.Follow()
-	if reg() != "ZZ-AAA" || f.State().Job.Err != nil || moving.Load() != 0 {
-		t.Fatalf("missing folder: %q %+v", reg(), f.State().Job)
-	}
-	os.Mkdir(second, 0o700)
-	f.Follow()
-	if _, err := os.Stat(filepath.Join(second, FileName)); err != nil {
-		t.Fatalf("not copied: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(first, FileName)); err != nil {
-		t.Fatalf("old file gone: %v", err)
-	}
-	if reg() != "ZZ-AAA" || moving.Load() != 1 || f.loaded.Load() != 2 {
-		t.Fatalf("copy: %q %d %d", reg(), moving.Load(), f.loaded.Load())
-	}
-	noParts(t, second)
-
-	// a list already there counts and is not overwritten
-	upload("hex;registration\nf00001;ZZ-NEW\n")
-	f.dir = first
-	f.Follow()
-	if reg() != "ZZ-AAA" {
-		t.Fatalf("existing list not used: %q", reg())
-	}
-
-	// a damaged one is reported once, and the old list is no longer used
-	third := t.TempDir()
-	os.WriteFile(filepath.Join(third, FileName), []byte("not a database"), 0o600)
-	f.dir = third
-	f.Follow()
-	if s := f.State(); s.Loaded || errKey(s.Job.Err) != "err.reflist.damaged" {
-		t.Fatalf("damaged: %+v", s)
-	}
-	n := moving.Load()
-	f.Follow()
-	if moving.Load() != n {
-		t.Fatal("damaged list tried again")
-	}
-
-	// without a loaded list, one that appears is opened (drive missing at start)
-	f.dir = second
-	f.Follow()
-	if reg() != "ZZ-NEW" || f.State().Job.Err != nil {
-		t.Fatalf("appeared: %q %+v", reg(), f.State())
 	}
 }
 

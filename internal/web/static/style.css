@@ -16,6 +16,8 @@ html[data-theme="light"] {
 body { margin:0; font:14px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; background:var(--page); color:var(--fg); }
 a { color:var(--fg); }
 a:hover { color:var(--acc); }
+/* links to external services (extlinks.js): look like the text around them */
+a.ext, a.ext:hover, .leaflet-container a.ext { color:inherit; text-decoration:underline dotted; cursor:pointer; }
 
 /* top navigation (all pages except the live page, which has it in its side column) */
 /* hidden until i18n.js has put the texts in */
@@ -25,6 +27,7 @@ header.nav { padding:8px 14px; background:var(--bg); border-bottom:1px solid var
 header.nav h1, .top h1 { font-size:16px; margin:0 6px 0 0; letter-spacing:.3px; }
 header.nav a, .top a { text-decoration:none; font-size:13px; color:var(--mut); }
 header.nav a:hover, .top a:hover { color:var(--fg); }
+header.nav h1 a, .top h1 a { color:inherit; font-size:inherit; text-decoration:none; }
 header.nav > span:not(.sp) { font-size:13px; font-weight:600; border-bottom:2px solid var(--acc); padding-bottom:1px; }
 #themeBtn { padding:2px 8px; font-size:13px; line-height:1.2; }
 

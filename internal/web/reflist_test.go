@@ -1,12 +1,10 @@
 package web
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -64,7 +62,6 @@ func TestReflistAPI(t *testing.T) {
 	if d := state(); d.Loaded || d.Origin != nil || d.Job.Running {
 		t.Fatalf("empty: %+v", d)
 	}
-	expect("download without list", call("GET", "/api/download/reflist", "", ""), 404)
 	expect("remove without list", call("POST", "/api/reflist/remove", jsonType, "{}"), 422)
 	// other web pages cannot start anything without a CORS preflight
 	expect("upload as text", call("POST", "/api/reflist/upload?name=a.csv", "text/plain", testList), 415)
@@ -102,19 +99,6 @@ func TestReflistAPI(t *testing.T) {
 	m.Wait()
 	if d := state(); d.Job.Error == "" || d.Origin == nil || d.Origin.Source != "mine.csv" {
 		t.Errorf("after broken upload: %+v", d)
-	}
-
-	w := call("GET", "/api/download/reflist", "", "")
-	expect("download", w, 200)
-	if cd := w.Header().Get("Content-Disposition"); !regexp.MustCompile(`^attachment; filename="adsbwatch-aircraft-\d{4}-\d{2}-\d{2}\.csv\.gz"$`).MatchString(cd) {
-		t.Errorf("file name: %q", cd)
-	}
-	z, err := gzip.NewReader(w.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b, err := io.ReadAll(z); err != nil || !strings.Contains(string(b), "f00001;ZZ-AAA;A320") {
-		t.Errorf("content: %q %v", b, err)
 	}
 
 	expect("remove", call("POST", "/api/reflist/remove", jsonType, "{}"), 200)

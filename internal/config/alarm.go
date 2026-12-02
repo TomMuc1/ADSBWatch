@@ -30,6 +30,7 @@ type Alarm struct {
 
 // Mail settings (SPEC 4). The password is stored in config.json next to it, never in this struct.
 type Mail struct {
+	Send       bool     `json:"send"`   // false: alarms are only logged; the test mail still works
 	Preset     string   `json:"preset"` // "web.de", "gmx", "custom"
 	Server     string   `json:"server"`
 	Port       int      `json:"port"`

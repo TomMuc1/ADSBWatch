@@ -14,7 +14,7 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Live map and list** of all received aircraft in your browser, updated every second, with altitude colours, distance
   rings and filters. Select an aircraft to see its full track since first reception (up to 4 hours), coloured by
   altitude. Works on desktop, tablet and phone.
-- **Overflight log:** define a zone around your house (radius and altitude range). Every flight that enters it is stored
+- **Overflight log:** define a zone around your location (radius and altitude range). Every flight that enters it is stored
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
 - **Statistics** from the last 24 hours to everything recorded, compared with the period before where possible:
@@ -26,7 +26,8 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Status page:** service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on: CPU,
   temperature, memory, network and SD card, each with its history.
 - **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
-  plus system alerts when the receiver or the database is unreachable.
+  plus system alerts when the receiver or the database is unreachable. One switch turns all mails off.
+- **Backup and restore:** download all databases as one ZIP file, restore them from it or clear them one by one.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
   receiver does not send, such as the registration.
 - **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
@@ -57,10 +58,10 @@ The aircraft type comes from your receiver's aircraft database. Registration, ty
 the screenshots, appear only if that database provides them; a standard PiAware database may only know the type.
 With readsb/tar1090, registration and type appear only if readsb runs with an aircraft database.
 
-To fill the gaps you can load an aircraft list under **Settings → Aircraft database**: a CSV file, plain or gzip, up to
+To fill the gaps you can load an aircraft list under **Settings → Databases → Aircraft list**: a CSV file, plain or gzip, up to
 200 MB unpacked. Each line needs the hex code and a registration or a type; type description, operator, year and flags
 are optional. Data from your receiver always takes priority, the list only fills empty fields. Military and
-interesting flags from the list also count for the military and government detection. Removing the list removes the
+interesting flags from the list also count for the military and government detection. Clearing the list removes the
 data it added. ADSBWatch does not ship any aircraft data; which list you load is up to you. The
 [manual](docs/MANUAL.pdf) describes the accepted columns.
 
@@ -74,8 +75,8 @@ data it added. ADSBWatch does not ship any aircraft data; which list you load is
 - The map background is loaded from OpenStreetMap, so the browser needs internet access.
 
 **Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
-port to the internet. Anyone in your network can open the settings page and download the databases from there (current
-databases, archives and backups; never `config.json`).
+port to the internet. Anyone in your network can open the settings page and there download all databases as a backup,
+replace or delete them (`config.json` is never part of a download).
 
 ## Install on a Raspberry Pi
 
@@ -96,7 +97,7 @@ databases, archives and backups; never `config.json`).
    ```
 
 4. Open the address printed by the installer (port 8090) in a browser.
-5. In **Settings**, set your home position, check the receiver address and, if you like, set up mail and alert rules.
+5. In **Settings**, set your location, check the receiver address and, if you like, set up mail and alert rules.
    The default address `http://localhost:8080/data/aircraft.json` fits if ADSBWatch runs on the receiver itself.
    Otherwise use the receiver's address. Typical addresses are
    `http://192.168.1.10:8080/data/aircraft.json` (PiAware) and `http://192.168.1.10/tar1090/data/aircraft.json`
@@ -110,8 +111,8 @@ database) is never deleted automatically.
 
 `~/ADSBWatch/config.json` contains your mail password in plain text. Do not share this file.
 
-The package also contains a short manual (`MANUAL.pdf`) and notes on backups, logs and
-external drives (`README.txt`). The installer also copies the manual to `~/ADSBWatch/MANUAL.pdf` and replaces it on
+The package also contains a short manual (`MANUAL.pdf`) and notes on backups and logs
+(`README.txt`). The installer also copies the manual to `~/ADSBWatch/MANUAL.pdf` and replaces it on
 every update.
 
 ## Build from source
@@ -130,7 +131,7 @@ invented aircraft addresses and callsigns, played once) and open http://localhos
 go run ./cmd/adsbwatchd serve --replay testdata/sample.ndjson
 ```
 
-This uses your normal settings folder; add `--config-dir <folder>` to keep it separate. Set the home position to
+This uses your normal settings folder; add `--config-dir <folder>` to keep it separate. Set the location to
 50.0 / 8.0 to match the sample. Because the sample has old timestamps, the page shows a clock offset notice.
 
 `make pi VERSION=x.y.z` builds the Pi package. It needs Google Chrome on macOS to create the PDF manuals (set `CHROME`

@@ -91,8 +91,8 @@
 
   // Alert log status: stored codes, plus the German words of older entries.
   var STATUS = { sent: "sent", gesendet: "sent", error: "error", Fehler: "error", gave_up: "gave_up", aufgegeben: "gave_up",
-    suppressed: "suppressed", "unterdr\u00fcckt": "suppressed", no_recipient: "no_recipient", "kein Empf\u00e4nger": "no_recipient" };
-  var STATUS_CLASS = { sent: "ok", error: "bad", gave_up: "bad", suppressed: "warn", no_recipient: "warn" };
+    suppressed: "suppressed", "unterdr\u00fcckt": "suppressed", no_recipient: "no_recipient", "kein Empf\u00e4nger": "no_recipient", mail_off: "mail_off" };
+  var STATUS_CLASS = { sent: "ok", error: "bad", gave_up: "bad", suppressed: "warn", no_recipient: "warn", mail_off: "warn" };
   // alarmRule translates the rule column: codes "digest"/"system" and the older stored words.
   function alarmRule(value) {
     if (value === "digest" || value === "Sammelmail") return t("alarms.rule.digest");

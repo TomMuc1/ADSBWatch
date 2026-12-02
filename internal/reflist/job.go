@@ -69,9 +69,6 @@ type Options struct {
 	Dir func() string
 	// Free reports the free bytes in a folder; nil = not checked.
 	Free func(dir string) (uint64, error)
-	// Moving is called before Follow switches to another folder, so that the aircraft
-	// database gets there first; optional. Called without a lock of the Manager held.
-	Moving func()
 	// Changed is called after a list was installed (loaded = true) or removed, while the
 	// job still counts as running. It is never called with a lock of the Manager held.
 	Changed func(loaded bool)
@@ -92,8 +89,6 @@ type Manager struct {
 	listMu sync.RWMutex // list and path; held only briefly
 	list   *List
 	path   string // file of list
-
-	damaged string // file Follow could not open; not tried again
 
 	mu  sync.Mutex
 	job Job
@@ -167,77 +162,17 @@ func (m *Manager) OpenExisting() error {
 	return nil
 }
 
-// moveNeeded says where the list belongs now and whether Follow has something to do.
-func (m *Manager) moveNeeded() (want string, needed bool) {
-	dir := m.opt.Dir()
-	want = filepath.Join(dir, FileName)
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return want, false // e.g. the drive is not there (yet)
-	}
+// CopyTo copies the loaded list to a new file at dst. A list never changes after it was
+// built, so a copy of the file is consistent; the lock keeps it from being replaced meanwhile.
+func (m *Manager) CopyTo(dst string) error {
 	m.listMu.RLock()
 	defer m.listMu.RUnlock()
-	if m.list != nil {
-		return want, m.path != want
+	if m.list == nil {
+		return ErrNotLoaded
 	}
-	_, err := os.Stat(want)
-	return want, err == nil && want != m.damaged
-}
-
-// Follow keeps the list next to aircraft.db when the data folder changes (SPEC 3a): a
-// list already in the new folder counts and is never overwritten, otherwise the loaded
-// one is copied there. It also opens a list in a folder that was not reachable before.
-// Call it after a settings change and now and then. While a job runs it does nothing.
-func (m *Manager) Follow() {
-	if _, needed := m.moveNeeded(); !needed || m.begin(PhaseApply) != nil {
-		return
-	}
-	err := m.follow()
-	if err != nil {
-		m.logf("aircraft list: %s", i18n.Unpack(i18n.Default, i18n.Pack(err)))
-	}
-	m.finish(err)
-}
-
-func (m *Manager) follow() error {
-	want, needed := m.moveNeeded() // again, now that no job can interfere
-	if !needed {
-		return nil
-	}
-	if m.opt.Moving != nil {
-		m.opt.Moving()
-	}
-	_, err := os.Stat(want)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		m.listMu.RLock()
-		from := m.path
-		m.listMu.RUnlock()
-		part := filepath.Join(filepath.Dir(want), PartName)
-		if err := m.copyList(from, part); err != nil {
-			os.Remove(part)
-			return i18n.E("err.reflist.write", "error", err.Error())
-		}
-		if err := m.replace(part, want); err != nil {
-			return err
-		}
-	case err != nil:
+	if err := m.copyList(m.path, dst); err != nil {
 		return i18n.E("err.reflist.write", "error", err.Error())
-	default:
-		l, err := Open(want)
-		m.listMu.Lock()
-		if m.list != nil {
-			m.list.Close() // it belongs to the old folder
-		}
-		m.list, m.path = l, want // l is nil if err != nil
-		if err != nil {
-			m.damaged = want
-		}
-		m.listMu.Unlock()
-		if err != nil {
-			return err
-		}
 	}
-	m.changed(true)
 	return nil
 }
 
@@ -303,18 +238,6 @@ func (m *Manager) State() State {
 	s.Job = m.job
 	m.mu.Unlock()
 	return s
-}
-
-// Snapshot opens the loaded list a second time, for an export: a slow download must not
-// block the lookups, and it stays complete if the list is replaced meanwhile. The caller
-// closes it.
-func (m *Manager) Snapshot() (*List, error) {
-	m.listMu.RLock()
-	defer m.listMu.RUnlock()
-	if m.list == nil {
-		return nil, ErrNotLoaded
-	}
-	return Open(m.path)
 }
 
 // begin claims the job slot.

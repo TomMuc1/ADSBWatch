@@ -10,6 +10,7 @@
 <title data-i18n="title.stats">ADSBWatch – Statistics</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <script src="einsatz.js"></script>
@@ -40,7 +41,7 @@
   @media (max-width:900px) { .grid2 { grid-template-columns:minmax(0, 1fr); } }
   main h3 { font-size:14px; margin:4px 0 8px; }
   .chart .main.line { stroke:var(--c1); stroke-width:1.8; }
-  .chart circle.main { fill:var(--c1); }
+  .chart circle.main, .chart path.over.main { fill:var(--c1); }
   .chart .fade-top { stop-color:var(--c1); stop-opacity:.32; }
   .chart .fade-bottom { stop-color:var(--c1); stop-opacity:.02; }
   .chart .column { fill:var(--c1); opacity:.4; }
@@ -61,7 +62,7 @@
   .cut { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   td .cut { max-width:200px; }
   .track { display:block; height:4px; border-radius:2px; background:color-mix(in srgb, var(--line) 60%, transparent); }
-  .track i { display:block; height:100%; border-radius:2px; background:var(--c1); }
+  .track i { display:block; height:100%; border-radius:2px; background:var(--c1); opacity:.7; }
   .ranks .row { display:grid; grid-template-columns:minmax(0, 4fr) minmax(40px, 5fr) 52px 52px; align-items:center; gap:0 10px; min-height:25px; }
   .ranks .row .num, .ranks .row .share { text-align:right; }
   .share { color:var(--mut); }
@@ -75,7 +76,7 @@
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><span data-i18n="nav.stats">Statistics</span><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><span data-i18n="nav.stats">Statistics</span><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="period"></span></div>
 <p id="err" role="alert"></p>
@@ -377,8 +378,8 @@ function notable() {
   passes.forEach(function(p) {
     var tr = node("tr", null, null, body);
     node("td", null, dayTime(p.first_ts), tr);
-    node("td", null, p.callsign || (p.registration ? "–" : p.hex.toUpperCase()), tr);
-    node("td", null, p.registration || "–", tr);
+    node("td", null, null, tr).append(!p.callsign && !p.registration ? ExtLink.hex(p.hex) : ExtLink.call(p.callsign));
+    node("td", null, null, tr).append(ExtLink.reg(p.hex, p.registration));
     cut(p.type_desc || p.type_code, node("td", null, null, tr));
     cut(p.operator, node("td", null, null, tr));
     if (missions) {
@@ -417,7 +418,9 @@ function regulars() {
   var body = node("tbody", null, null, table);
   entries.forEach(function(r) {
     var tr = node("tr", null, null, body);
-    cut(r.registration || r.hex.toUpperCase(), node("td", null, null, tr));
+    var name = cut(r.registration || r.hex.toUpperCase(), node("td", null, null, tr));
+    name.textContent = "";
+    name.append(r.registration ? ExtLink.reg(r.hex, r.registration) : ExtLink.hex(r.hex));
     cut(r.type, node("td", null, null, tr));
     cut(r.operator, node("td", null, null, tr));
     cut(t("stats.last_seen", { time: dayTime(r.last_ts) }), node("td", "mut", null, tr));

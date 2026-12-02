@@ -1,9 +1,7 @@
 package store
 
 import (
-	"context"
 	"database/sql"
-	"os"
 	"time"
 
 	"adsbwatch/internal/metrics"
@@ -182,31 +180,4 @@ func deleteMetrics(db *sql.DB, res, before int64) error {
 			return err
 		}
 	}
-}
-
-// copyMetrics takes the history of the reception values over from the database file
-// at src into db, which would otherwise start without it after archiving.
-func copyMetrics(db *DB, src string) (err error) {
-	ctx := context.Background()
-	// ATTACH belongs to one connection.
-	c, err := db.SQL.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if _, err := c.ExecContext(ctx, `ATTACH DATABASE ? AS old`, src); err != nil {
-		return err
-	}
-	defer func() {
-		if _, e := c.ExecContext(ctx, `DETACH DATABASE old`); err == nil {
-			err = e
-		}
-		// Reading may leave helper files next to src; an empty log holds no data.
-		if st, e := os.Stat(src + "-wal"); e != nil || st.Size() == 0 {
-			os.Remove(src + "-wal")
-			os.Remove(src + "-shm")
-		}
-	}()
-	_, err = c.ExecContext(ctx, `INSERT OR REPLACE INTO main.metrics(res, ts, data) SELECT res, ts, data FROM old.metrics`)
-	return err
 }

@@ -7,7 +7,6 @@
 package acdb
 
 import (
-	"archive/zip"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +24,7 @@ import (
 
 	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/swap"
 )
 
 const (
@@ -560,8 +559,7 @@ func openDB(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	esc := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
-	db, err := sql.Open("sqlite", "file:"+esc+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", "file:"+escapePath(path)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -794,68 +792,7 @@ func (l *Lookup) Close(now time.Time) error {
 	return err
 }
 
-// Backup writes a consistent copy of the file as aircraft-YYYYMMDD-HHMM.zip into the same
-// folder (Europe/Berlin time) and returns its path and size. The temporary copy is removed.
-func (l *Lookup) Backup(now time.Time) (string, int64, error) {
-	if err := l.Flush(now); err != nil {
-		return "", 0, err
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.db == nil {
-		return "", 0, i18n.E("err.acdb.not_open")
-	}
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		loc = time.UTC
-	}
-	dir := filepath.Dir(l.dbPath)
-	stamp := now.In(loc).Format("20060102-1504")
-	tmp := filepath.Join(dir, "aircraft-"+stamp+".tmp.db")
-	zipPath := filepath.Join(dir, "aircraft-"+stamp+".zip")
-	if _, err := os.Stat(zipPath); err == nil {
-		return "", 0, i18n.E("err.archive.exists", "name", filepath.Base(zipPath))
-	}
-	os.Remove(tmp)
-	if _, err := l.db.Exec(`VACUUM INTO '` + strings.NewReplacer("'", "''").Replace(tmp) + `'`); err != nil {
-		return "", 0, err
-	}
-	defer os.Remove(tmp)
-	out, err := os.OpenFile(zipPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", 0, err
-	}
-	zw := zip.NewWriter(out)
-	werr := func() error {
-		w, err := zw.Create(FileName)
-		if err != nil {
-			return err
-		}
-		f, err := os.Open(tmp)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		if _, err := io.Copy(w, f); err != nil {
-			return err
-		}
-		return zw.Close()
-	}()
-	if cerr := out.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		os.Remove(zipPath)
-		return "", 0, werr
-	}
-	fi, err := os.Stat(zipPath)
-	if err != nil {
-		return "", 0, err
-	}
-	return zipPath, fi.Size(), nil
-}
-
-// Dir is the folder that holds aircraft.db and its backups.
+// Dir is the folder that holds aircraft.db.
 func (l *Lookup) Dir() string { return filepath.Dir(l.path()) }
 
 // CopyTo writes pending changes, then makes a consistent copy of the open file at dst
@@ -879,28 +816,69 @@ func (l *Lookup) CopyTo(dst string, now time.Time) error {
 	return os.Chmod(dst, 0o600)
 }
 
-// BackupFile is one backup ZIP made by Backup.
-type BackupFile struct {
-	Name  string `json:"name"`
-	Size  int64  `json:"size_bytes"`
-	ModMS int64  `json:"mod_ms"`
+// Replace puts the file at src in the place of aircraft.db, or an empty database if src is ""
+// (clear). What is in memory and not yet written is dropped with the old content. It returns
+// where the previous file is now (<name>.old, "" if there was none); the caller deletes it, or
+// takes the replacement back with Replace(now, old). A file of an older version is migrated.
+// If the new file cannot be opened, everything stays as it was.
+func (l *Lookup) Replace(now time.Time, src string) (old string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	path := l.path()
+	if l.db != nil {
+		if err := l.db.Close(); err != nil { // writes the log into the file
+			return "", i18n.E("err.replace.rename", "error", err.Error())
+		}
+		l.db, l.dbPath = nil, ""
+	}
+	if st, err := os.Stat(path + "-wal"); err == nil && st.Size() > 0 {
+		l.ensureOpen()
+		return "", i18n.E("err.replace.busy")
+	}
+	sw, err := swap.In(path, src)
+	if err != nil {
+		l.ensureOpen()
+		return "", i18n.E("err.replace.rename", "error", err.Error())
+	}
+	cache, hist := l.cache, l.hist
+	l.cache, l.hist = map[string]*rec{}, nil
+	if err := l.ensureOpen(); err != nil {
+		l.cache, l.hist = cache, hist
+		if e := sw.Undo(); e != nil {
+			return "", i18n.E("err.replace.rename", "error", e.Error())
+		}
+		l.ensureOpen()
+		return "", i18n.E("err.replace.new_db", "error", err)
+	}
+	l.lastErr, l.errSince, l.lastAdded, l.lastFlush = "", time.Time{}, 0, now
+	return sw.Old, nil
 }
 
-// ListBackups lists aircraft-*.zip in dir, newest first.
-func ListBackups(dir string) []BackupFile {
-	out := []BackupFile{}
-	ents, _ := os.ReadDir(dir)
-	for _, e := range ents {
-		n := e.Name()
-		if e.IsDir() || !strings.HasPrefix(n, "aircraft-") || !strings.HasSuffix(n, ".zip") {
-			continue
-		}
-		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		out = append(out, BackupFile{Name: n, Size: fi.Size(), ModMS: fi.ModTime().UnixMilli()})
+// Inspect says whether the file at path is an aircraft database this version can use. It
+// reads only: nothing is created, changed or migrated.
+func Inspect(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
-	return out
+	db, err := sql.Open("sqlite", "file:"+escapePath(path)+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return i18n.E("err.acdb.not_ours")
+	}
+	defer db.Close()
+	var v, n int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return i18n.E("err.acdb.not_ours")
+	}
+	if v > len(migrations) {
+		return i18n.E("err.acdb.newer", "path", filepath.Base(path))
+	}
+	if v == 0 || db.QueryRow(`SELECT count(*) FROM aircraft`).Scan(&n) != nil {
+		return i18n.E("err.acdb.not_ours")
+	}
+	return nil
+}
+
+// escapePath makes a path usable in a "file:" address.
+func escapePath(path string) string {
+	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
 }

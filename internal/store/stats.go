@@ -204,15 +204,13 @@ func window(now, first time.Time, loc *time.Location, rng string) (from time.Tim
 	case Range1y:
 		return stepStart(now, loc, StepWeek).AddDate(0, 0, -51*7), StepWeek, 52 * 7
 	case RangeMax:
-		if first.IsZero() || first.After(now) {
-			return today, StepDay, 0
+		// At least as wide as "1y", further back if there are older passes.
+		from, _, _ = window(now, first, loc, Range1y)
+		if first.IsZero() || !first.Before(from) {
+			return from, StepWeek, 0
 		}
-		switch d := startOfDay(first, loc); {
-		case !d.Before(today.AddDate(0, 0, -89)):
-			step = StepDay
-		case !d.Before(today.AddDate(-2, 0, 0)):
-			step = StepWeek
-		default:
+		step = StepWeek
+		if startOfDay(first, loc).Before(today.AddDate(-2, 0, 0)) {
 			step = StepMonth
 		}
 		return stepStart(first, loc, step), step, 0

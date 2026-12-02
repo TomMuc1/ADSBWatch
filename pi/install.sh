@@ -200,7 +200,7 @@ if [ ! -f "$NEWCFG" ]; then
   printf '{"language":"en","database":{"path":"%s/adsbwatch.db"}}\n' "$DATADIR" > "$NEWCFG"
   db_note="New: the database is $DATADIR/adsbwatch.db."
 else
-  db_note="The database path is unchanged (Settings -> Database)."
+  db_note="The database path is unchanged (see Settings -> Databases)."
 fi
 # Always repair owner and mode (e.g. after copying a backup in): readable for the user's group.
 chown "$USER_NAME:$USER_GROUP" "$NEWCFG"
@@ -248,5 +248,5 @@ echo "Data folder: $DATADIR (group $USER_GROUP may read/write)"
 [ -n "${cfg_note:-}" ] && echo "$cfg_note"
 echo "Settings:    $NEWCFG (contains the mail password; backup: see README.txt)"
 echo "$db_note"
-echo "Configure home, receiver, mail and alert rules in the web interface."
+echo "Configure location, receiver, mail and alert rules in the web interface."
 echo "The folder $HERE is no longer needed and can be deleted."

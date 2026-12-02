@@ -120,6 +120,29 @@ func TestStatsWindowNotPositive(t *testing.T) {
 	}
 }
 
+func TestParseStatsDecoderStart(t *testing.T) {
+	const last = `"last1min":{"start":100,"end":160}`
+	for doc, restarted := range map[string]bool{
+		`{` + last + `,"total":{"start":130}}`: true,
+		`{` + last + `,"total":{"start":100}}`: true,
+		`{` + last + `,"total":{"start":160}}`: true,
+		`{` + last + `,"total":{"start":99}}`:  false,
+		`{` + last + `,"total":{"start":161}}`: false,
+		`{` + last + `,"total":{}}`:            false,
+		`{` + last + `,"total":5}`:             false,
+		`{` + last + `}`:                       false,
+		`{"total":{"start":0}}`:                false,
+	} {
+		s, err := ParseStats([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Restarted(); got != restarted {
+			t.Errorf("%s: restarted %v", doc, got)
+		}
+	}
+}
+
 func TestParseStatsBroken(t *testing.T) {
 	for _, doc := range []string{``, `{"last1min":`, `<html>`, `[1,2]`, `"x"`} {
 		if _, err := ParseStats([]byte(doc)); err == nil {

@@ -193,7 +193,7 @@ func (c *Collector) statistics(s Sample) {
 		return
 	}
 	w := st.Window()
-	if w < minStatsWindow {
+	if w < minStatsWindow || st.Restarted() {
 		return
 	}
 	put := func(k Key, v *float64, factor float64) {

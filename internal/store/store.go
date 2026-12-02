@@ -141,35 +141,6 @@ func (d *DB) migrate() error {
 	return nil
 }
 
-// CheckWritable reports (in German) whether a database file could be created or used at path.
-// It never creates the database itself; it probes with a temporary file in the folder.
-func CheckWritable(path string) error {
-	if !filepath.IsAbs(path) {
-		return i18n.E("err.db.path_abs")
-	}
-	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
-		return i18n.E("err.db.path_is_dir")
-	}
-	dir := filepath.Dir(path)
-	fi, err := os.Stat(dir)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return i18n.E("err.db.dir_missing", "dir", dir)
-	case err != nil:
-		return i18n.E("err.db.dir_unreadable", "dir", dir, "error", err.Error())
-	case !fi.IsDir():
-		return i18n.E("err.db.not_a_dir", "dir", dir)
-	}
-	f, err := os.CreateTemp(dir, ".adsbwatch-write-test-*")
-	if err != nil {
-		return i18n.E("err.db.dir_not_writable", "dir", dir, "error", err.Error())
-	}
-	name := f.Name()
-	f.Close()
-	os.Remove(name)
-	return nil
-}
-
 // urlPath escapes characters that have a meaning in a SQLite file: URI.
 type urlPath struct{ p string }
 

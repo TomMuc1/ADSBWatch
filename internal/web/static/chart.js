@@ -19,6 +19,9 @@
    Chart.legend(element, items) lists {name, color, kind:"line"|"area"|"dash"}.
    Chart.when(ms, step_s, month) names a step; Chart.scale(lo, hi, n) returns
    round bounds and ticks of a value axis.
+   Single spikes do not squash the rest: with Chart.limit(values) the axis ends
+   early, the values above are cut off at the top and marked by Chart.overflow.
+   c.top is the upper end of the value axis as drawn.
    It is drawn in real pixels and again when its width changes, so text keeps its size.
    Values are shown under the mouse, on tap and with the arrow keys. */
 (function() {
@@ -57,6 +60,30 @@
     var digits = 0;
     while (digits < 6 && Math.abs(step * Math.pow(10, digits) - Math.round(step * Math.pow(10, digits))) > 1e-6) digits++;
     return { lo: a * step, hi: b * step, ticks: ticks, digits: digits };
+  }
+
+  // limit returns where the value axis should end if few values are far above the
+  // others (SPEC 9): with at least 10 values and the highest more than three times
+  // their 95 % value p (nearest rank), at p and 15 % more. Otherwise null.
+  function limit(values) {
+    var v = values.filter(has).sort(function(a, b) { return a - b; }), n = v.length;
+    if (n < 10) return null;
+    var p = v[Math.ceil(n * 95 / 100) - 1];
+    return p > 0 && v[n - 1] > 3 * p ? p * 1.15 : null;
+  }
+  // overflow marks the values above the axis with a triangle above its upper end
+  // (at top), the highest one with its number too. marks = [{x, v, format, attrs}].
+  function overflow(svg, marks, top, right) {
+    var high = null;
+    marks.forEach(function(m) {
+      var attrs = { d: "M" + m.x + " " + (top - 9) + "l4.5 7h-9z" };
+      for (var k in m.attrs) attrs[k] = m.attrs[k];
+      el("path", attrs, svg);
+      if (!high || m.v > high.v) high = m;
+    });
+    if (!high) return;
+    var text = high.format(high.v), left = high.x + 8 + 6.6 * text.length > right;
+    el("text", { x: left ? high.x - 8 : high.x + 8, y: top - 1, "class": "peak", "text-anchor": left ? "end" : "start" }, svg, text);
   }
 
   // ---- time axis, in Europe/Berlin ----
@@ -171,6 +198,7 @@
     this.root = root;
     this.options = options;
     this.data = null;
+    this.top = null;
     this.index = -1; // point shown in the readout
     root.classList.add("chart");
     root.textContent = "";
@@ -209,6 +237,7 @@
     var W = this.width = this.root.clientWidth, H = o.height || 160;
     svg.textContent = "";
     this.geo = null;
+    this.top = null;
     this.tip.hidden = true;
     svg.setAttribute("width", W);
     svg.setAttribute("height", H);
@@ -232,11 +261,19 @@
     this.empty.hidden = found;
     this.svg.style.visibility = found ? "" : "hidden";
     if (!found) return;
-    (o.refLines || []).forEach(function(r) { take(r.value); });
+    // the upper value of a series at i: the top of its shading, else its line
+    function upper(s, i) { return s.band ? s.max[i] : s.opt.line !== false ? s.avg[i] : null; }
+    var uppers = [];
+    series.forEach(function(s) {
+      for (var i = 0; i < n; i++) uppers.push(upper(s, i));
+    });
+    var cut = limit(uppers);
+    if (cut != null) hi = Math.max(cut, lo);
+    (o.refLines || []).forEach(function(r) { if (cut == null || r.value <= cut) take(r.value); });
     if (o.zero !== false) { take(0); }
     if (o.cover) o.cover.forEach(take);
 
-    var T = series.some(function(s) { return s.opt.peak; }) ? 18 : 8, B = 20, R = 10;
+    var T = cut != null || series.some(function(s) { return s.opt.peak; }) ? 18 : 8, B = 20, R = 10;
     var count = H < 120 ? 2 : 4;
     // counts up to the number of intervals get one tick per whole number
     var ys = o.whole && hi - lo < count ? scale(lo, Math.max(hi, lo + 1), Math.max(1, Math.ceil(hi - lo))) : scale(lo, hi, count);
@@ -247,7 +284,8 @@
     if (to <= from) to = from + data.step_s * 1000;
     function r1(v) { return Math.round(v * 10) / 10; }
     function x(ms) { return r1(L + (ms - from) / (to - from) * (W - L - R)); }
-    function y(v) { return r1(T + (ys.hi - v) / (ys.hi - ys.lo) * (H - T - B)); }
+    function y(v) { return r1(T + (ys.hi - Math.min(v, ys.hi)) / (ys.hi - ys.lo) * (H - T - B)); }
+    this.top = ys.hi;
     var xs = data.t.map(x);
 
     ys.ticks.forEach(function(v, i) {
@@ -278,7 +316,7 @@
       if (s.band) el("path", { d: bandPath(n, xs, y, s.max, function(i) { return s.min[i]; }), "class": "band", style: "fill:" + s.opt.color }, svg);
     });
     (o.refLines || []).forEach(function(r) {
-      if (has(r.value)) el("line", { x1: L, x2: W - R, y1: y(r.value), y2: y(r.value), "class": "ref" }, svg);
+      if (has(r.value) && r.value <= ys.hi) el("line", { x1: L, x2: W - R, y1: y(r.value), y2: y(r.value), "class": "ref" }, svg);
     });
     series.forEach(function(s) {
       if (s.opt.line !== false) el("path", { d: linePath(n, xs, y, s.avg), "class": "line", style: "stroke:" + s.opt.color }, svg);
@@ -287,12 +325,24 @@
       if (!s.opt.peak) return;
       var at = -1;
       for (var i = 0; i < n; i++) if (has(s.avg[i]) && (at < 0 || s.avg[i] >= s.avg[at])) at = i;
-      if (at < 0 || s.avg[at] <= 0) return;
+      if (at < 0 || s.avg[at] <= 0 || s.avg[at] > ys.hi) return;
       var text = (s.opt.format || I18N.short)(s.avg[at]), half = 3.5 * text.length;
       el("circle", { cx: xs[at], cy: y(s.avg[at]), r: 3.5, "class": "peak", style: "fill:" + s.opt.color }, svg);
       el("text", { x: xs[at], y: y(s.avg[at]) - 7, "class": "peak",
         "text-anchor": xs[at] + half > W ? "end" : xs[at] - half < L ? "start" : "middle" }, svg, text);
     });
+
+    var marks = [];
+    xs.forEach(function(px, i) {
+      var mark = null;
+      series.forEach(function(s) {
+        var v = upper(s, i);
+        if (has(v) && v > ys.hi && (!mark || v > mark.v))
+          mark = { x: px, v: v, format: s.opt.format || I18N.short, attrs: { "class": "over", style: "fill:" + s.opt.color } };
+      });
+      if (mark) marks.push(mark);
+    });
+    overflow(svg, marks, T, W);
 
     var cursor = el("g", { "class": "cursor", visibility: "hidden" }, svg);
     var rule = el("line", { y1: T, y2: H - B }, cursor);
@@ -412,5 +462,7 @@
 
   Chart.when = when;
   Chart.scale = scale;
+  Chart.limit = limit;
+  Chart.overflow = overflow;
   window.Chart = Chart;
 })();

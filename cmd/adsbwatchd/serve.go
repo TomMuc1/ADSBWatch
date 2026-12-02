@@ -19,6 +19,7 @@ import (
 	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/alarm"
+	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/logx"
@@ -28,6 +29,7 @@ import (
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/safe"
 	"adsbwatch/internal/store"
+	"adsbwatch/internal/swap"
 	"adsbwatch/internal/sysinfo"
 	"adsbwatch/internal/tracker"
 	"adsbwatch/internal/web"
@@ -115,6 +117,10 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("port %d not available: %w", *port, err)
 	}
+	// What an interrupted restore or clear left behind goes before the databases are opened.
+	if err := backup.Clean(cs.DBPath()); err != nil {
+		log.Printf("database: %v", err)
+	}
 	// Aircraft database (aircraft.db next to adsbwatch.db): type/country per hex, looked up at the receiver.
 	ac := acdb.New(func() string { return filepath.Join(filepath.Dir(cs.DBPath()), acdb.FileName) },
 		func() string { return acdb.BaseFromReceiverURL(cs.Get().Receiver.URL) }, store.FlushEvery)
@@ -130,11 +136,6 @@ func cmdServe(args []string) error {
 		Dir:  ac.Dir,
 		Free: store.FreeBytes,
 		Logf: log.Printf,
-		Moving: func() {
-			if err := ac.Flush(time.Now()); err != nil {
-				log.Printf("aircraft database: %v", err)
-			}
-		},
 		Changed: func(loaded bool) {
 			n := applyReference(ac, refs, loaded)
 			if err := ac.Flush(time.Now()); err != nil {
@@ -175,14 +176,31 @@ func cmdServe(args []string) error {
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
 	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, ACStats: ac.Stats, ACBackup: func() (string, int64, error) { return ac.Backup(time.Now()) }, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
-			DBRotate: func() (string, error) {
-				info, err := wr.Rotate(time.Now())
-				if err != nil {
-					return "", err
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, RefCopy: refs.CopyTo, Free: store.FreeBytes,
+			ClearDB: func() error {
+				old, err := wr.Replace(time.Now(), "")
+				if err == nil && old != "" {
+					err = swap.Remove(old)
 				}
-				return filepath.Base(info.Archive), nil
-			}, AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
+				return err
+			},
+			ClearAircraft: func() error {
+				old, err := ac.Replace(time.Now(), "")
+				if err == nil && old != "" {
+					err = swap.Remove(old)
+				}
+				return err
+			},
+			Restore: func(zipPath string, list func(string) error) error {
+				// Not the context of the request: a restore that has begun is finished.
+				return backup.Restore(context.Background(), zipPath, ac.Dir(), backup.Targets{
+					Overflights: func(src string) (string, error) { return wr.Replace(time.Now(), src) },
+					Aircraft:    func(src string) (string, error) { return ac.Replace(time.Now(), src) },
+					List:        list, Free: store.FreeBytes, Logf: log.Printf,
+				})
+			},
+			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+			AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
 			InZone: func() int { return int(inZone.Load()) },
 			DBStatus: func() web.DBStatusDTO {
 				st := wr.Status()
@@ -190,11 +208,6 @@ func cmdServe(args []string) error {
 			}}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	cs.Subscribe(func(old, n config.Config) { // reference.db moves along with the database path
-		if n.Database.Path != old.Database.Path {
-			safe.Go("aircraft list", refs.Follow)
-		}
-	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	safe.Go("poller", func() { p.Run(ctx) })
@@ -323,7 +336,6 @@ func cmdServe(args []string) error {
 					if err := ac.Tick(now); err != nil {
 						log.Printf("aircraft database: %v", err)
 					}
-					refs.Follow() // retries, e.g. when a drive was not there
 					logx.Debugf("Schreibtakt: %d Positionen gepuffert", wr.Status().Buffered)
 				})
 			}

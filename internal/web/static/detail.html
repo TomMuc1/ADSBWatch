@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <script src="einsatz.js"></script>
@@ -35,7 +36,7 @@
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search_back">← Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search_back">← Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <p id="err" hidden></p>
 <main id="main" class="t12" hidden>
   <div id="map"></div>
@@ -58,6 +59,7 @@
 </main>
 <script src="vendor/leaflet.js"></script>
 <script src="smoothzoom.js"></script>
+<script src="icons.js"></script>
 <script>
 "use strict";
 I18N.ready.then(function() {
@@ -104,7 +106,9 @@ function show(id, detail, track) {
   P = detail.pass; pts = track.positions.filter(function(p) { return p.lat != null && p.lon != null; });
   document.getElementById("main").hidden = false;
   document.title = "ADSBWatch – " + (P.callsign || P.registration || P.hex.toUpperCase());
-  document.getElementById("title").textContent = (P.callsign || "–") + " · " + (P.registration || P.hex.toUpperCase());
+  var title = document.getElementById("title");
+  title.textContent = "";
+  title.append(ExtLink.call(P.callsign), " · ", P.registration ? ExtLink.reg(P.hex, P.registration) : ExtLink.hex(P.hex));
   document.getElementById("gpx").href = "/api/passes/" + id + "/track?format=gpx";
   document.getElementById("csv").href = "/api/passes/" + id + "/track?format=csv";
   kv();
@@ -119,7 +123,7 @@ function kv() {
   var table = document.getElementById("kv"); table.textContent = "";
   var ms = function(v) { return v ? I18N.dateTime(v) : "–"; };
   var rows = [
-    [t("detail.callsign"), dash(P.callsign)], [t("detail.hex"), P.hex.toUpperCase()], [t("detail.registration"), dash(P.registration)], [t("detail.type"), dash(P.type_desc || P.type_code)],
+    [t("detail.callsign"), ExtLink.call(P.callsign)], [t("detail.hex"), ExtLink.hex(P.hex)], [t("detail.registration"), ExtLink.reg(P.hex, P.registration)], [t("detail.type"), dash(P.type_desc || P.type_code)],
     [t("detail.operator"), dash(P.operator)], [t("detail.category"), dash(P.category)], [t("detail.source"), dash(P.sources)],
     [t("detail.first_seen"), ms(P.first_ts)], [t("detail.last_seen"), ms(P.last_ts)],
     [t("detail.in_zone"), P.zone_enter_ts ? I18N.time(P.zone_enter_ts) + " – " + (P.zone_leave_ts ? I18N.time(P.zone_leave_ts) : t("detail.still_open")) : "–"],
@@ -129,7 +133,7 @@ function kv() {
     [t("detail.emergency"), t(P.emergency ? "common.yes" : "common.no"), P.emergency ? "em" : ""], [t("detail.positions"), I18N.num(P.position_count)]
   ];
   if (einsatzLabel(P.einsatz)) rows.splice(6, 0, [t("detail.mission"), einsatzLabel(P.einsatz) + (P.einsatz_grund ? " (" + einsatzReason(P.einsatz_grund) + ")" : "")]);
-  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(el("td", r[0])); tr.appendChild(el("td", r[1], r[2])); table.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(el("td", r[0])); var td = el("td", null, r[2]); td.append(r[1]); tr.appendChild(td); table.appendChild(tr); });
 }
 
 function alarms(list) {
@@ -166,8 +170,7 @@ function initMap() {
     if (c.house && c.house.lat != null && c.house.lon != null) {
       var ll = [c.house.lat, c.house.lon];
       house = L.latLng(ll); render();
-      L.marker(ll, { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[24,24], iconAnchor:[12,12],
-        html:'<div style="font-size:20px;line-height:24px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff">\u{1F3E0}</div>' }) }).addTo(map);
+      L.marker(ll, { interactive:false, keyboard:false, icon:locationIcon() }).addTo(map);
       L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
       map.fitBounds(bounds.extend(ll), { padding:[30, 30] });
     }

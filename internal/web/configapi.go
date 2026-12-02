@@ -11,7 +11,6 @@ import (
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
-	"adsbwatch/internal/store"
 )
 
 type configResponse struct {
@@ -61,6 +60,7 @@ func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c := req.Config
+		c.Database.Path = old.Database.Path // only changed in config.json, never from the page
 		if req.MailPassword != nil && (len(*req.MailPassword) > 200 || strings.ContainsAny(*req.MailPassword, "\r\n\x00")) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -147,37 +147,4 @@ func (s *Server) mailTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]interface{}{"ok": true, "recipients": c.Mail.Recipients})
-}
-
-// dbCheck serves POST /api/db/check {"path": "..."}: is a database file usable at that path?
-// An empty path means the default location. Nothing is created or changed.
-func (s *Server) dbCheck(w http.ResponseWriter, r *http.Request) {
-	if s.Config == nil {
-		s.httpError(w, r, http.StatusNotFound, "err.web.no_settings")
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
-		return
-	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-		return
-	}
-	var req struct {
-		Path string `json:"path"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
-		s.httpError(w, r, http.StatusBadRequest, "err.web.bad_input")
-		return
-	}
-	p := strings.TrimSpace(req.Path)
-	if p == "" {
-		p = s.Config.DBPath()
-	}
-	if err := store.CheckWritable(p); err != nil {
-		writeJSON(w, map[string]interface{}{"ok": false, "path": p, "error": s.msg(r, err)})
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "path": p})
 }

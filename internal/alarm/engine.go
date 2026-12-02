@@ -49,6 +49,7 @@ const (
 	StatusGaveUp      = "gave_up"
 	StatusSuppressed  = "suppressed"
 	StatusNoRecipient = "no_recipient"
+	StatusMailOff     = "mail_off" // "Send mails" is switched off
 )
 
 // DefaultRetry are the pauses before retries 1..3 (SPEC 7).
@@ -260,6 +261,11 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 	info := e.info(cfg, r, t, now, lat, lon)
 	ent := Entry{Time: now, Trigger: now, Rule: r.Name, Aircraft: info.callsignOrHex(), Hex: t.Hex, Recipients: cfg.Mail.Recipients,
 		Callsign: info.Callsign, Registration: info.Reg, Einsatz: info.Einsatz, EinsatzGrund: info.EinsatzGrund}
+	if !cfg.Mail.Send {
+		ent.Status = StatusMailOff
+		e.log(ent)
+		return
+	}
 	if len(cfg.Mail.Recipients) == 0 {
 		ent.Status = StatusNoRecipient
 		e.log(ent)
@@ -277,6 +283,10 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 
 // flushSuppressed sends one summary mail once the hourly limit has room again.
 func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
+	if !cfg.Mail.Send {
+		e.suppressed = nil // already in the alert log; no late summary after switching on again
+		return
+	}
 	if len(e.suppressed) == 0 || len(cfg.Mail.Recipients) == 0 || e.windowCount(now) >= cfg.Mail.MaxPerHour {
 		return
 	}
@@ -357,6 +367,11 @@ func (e *Engine) deliver(ent Entry, subject, body string) {
 			retry = DefaultRetry
 		}
 		for attempt := 1; ; attempt++ {
+			if !e.Store.Get().Mail.Send { // switched off while waiting for a retry
+				ent.Time, ent.Status = time.Now(), StatusMailOff
+				e.log(ent)
+				return
+			}
 			err := e.sendOnce(ent.Recipients, subject, body)
 			ent.Time, ent.Attempt = time.Now(), attempt
 			if err == nil {
@@ -438,6 +453,12 @@ func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string,
 }
 
 func (e *Engine) system(ent Entry, cfg config.Config, subject, body string) {
+	if !cfg.Mail.Send {
+		ent.Status = StatusMailOff
+		ent.Error = subject
+		e.log(ent)
+		return
+	}
 	if len(cfg.Mail.Recipients) == 0 {
 		ent.Status = StatusNoRecipient
 		ent.Error = subject

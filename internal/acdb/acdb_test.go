@@ -1,12 +1,10 @@
 package acdb
 
 import (
-	"archive/zip"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -210,41 +208,7 @@ func TestPathChangeWritesToNewFile(t *testing.T) {
 	}
 }
 
-func TestBackupMakesZipAndLeavesNoTempFile(t *testing.T) {
-	dir := t.TempDir()
-	l := newLookup(t, "", dir)
-	defer l.Close(time.Now())
-	l.Get("3c01c3")
-	l.mu.Lock()
-	l.apply(l.cache["3c01c3"], Info{TypeCode: "E190"}, true, time.Now())
-	l.mu.Unlock()
-	p, size, err := l.Backup(time.Date(2026, 11, 24, 10, 15, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Base(p) != "aircraft-20261124-1115.zip" || size <= 0 { // Berlin = UTC+1 in November
-		t.Fatalf("%s %d", p, size)
-	}
-	zr, err := zip.OpenReader(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zr.Close()
-	if len(zr.File) != 1 || zr.File[0].Name != FileName || zr.File[0].UncompressedSize64 == 0 {
-		t.Fatalf("%+v", zr.File)
-	}
-	ents, _ := os.ReadDir(dir)
-	for _, e := range ents {
-		if strings.Contains(e.Name(), ".tmp.") {
-			t.Errorf("temp file left: %s", e.Name())
-		}
-	}
-	if _, _, err := l.Backup(time.Date(2026, 11, 24, 10, 15, 30, 0, time.UTC)); err == nil {
-		t.Error("same minute must not overwrite")
-	}
-}
-
-func TestCopyToAndListBackups(t *testing.T) {
+func TestCopyTo(t *testing.T) {
 	dir := t.TempDir()
 	l := newLookup(t, "", dir)
 	defer l.Close(time.Now())
@@ -260,13 +224,5 @@ func TestCopyToAndListBackups(t *testing.T) {
 	}
 	if l.Dir() != dir {
 		t.Errorf("Dir %s", l.Dir())
-	}
-	for _, n := range []string{"aircraft-20261101-0800.zip", "aircraft-20261124-1115.zip", "aircraft-20261124-1115.tmp.db", "other.zip"} {
-		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600)
-	}
-	os.Mkdir(filepath.Join(dir, "aircraft-dir.zip"), 0o700)
-	b := ListBackups(dir)
-	if len(b) != 2 || b[0].Name != "aircraft-20261124-1115.zip" || b[1].Name != "aircraft-20261101-0800.zip" || b[0].Size != 1 {
-		t.Errorf("%+v", b)
 	}
 }

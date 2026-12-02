@@ -10,6 +10,7 @@
 <title data-i18n="title.alarms">ADSBWatch – Alerts</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <script src="einsatz.js"></script>
@@ -23,7 +24,7 @@
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><span data-i18n="nav.alarms">Alerts</span><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><span data-i18n="nav.alarms">Alerts</span><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <div class="panel"><h2 data-i18n="alarms.title">Alert log</h2><div class="pb" style="overflow-x:auto">
 <p id="empty" hidden data-i18n="alarms.empty">No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.</p>
@@ -34,7 +35,7 @@
 <script>
 "use strict";
 I18N.ready.then(function() {
-function cell(tr, text, cls) { var td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td); }
+function cell(tr, text, cls) { var td = document.createElement("td"); td.append(text); if (cls) td.className = cls; tr.appendChild(td); }
 function load() {
   fetch("/api/alarms").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(list) {
     var tb = document.querySelector("#t tbody"); tb.textContent = "";
@@ -43,8 +44,8 @@ function load() {
       cell(tr, I18N.dateTime(Date.parse(e.time)));
       cell(tr, I18N.alarmRule(e.rule));
       // The hex code only stands in when neither is known; system entries have no aircraft.
-      cell(tr, e.callsign || (!e.registration && e.hex ? e.hex.toUpperCase() : "–"));
-      cell(tr, e.registration || "–");
+      cell(tr, !e.callsign && !e.registration && e.hex ? ExtLink.hex(e.hex) : ExtLink.call(e.callsign));
+      cell(tr, ExtLink.reg(e.hex, e.registration));
       var mc = document.createElement("td"), mn = einsatzNode(e.einsatz, e.einsatz_grund);
       if (mn) mc.appendChild(mn); else mc.textContent = "–";
       tr.appendChild(mc);

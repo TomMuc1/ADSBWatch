@@ -2,8 +2,6 @@ package reflist
 
 import (
 	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -92,38 +90,6 @@ func TestBuildFlagYesWins(t *testing.T) {
 	e, _ := l.Lookup("f00001")
 	if !e.Military || !e.Interesting || !e.PIA || !e.LADD {
 		t.Errorf("flags: %+v", e)
-	}
-}
-
-func export(t *testing.T, l *List) []byte {
-	t.Helper()
-	var out bytes.Buffer
-	if err := l.Export(&out); err != nil {
-		t.Fatal(err)
-	}
-	return out.Bytes()
-}
-
-func TestExportRoundTrip(t *testing.T) {
-	for _, file := range []string{"tar1090.csv.gz", "opensky.csv", "plane-alert.csv", "bom-semicolon.csv", "duplicates.csv", "broken-some.csv"} {
-		first, _ := buildFile(t, file)
-		data := export(t, first)
-		second, o := build(t, bytes.NewReader(data))
-		a, b := entries(t, first), entries(t, second)
-		if !reflect.DeepEqual(a, b) || o.Skipped != 0 || o.Accepted != len(a) {
-			t.Errorf("%s: %+v\n first %+v\nsecond %+v", file, o, a, b)
-		}
-	}
-	l, _ := buildFile(t, "tar1090.csv")
-	z, err := gzip.NewReader(bytes.NewReader(export(t, l)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text, _ := io.ReadAll(z)
-	want := "hex;registration;type_code;type_desc;operator;year;military;interesting;pia;ladd\n" +
-		"f00001;XX-AAA;A20N;AIRBUS A-320neo;Example Air;2019;0;0;0;0\n"
-	if !strings.HasPrefix(string(text), want) {
-		t.Errorf("export begins:\n%.200s", text)
 	}
 }
 

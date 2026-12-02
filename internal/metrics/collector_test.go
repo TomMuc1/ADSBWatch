@@ -170,6 +170,29 @@ func TestCollectorStatistics(t *testing.T) {
 	missing(t, c.Flush(), Peak, Positions, Strong, Gain, NewAc, DecCPU)
 }
 
+// A window during which the decoder started is dropped as a whole.
+func TestCollectorDecoderRestart(t *testing.T) {
+	c := NewCollector()
+	for i, x := range []struct {
+		start float64
+		used  bool
+	}{
+		{999, true}, {1000, false}, {1030, false}, {1060, false}, {1061, true},
+	} {
+		s := online(t0.Add(time.Duration(i)*time.Minute), 1)
+		s.Stats = fullStats(1060, 60)
+		s.Stats.DecoderStart = fp(x.start)
+		c.Add(s)
+		r := c.Flush()
+		if x.used {
+			want(t, r, Peak, -2, -2, -2)
+			want(t, r, Positions, 80, 80, 80)
+		} else {
+			missing(t, r, Signal, Peak, Noise, Positions, Strong, Gain, NewAc, NewSingle, DecCPU)
+		}
+	}
+}
+
 func TestCollectorSignalSource(t *testing.T) {
 	c := NewCollector()
 	a := plane("a", t0, 50.1, 8)

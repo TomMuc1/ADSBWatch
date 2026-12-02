@@ -110,33 +110,6 @@ func TestNewerSchemaRefused(t *testing.T) {
 	}
 }
 
-func TestCheckWritable(t *testing.T) {
-	dir := t.TempDir()
-	if err := CheckWritable(filepath.Join(dir, "x.db")); err != nil {
-		t.Fatal(err)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Fatalf("probe left files: %v", entries)
-	}
-	for _, c := range []struct{ path, want string }{
-		{"relativ/x.db", "start with /"},
-		{filepath.Join(dir, "fehlt", "x.db"), "does not exist"},
-		{dir, "folder"},
-	} {
-		if err := CheckWritable(c.path); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v", c.path, err)
-		}
-	}
-	ro := filepath.Join(dir, "ro")
-	os.Mkdir(ro, 0o500)
-	if os.Geteuid() != 0 {
-		if err := CheckWritable(filepath.Join(ro, "x.db")); err == nil || !strings.Contains(err.Error(), "is not allowed") {
-			t.Errorf("readonly: %v", err)
-		}
-	}
-}
-
-// undoV7 turns a current database back into one of schema 6, for the tests that go back further.
 func undoV7(t *testing.T, d *DB) {
 	t.Helper()
 	for _, q := range []string{

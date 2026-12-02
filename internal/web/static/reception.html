@@ -30,7 +30,7 @@
 </style>
 </head>
 <body>
-<header class="nav"><h1>ADSBWatch</h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
+<header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="rcv"></span></div>
 <p id="err" role="alert"></p>
@@ -124,6 +124,7 @@ function legendOf(data) {
   var items = [];
   Array.prototype.slice.call(arguments, 1).forEach(function(id) {
     var c = charts[id];
+    if ($("c-" + id).closest("[hidden]")) return; // a part which is not delivered
     c.options.series.forEach(function(s, i) {
       var k = c.keys[i], values = k ? data.series[k].avg : data.ref && data.ref.avg;
       if (filled(values)) items.push({ name: s.name, color: s.color, kind: s.line === false ? "area" : "line" });
@@ -142,14 +143,16 @@ function render(data, name) {
     if (data.last[k] != null) data.last[k] *= factor;
   });
 
-  // Parts the receiver does not deliver (no stats.json) are hidden. Without
-  // any messages nothing is known about that, so everything stays.
+  // Parts the receiver does not deliver (no stats.json) are hidden in every
+  // range, and come back with their history. Without any messages nothing is
+  // known about that, so everything stays.
   var heard = filled(data.series.msgs.avg);
+  function gone(keys) { return heard && data.recent.msgs && !keys.some(function(k) { return data.recent[k]; }); }
   [["b-positions", ["positions"]], ["p-new", ["new_ac", "new_single"]], ["p-signal", ["signal", "peak", "noise"]],
     ["p-strong", ["strong", "gain"]], ["b-gain", ["gain"]], ["p-temp", ["rcv_temp"]], ["p-devcpu", ["rcv_cpu"]], ["p-cpu", ["dec_cpu"]]].forEach(function(x) {
-    $(x[0]).hidden = heard && !x[1].some(function(k) { return filled(data.series[k].avg); });
+    $(x[0]).hidden = gone(x[1]);
   });
-  $("c-strong").hidden = heard && !filled(data.series.strong.avg);
+  $("c-strong").hidden = gone(["strong"]);
   $("h-device").hidden = $("p-temp").hidden && $("p-devcpu").hidden && $("p-cpu").hidden;
 
   var peak = null;
@@ -172,7 +175,9 @@ function render(data, name) {
   legend("aircraft", legendOf(data, "aircraft"));
   legend("new", legendOf(data, "new"));
   legend("signal", legendOf(data, "signal").concat([{ name: t("reception.limit_dashed", { value: LIMIT_DBFS }).replace("-", "−"), kind: "dash" }]));
-  legend("range", legendOf(data, "range").concat(peak == null ? [] : [{ name: t("reception.peak_dashed"), kind: "dash" }]));
+  // a peak far above the rest is cut off: then there is no dashed line, but its number
+  var dashed = peak != null && !(peak > charts.range.chart.top);
+  legend("range", legendOf(data, "range").concat(dashed ? [{ name: t("reception.peak_dashed"), kind: "dash" }] : []));
   legend("strong", legendOf(data, "strong", "gain"));
 
   var last = data.last;

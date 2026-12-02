@@ -167,6 +167,17 @@ func TestMetricsDaysAndWeeksFollowBerlin(t *testing.T) {
 	}
 }
 
+func TestMetricsMaxIsAtLeastAYearWide(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	metricsDB(t, p, 3600, metricsNow.AddDate(0, -3, 0), metricsNow.AddDate(0, -3, 1), 3)
+	s, _ := metricsServer(t, p)
+	_, d := getMetrics(t, s, "range=max&keys=msgs")
+	_, year := getMetrics(t, s, "range=1y&keys=msgs")
+	if d.StepS != 86400 || len(d.T) != len(year.T) || d.T[0] != year.T[0] || filled(d.Series["msgs"].Avg) == 0 {
+		t.Errorf("max: %d points from %d, step %d; 1y: %d from %d", len(d.T), d.T[0], d.StepS, len(year.T), year.T[0])
+	}
+}
+
 func TestMetricsGapsAndFuture(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "m.db")
 	base := metricsNow.Truncate(time.Minute)
@@ -221,7 +232,7 @@ func TestMetricsWithoutDatabase(t *testing.T) {
 	}
 	// No data at all.
 	s.Metrics = store.NewWriter(func() string { return "/dev/null/nope/a.db" })
-	if code, d := getMetrics(t, s, "range=max&keys=msgs"); code != 200 || len(d.T) != 1 || filled(d.Series["msgs"].Avg) != 0 {
+	if code, d := getMetrics(t, s, "range=max&keys=msgs"); code != 200 || len(d.T) != 365 || d.StepS != 86400 || filled(d.Series["msgs"].Avg) != 0 {
 		t.Errorf("empty: %d %+v", code, d)
 	}
 }
@@ -313,5 +324,48 @@ func TestMetricsReceiverDevice(t *testing.T) {
 		if l := d.Last[key]; l == nil || *l != want {
 			t.Errorf("%s: last %v", key, l)
 		}
+	}
+}
+
+// A receiver which has been off for 10 minutes left no values: msgs is not recent
+// then, and the reception page hides nothing.
+func TestMetricsRecentOffline(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	metricsDB(t, p, 60, metricsNow.Add(-time.Hour), metricsNow.Add(-10*time.Minute), 10)
+	s, _ := metricsServer(t, p)
+	code, got := getMetrics(t, s, "range=1h&keys=msgs")
+	if code != 200 || got.Recent["msgs"] || filled(got.Series["msgs"].Avg) == 0 {
+		t.Errorf("code %d, recent %v", code, got.Recent)
+	}
+}
+
+func TestMetricsRecent(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "m.db")
+	// Only in the database: msgs until 2 minutes ago, noise until 10 minutes ago.
+	metricsDB(t, p, 60, metricsNow.Add(-time.Hour), metricsNow.Add(-2*time.Minute), 10)
+	d, err := store.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := metrics.NoValues()
+	v[metrics.Noise] = metrics.Value{Avg: -30, Min: -31, Max: -29}
+	old := metricsNow.Add(-10 * time.Minute).Truncate(time.Minute)
+	_, err = d.SQL.Exec(`INSERT OR REPLACE INTO metrics(res, ts, data) VALUES (?,?,?)`, 60, old.UnixMilli(), v.Encode())
+	d.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := metricsServer(t, p)
+	for _, rg := range []string{"1h", "30d", "max"} {
+		code, got := getMetrics(t, s, "range="+rg+"&keys=msgs,noise")
+		if code != 200 {
+			t.Fatal(rg, code)
+		}
+		if !got.Recent["msgs"] || got.Recent["noise"] {
+			t.Errorf("%s: recent %v", rg, got.Recent)
+		}
+	}
+	if _, got := getMetrics(t, s, "range=1h&keys=noise"); filled(got.Series["noise"].Avg) == 0 {
+		t.Error("the history of noise is gone")
 	}
 }

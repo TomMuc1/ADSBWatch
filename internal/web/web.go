@@ -48,23 +48,29 @@ type Server struct {
 	DB func() (*store.DB, error)
 	// Metrics serves /api/metrics; nil = not available.
 	Metrics MetricsSource
-	// DBCopy copies the running database to a new file (switch with "copy"); nil = not available.
+	// DBCopy copies the running database to a new file (backup); nil = not available.
 	DBCopy func(dst string) error
-	// DBRotate archives the running database as ZIP and starts a new one; returns the archive's file name.
-	DBRotate func() (string, error)
-	// VolumesDir is the folder listed as "drives" (default per platform, see volumes_*.go; injectable for tests).
-	VolumesDir string
+	// RefCopy copies the loaded aircraft list to a new file (reflist.ErrNotLoaded = there is
+	// none). With DBCopy, ACCopy and ACDir it makes up /api/backup; nil = left out.
+	RefCopy func(dst string) error
+	// Restore puts the databases of the backup ZIP at zipPath in place; list replaces the
+	// aircraft list ("" = removes it). ClearDB and ClearAircraft empty one database. All
+	// three are nil without databases.
+	// Free reports the free bytes in a folder (checked before a restore); nil = not checked.
+	Free          func(dir string) (uint64, error)
+	Restore       func(zipPath string, list func(src string) error) error
+	ClearDB       func() error
+	ClearAircraft func() error
 	// Events returns the newest system events (database + pending), newest first. Optional.
 	Events func(n int) ([]store.Event, error)
 	// DBStatus reports the database state; nil = no database attached.
 	DBStatus func() DBStatusDTO
 	// Lookup returns aircraft database info for a hex address (never blocks); nil = none.
 	Lookup func(hex string) acdb.Info
-	// ACStats / ACBackup serve /api/acdb and /api/acdb/backup; nil = no aircraft database.
-	ACStats  func() acdb.Stats
-	ACBackup func() (path string, size int64, err error)
-	// ACCopy copies the running aircraft database to a new file; ACDir is its folder (with the
-	// backups). Both enable downloads under /api/download/; nil = not available.
+	// ACStats serves /api/acdb; nil = no aircraft database.
+	ACStats func() acdb.Stats
+	// ACCopy copies the running aircraft database to a new file; ACDir is its folder, which is
+	// the data folder. nil = not available.
 	ACCopy func(dst string) error
 	ACDir  func() string
 	// RefList is the aircraft list (/api/reflist…); nil = not available.
@@ -100,19 +106,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/config", s.configAPI)
 	mux.HandleFunc("/api/i18n", s.i18nAPI)
 	mux.HandleFunc("/api/mail/test", s.mailTest)
-	mux.HandleFunc("/api/db/check", s.dbCheck)
-	mux.HandleFunc("/api/db/inspect", s.dbInspect)
-	mux.HandleFunc("/api/db/switch", s.dbSwitch)
-	mux.HandleFunc("/api/db/volumes", s.dbVolumes)
-	mux.HandleFunc("/api/db/archives", s.dbArchives)
-	mux.HandleFunc("/api/db/rotate", s.dbRotate)
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
-	mux.HandleFunc("/api/acdb/backup", s.acdbBackup)
 	mux.HandleFunc("/api/reflist", s.reflistInfo)
 	mux.HandleFunc("/api/reflist/load", s.reflistLoad)
 	mux.HandleFunc("/api/reflist/upload", s.reflistUpload)
 	mux.HandleFunc("/api/reflist/remove", s.reflistRemove)
-	mux.HandleFunc("/api/download/", s.download)
+	mux.HandleFunc("/api/backup", s.backup)
+	mux.HandleFunc("/api/backup/restore", s.backupRestore)
+	mux.HandleFunc("/api/db", s.dbInfo)
+	mux.HandleFunc("/api/db/clear", s.dbClear)
+	mux.HandleFunc("/api/acdb/clear", s.acdbClear)
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
 	mux.HandleFunc("/api/stats", s.stats)

@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <style>
@@ -110,7 +111,7 @@
 <div id="split" title="Drag to change the width" data-i18n-title="map.split"></div>
 <aside class="side">
   <div class="top panel">
-    <h1>ADSBWatch</h1>
+    <h1><a href="./">ADSBWatch</a></h1>
     <a href="search.html" data-i18n="nav.search">Search</a> <a href="alarms.html" data-i18n="nav.alarms">Alerts</a> <a href="stats.html" data-i18n="nav.stats">Statistics</a> <a href="reception.html" data-i18n="nav.reception">Reception</a> <a href="status.html" data-i18n="nav.status">Status</a> <a href="settings.html" data-i18n="nav.settings">Settings</a>
   </div>
   <div class="panel">
@@ -151,7 +152,7 @@
 </main>
 <div id="help"><div class="box">
   <h2 data-i18n="map.help.title">Help</h2>
-  <p data-i18n="map.help.altitude">Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your home with the “Set home” button on the map. The “Altitude from/to” filter applies at any distance.</p>
+  <p data-i18n="map.help.altitude">Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your location with the “Set location” button on the map. The “Altitude from/to” filter applies at any distance.</p>
   <p data-i18n="map.help.colors">Grey = position older than 15 s, red = emergency, orange background = inside an alert zone (red circles).</p>
   <p data-i18n="map.help.column">The right column can be resized at the divider and shown or hidden with “◂ ▸” on the map.</p>
   <p data-i18n="map.help.credit">Map © OpenStreetMap contributors.</p>
@@ -171,9 +172,9 @@ function flag(cc) {
 function vArrow(a) { return a.vrate_ms == null ? "" : a.vrate_ms > 1.524 ? " ▲" : a.vrate_ms < -1.524 ? " ▼" : ""; }   // 300 ft/min
 var COLS = [
   { k:"country", title:t("list.col.country"), v:function(a){return a.country||"";}, f:function(a){return flag(a.country);} },
-  { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";} },
+  { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";}, node:function(a){return a.flight ? ExtLink.call(a.flight) : null;} },
   { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
-  { k:"reg", title:t("list.col.registration"), opt:1, v:function(a){return a.reg||"";} },
+  { k:"reg", title:t("list.col.registration"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(a.hex, a.reg) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
   { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
@@ -441,8 +442,7 @@ function drawHouse() {
   var zb = $("zoneBtn"); if (zb) zb.disabled = !(cfg && cfg.house.lat != null && cfg.house.lon != null);
   if (!cfg || cfg.house.lat == null || cfg.house.lon == null) return;
   var ll = [cfg.house.lat, cfg.house.lon];
-  houseMarker = L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon:L.divIcon({ className:"", iconSize:[24,24], iconAnchor:[12,12],
-    html:'<div style="font-size:20px;line-height:24px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff">\u{1F3E0}</div>' }) }).addTo(map);
+  houseMarker = L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon:locationIcon() }).addTo(map);
   // round distances in the displayed unit: 50…450 km, else 25…250 mi or NM
   var unitKm = U.size("dist"), step = unitKm === 1 ? 50 : 25, last = unitKm === 1 ? 450 : 250;
   for (var n = step; n <= last; n += step) {
@@ -614,10 +614,10 @@ function showInfo() {
   if (!a) { box.style.display = "none"; if (selected) selected = null; return; }
   box.textContent = "";
   var x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; x.onclick = function() { selectAc(null); };
-  var h = document.createElement("h2"); h.textContent = (a.flight || "–") + " · " + (a.reg || a.hex);
+  var h = document.createElement("h2"); h.append(ExtLink.call(a.flight), " · ", a.reg ? ExtLink.reg(a.hex, a.reg) : ExtLink.hex(a.hex));
   box.appendChild(x); box.appendChild(h);
   var rows = [
-    [t("map.info.registration"), a.reg || "–"], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
+    [t("map.info.registration"), ExtLink.reg(a.hex, a.reg)], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
     [t("map.info.altitude"), a.ground ? t("map.ground") : a.alt_m == null ? "–" : altText(a)],
     [t("map.info.distance"), a.dist_km == null ? "–" : t("map.info.dist_slant", {dist:U.dist(a.dist_km, 2), slant:U.dist(a.slant_km, 2)})],
     [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + fmt(a.bearing,0) + "°)"],
@@ -630,7 +630,7 @@ function showInfo() {
     [t("map.info.position"), a.has_pos ? fmt(a.lat,4) + (I18N.num(1.5, 1).indexOf(",") < 0 ? ", " : "; ") + fmt(a.lon,4) + (a.pos_fresh ? "" : " " + t("map.info.pos_stale")) : t("map.info.pos_none")],
     [t("map.info.signal"), a.rssi == null ? "–" : fmt(a.rssi,1) + " dBFS"], [t("map.info.last_seen"), fmt(a.seen_s,0) + " s"] ];
   var tb = document.createElement("table");
-  rows.forEach(function(r) { var tr = document.createElement("tr"), c = document.createElement("td"); c.textContent = r[1]; tr.appendChild(c); tb.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"), c = document.createElement("td"); c.append(r[1]); tr.appendChild(c); tb.appendChild(tr); });
   box.appendChild(tb); box.style.display = "block";
 }
 

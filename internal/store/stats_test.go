@@ -78,7 +78,7 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 func TestStatsEmpty(t *testing.T) {
 	d := statDB(t)
-	for rng, n := range map[string]int{Range24h: 24, Range7d: 7, Range30d: 30, Range90d: 90, Range1y: 52, RangeMax: 1} {
+	for rng, n := range map[string]int{Range24h: 24, Range7d: 7, Range30d: 30, Range90d: 90, Range1y: 52, RangeMax: 52} {
 		s := stats(t, d, "2026-11-18 14:30", rng)
 		if len(s.T) != n || len(s.Series.Passes) != n || len(s.Series.Aircraft) != n || s.Total != (StatTotals{}) || s.First != 0 ||
 			s.Prev != nil || s.New != nil || s.Days != 0 || s.Busiest != nil || s.DurMedian != nil || s.DurMax != nil ||
@@ -129,15 +129,16 @@ func TestStatsWindowsAndSteps(t *testing.T) {
 
 func TestStatsMaxStep(t *testing.T) {
 	for _, c := range []struct{ first, step, from string }{
-		{"2026-08-21 23:00", StepDay, "2026-08-21 00:00 CEST"},  // 90 days with today
-		{"2026-08-20 23:00", StepWeek, "2026-08-17 00:00 CEST"}, // 91 days
+		{"2026-08-20 23:00", StepWeek, "2025-11-24 00:00 CET"},  // three months: as wide as "1y"
+		{"2025-05-18 12:00", StepWeek, "2025-05-12 00:00 CEST"}, // 18 months: from the first pass
 		{"2024-11-18 01:00", StepWeek, "2024-11-18 00:00 CET"},  // exactly two years
+		{"2023-11-15 12:00", StepMonth, "2023-11-01 00:00 CET"}, // three years
 		{"2024-11-17 23:00", StepMonth, "2024-11-01 00:00 CET"}, // longer
 	} {
 		d := statDB(t)
 		statPass(t, d, "a", c.first)
 		s := stats(t, d, "2026-11-18 14:30", RangeMax)
-		if s.Step != c.step || local(s.From) != c.from || s.Total.Passes != 1 || s.Series.Passes[0] != 1 || s.Prev != nil || s.New != nil {
+		if s.Step != c.step || local(s.From) != c.from || s.Total.Passes != 1 || sum(s.Series.Passes) != 1 || s.Prev != nil || s.New != nil {
 			t.Errorf("%s: %s %s %+v", c.first, s.Step, local(s.From), s.Total)
 		}
 	}

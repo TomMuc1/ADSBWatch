@@ -185,13 +185,14 @@
       var data = view.data, svg = view.svg, v = data.values, n = v.length;
       var max = Math.max.apply(null, v.concat([0]));
       if (!(max > 0)) return;
-      var T = kind === "line" ? 18 : 8, B = 20, R = 6;
-      var ys = Chart.scale(0, kind === "hist" ? Math.max(max, 4) : max, 4);
+      var cut = Chart.limit(v), end = cut != null ? cut : max;
+      var T = kind === "line" || cut != null ? 18 : 8, B = 20, R = 6;
+      var ys = Chart.scale(0, kind === "hist" ? Math.max(end, 4) : end, 4);
       var texts = ys.ticks.map(function(x) { return I18N.num(x, ys.digits); });
       var L = 10 + 6.6 * Math.max.apply(null, texts.map(function(s) { return s.length; }).concat([3]));
       var slot = (W - L - R) / n;
       function x(i) { return Math.round((L + (i + 0.5) * slot) * 10) / 10; }
-      function y(value) { return Math.round((T + (ys.hi - value) / ys.hi * (H - T - B)) * 10) / 10; }
+      function y(value) { return Math.round((T + (ys.hi - Math.min(value, ys.hi)) / ys.hi * (H - T - B)) * 10) / 10; }
       ys.ticks.forEach(function(value, i) {
         el("line", { x1: L, x2: W - R, y1: y(value), y2: y(value), "class": "grid" }, svg);
         el("text", { x: L - 5, y: y(value) + 4, "text-anchor": "end" }, svg).textContent = texts[i];
@@ -212,8 +213,10 @@
         el("path", { d: "M" + x(0) + " " + y(0) + "L" + path + "L" + x(n - 1) + " " + y(0) + "Z", style: "fill:url(#" + id + ")" }, svg);
         el("path", { d: "M" + path, "class": "line main" }, svg);
         var top = v.indexOf(max);
-        el("circle", { cx: x(top), cy: y(max), r: 3.5, "class": "peak main" }, svg);
-        el("text", { x: x(top), y: y(max) - 7, "class": "peak", "text-anchor": "middle" }, svg).textContent = data.format(max);
+        if (max <= ys.hi) {
+          el("circle", { cx: x(top), cy: y(max), r: 3.5, "class": "peak main" }, svg);
+          el("text", { x: x(top), y: y(max) - 7, "class": "peak", "text-anchor": "middle" }, svg).textContent = data.format(max);
+        }
       } else {
         var width = slot * 0.6, base = y(0);
         v.forEach(function(value, i) {
@@ -223,6 +226,11 @@
             "q" + r + " 0 " + r + " " + r + "V" + base + "Z", "class": "column" }, svg);
         });
       }
+      var marks = [];
+      v.forEach(function(value, i) {
+        if (value > ys.hi) marks.push({ x: x(i), v: value, format: data.format, attrs: { "class": "over main" } });
+      });
+      Chart.overflow(svg, marks, T, W);
       var cursor = el("g", { "class": "cursor", visibility: "hidden" }, svg);
       var rule = el("line", { y1: T, y2: H - B }, cursor);
       var dot = el("circle", { r: 3.5, "class": "main" }, cursor);

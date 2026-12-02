@@ -6,10 +6,8 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"time"
 
 	"adsbwatch/internal/config"
-	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
 )
 
@@ -126,32 +124,4 @@ func (s *Server) reflistRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reflistReply(w, r, s.RefList.Remove())
-}
-
-// downloadReflist sends the loaded list as gzip CSV, named after the day it was loaded.
-func (s *Server) downloadReflist(w http.ResponseWriter, r *http.Request) {
-	list, err := s.RefList.Snapshot()
-	if err != nil {
-		if errors.Is(err, reflist.ErrNotLoaded) {
-			s.httpError(w, r, http.StatusNotFound, "err.download.not_found")
-			return
-		}
-		s.httpError(w, r, http.StatusInternalServerError, "err.download.copy", "error", i18n.Msg(s.lang(r), err))
-		return
-	}
-	defer list.Close()
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		loc = time.UTC
-	}
-	day := time.UnixMilli(list.Origin().TimeMs).In(loc).Format("2006-01-02")
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="adsbwatch-aircraft-`+day+`.csv.gz"`)
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodHead {
-		return
-	}
-	if err := list.Export(w); err != nil {
-		panic(http.ErrAbortHandler) // headers are out: cut the connection, no half file
-	}
 }

@@ -17,7 +17,7 @@ Check in a terminal:  dpkg --print-architecture   (must print "arm64" or "armhf"
    At the end the installer prints the address, e.g. http://192.168.1.10:8090
 
 3. Open the web interface (from any computer or the Pi itself) and open Settings:
-   set your home, the receiver URL, mail and alert rules.
+   set your location, the receiver URL, mail and alert rules.
    Receiver: PiAware/dump1090-fa or readsb/tar1090. Typical addresses:
      http://192.168.1.10:8080/data/aircraft.json     (PiAware)
      http://192.168.1.10/tar1090/data/aircraft.json  (tar1090)
@@ -50,8 +50,8 @@ Status and logs
    journalctl -u adsbwatchd
    Log files: /var/log/adsbwatch/
    Settings: ~/ADSBWatch/config.json
-   Database: the path is shown under Settings -> Database
-   (new installation: ~/ADSBWatch/adsbwatch.db)
+   Databases: folder, file names and sizes are shown under
+   Settings -> Databases (new installation: ~/ADSBWatch/)
 
 About writing to disk
    To spare the SD card, the service writes only once an hour and when the
@@ -59,8 +59,13 @@ About writing to disk
    Alert log writes immediately before the page is shown.
    After a power failure up to one hour of data may be missing.
 
+Backing up the data
+   Settings -> Databases -> "Download backup" saves all databases in one ZIP
+   file on your computer. "Restore from backup" puts them back. The settings
+   are not in this file, see below.
+
 Backing up the settings
-   All settings (home, receiver, mail, alert rules) are in one file:
+   All settings (location, receiver, mail, alert rules) are in one file:
    ~/ADSBWatch/config.json. To back up, copy this file somewhere else,
    e.g. from another computer:
      scp <user>@<pi-ip>:ADSBWatch/config.json .
@@ -76,19 +81,5 @@ Data folder in your home directory
    The installer creates ~/ADSBWatch (owner: the service, group: your group,
    permissions 2770). Only this folder is visible to the service, the rest of
    your home directory is not. New installation: the database is stored there.
-   Update: the previous path is kept; to move it, enter the path
-   /home/<user>/ADSBWatch/adsbwatch.db under Settings -> Database, save and
-   choose "Take existing data along (copy)".
+   Update: the previous database path is kept.
    This folder is never deleted by --uninstall or --purge.
-
-Optional: USB stick/SSD for the database
-   The drive must be mounted permanently under /mnt/<name> (entry in
-   /etc/fstab). The desktop automount under /media/<user> belongs to that user
-   and is not writable for the service.
-   First: create the folder (sudo mkdir /mnt/data), find the UUID with
-   "sudo blkid" and your group with "id -gn". Examples for /etc/fstab:
-     ext4:   UUID=<uuid>  /mnt/data  ext4   defaults,nofail  0  2
-             then: sudo chown adsbwatch:<group> /mnt/data && sudo chmod 2770 /mnt/data
-     exFAT:  UUID=<uuid>  /mnt/data  exfat  uid=adsbwatch,gid=<group>,umask=007,nofail  0  0
-   Then run "sudo mount -a" and change the database path in Settings,
-   e.g. /mnt/data/adsbwatch.db.

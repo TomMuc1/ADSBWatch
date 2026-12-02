@@ -4,10 +4,8 @@ package reflist
 // a .part file, which the caller renames over the old one.
 
 import (
-	"compress/gzip"
 	"context"
 	"database/sql"
-	"encoding/csv"
 	"errors"
 	"io"
 	"io/fs"
@@ -331,42 +329,4 @@ func (l *List) Lookup(hex string) (Entry, bool) {
 		return Entry{}, false
 	}
 	return e, true
-}
-
-// Export writes the list as gzip CSV that the funnel accepts again.
-func (l *List) Export(w io.Writer) error {
-	rows, err := l.db.Query(`SELECT ` + entryColumns + ` FROM list ORDER BY hex`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	z := gzip.NewWriter(w)
-	out := csv.NewWriter(z)
-	out.Comma = ';'
-	if err := out.Write(strings.Split(strings.ReplaceAll(entryColumns, " ", ""), ",")); err != nil {
-		return err
-	}
-	yes := map[bool]string{false: "0", true: "1"}
-	for rows.Next() {
-		e, err := scanEntry(rows)
-		if err != nil {
-			return err
-		}
-		year := ""
-		if e.Year != 0 {
-			year = strconv.Itoa(e.Year)
-		}
-		if err := out.Write([]string{e.Hex, e.Registration, e.TypeCode, e.TypeDesc, e.Operator, year,
-			yes[e.Military], yes[e.Interesting], yes[e.PIA], yes[e.LADD]}); err != nil {
-			return err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	out.Flush()
-	if err := out.Error(); err != nil {
-		return err
-	}
-	return z.Close()
 }

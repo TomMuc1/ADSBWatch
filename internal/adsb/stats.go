@@ -6,9 +6,12 @@ import (
 )
 
 // Stats holds the values ADSBWatch uses from stats.json (dump1090-fa and
-// readsb), all taken from the "last1min" section. Every field is optional.
+// readsb), taken from the "last1min" section except DecoderStart. Every field is
+// optional.
 type Stats struct {
 	Start, End *float64 // bounds of the window, unix seconds
+	// DecoderStart is "total.start": when the decoder began counting, unix seconds.
+	DecoderStart *float64
 
 	Signal, PeakSignal, Noise *float64 // dBFS
 	StrongSignals             *float64 // count
@@ -25,6 +28,12 @@ func (s *Stats) Window() float64 {
 		return 0
 	}
 	return *s.End - *s.Start
+}
+
+// Restarted tells whether the decoder started within the window. Such a window
+// can hold values far too high.
+func (s *Stats) Restarted() bool {
+	return s.Window() > 0 && s.DecoderStart != nil && *s.DecoderStart >= *s.Start && *s.DecoderStart <= *s.End
 }
 
 // obj returns the object stored under k, nil if missing or not an object.
@@ -78,6 +87,7 @@ func ParseStats(data []byte) (*Stats, error) {
 	s := &Stats{
 		Start:         num(last, "start"),
 		End:           num(last, "end"),
+		DecoderStart:  num(obj(doc, "total"), "start"),
 		Signal:        num(local, "signal"),
 		PeakSignal:    num(local, "peak_signal"),
 		Noise:         num(local, "noise"),
