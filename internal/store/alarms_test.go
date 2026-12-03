@@ -31,6 +31,17 @@ func TestAlarmLinkedToPass(t *testing.T) {
 	if list[0].Status != "gesendet" || list[0].Attempt != 2 || list[0].PassID == nil {
 		t.Errorf("newest: %+v", list[0])
 	}
+	// Lowest altitude and smallest distance come from the pass; without one they are missing.
+	var wantH, wantD float64
+	if err := w.db.SQL.QueryRow(`SELECT min_height_m, min_dist_m FROM passes`).Scan(&wantH, &wantD); err != nil {
+		t.Fatal(err)
+	}
+	if a := list[0]; a.MinHeightM == nil || *a.MinHeightM != wantH || a.MinDistM == nil || *a.MinDistM != wantD {
+		t.Errorf("pass values: %v %v, want %v %v", a.MinHeightM, a.MinDistM, wantH, wantD)
+	}
+	if list[1].MinHeightM != nil || list[1].MinDistM != nil {
+		t.Errorf("values without a pass: %+v", list[1])
+	}
 	if list[1].PassID != nil || list[2].PassID != nil {
 		t.Errorf("unrelated alarms must not be linked: %+v %+v", list[1], list[2])
 	}

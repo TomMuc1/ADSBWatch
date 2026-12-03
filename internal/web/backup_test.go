@@ -3,8 +3,10 @@ package web
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/backup"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 )
@@ -102,7 +106,7 @@ func TestBackup(t *testing.T) {
 			t.Errorf("aircraft invalid: %v", err)
 		}
 		a.Close(time.Now())
-		if len(want) == 3 {
+		if len(want) == 4 {
 			l, err := reflist.Open(filepath.Join(out, reflist.FileName))
 			if err != nil {
 				t.Fatal(err)
@@ -112,15 +116,29 @@ func TestBackup(t *testing.T) {
 			}
 			l.Close()
 		}
+		var cfg map[string]interface{}
+		b, err := os.ReadFile(filepath.Join(out, "config.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			t.Fatalf("config.json: %v", err)
+		}
+		if pw, ok := cfg["mail_password"]; !ok || pw != "" || strings.Contains(string(b), "geheim") {
+			t.Errorf("password in backup: %v %v", pw, ok)
+		}
 		noTemp(t, dir)
 	}
 
-	check([]string{"adsbwatch.db", "aircraft.db"})
+	if err := s.Config.SetMailPassword("geheim"); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"adsbwatch.db", "aircraft.db", "config.json"})
 	if err := m.Upload("a.csv", strings.NewReader(testList), int64(len(testList))); err != nil {
 		t.Fatal(err)
 	}
 	m.Wait()
-	check([]string{"adsbwatch.db", "aircraft.db", "reference.db"})
+	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "reference.db"})
 
 	// a copy that fails: an error answer, nothing left behind
 	s.RefCopy = func(dst string) error {
@@ -142,5 +160,87 @@ func TestBackupWithoutDatabases(t *testing.T) {
 	s := cfgServer(t)
 	if w := get(s.Handler(), "/api/backup", "127.0.0.1:1"); w.Code != 404 {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestBackupReminder(t *testing.T) {
+	s, dir := dlServer(t)
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	path := filepath.Join(dir, backup.StateName)
+	s.BackupState = &backup.StateFile{Path: path}
+	type reply struct {
+		Due          bool
+		Days         *int
+		LastDownload *int64 `json:"last_download"`
+		Auto         struct {
+			Enabled bool
+			Count   int
+			Error   string
+		}
+	}
+	read := func() reply {
+		t.Helper()
+		var r reply
+		if c := getJSON(t, s, "/api/backup/reminder", &r); c != 200 {
+			t.Fatalf("%d", c)
+		}
+		return r
+	}
+	later := func(days int) { now = now.AddDate(0, 0, days) }
+
+	// a missing file starts now
+	if r := read(); r.Due || r.Days != nil || r.LastDownload != nil || r.Auto.Enabled {
+		t.Errorf("first: %+v", r)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	later(29)
+	if read().Due {
+		t.Error("due after 29 days")
+	}
+	later(1)
+	if !read().Due {
+		t.Error("not due after 30 days")
+	}
+	if w := postBody(s, "/api/backup/reminder/dismiss", `{}`); w.Code != 200 {
+		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
+	}
+	later(29)
+	if r := read(); r.Due || r.Days != nil {
+		t.Errorf("after dismiss: %+v", r)
+	}
+	later(1)
+	if !read().Due {
+		t.Error("not due 30 days after dismiss")
+	}
+	// only headers: nothing is remembered
+	req := httptest.NewRequest("HEAD", "/api/backup", nil)
+	req.RemoteAddr = "127.0.0.1:1"
+	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	if r := read(); !r.Due || r.LastDownload != nil {
+		t.Errorf("after HEAD: %+v", r)
+	}
+	if w := get(s.Handler(), "/api/backup", "127.0.0.1:1"); w.Code != 200 {
+		t.Fatalf("download: %d", w.Code)
+	}
+	if r := read(); r.Due || r.Days == nil || *r.Days != 0 || r.LastDownload == nil {
+		t.Errorf("after download: %+v", r)
+	}
+	later(34)
+	if r := read(); !r.Due || r.Days == nil || *r.Days != 34 {
+		t.Errorf("34 days: %+v", r)
+	}
+
+	s.BackupDir = t.TempDir()
+	os.WriteFile(filepath.Join(s.BackupDir, "adsbwatch-weekly-2026-10-01.zip"), []byte("zip"), 0o600)
+	if err := s.BackupState.Update(func(st *backup.State) {
+		st.AutoError = i18n.PackKey("err.autobackup.no_space", "free", 5)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := read(); !r.Auto.Enabled || r.Auto.Count != 1 || !strings.Contains(r.Auto.Error, "5 MB") {
+		t.Errorf("auto: %+v", r.Auto)
 	}
 }

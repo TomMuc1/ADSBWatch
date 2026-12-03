@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -172,11 +173,33 @@ func cmdServe(args []string) error {
 	if err := wr.Flush(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
 	}
+	// Automatic backup (SPEC 8), only with a backup folder (set by the installer on the Pi).
+	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}
+	if err := bstate.Started(time.Now()); err != nil {
+		log.Printf("backup: %v", err)
+	}
+	var auto *backup.Auto
+	bdir := os.Getenv("ADSBWATCH_BACKUP_DIR")
+	if bdir != "" {
+		auto = &backup.Auto{Dir: bdir, State: bstate, Free: store.FreeBytes, Logf: log.Printf,
+			Event: wr.SystemEvent,
+			Build: func(w io.Writer, now time.Time) error {
+				b, err := backup.Prepare(backup.Source{Dir: ac.Dir(),
+					Overflights: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+					Aircraft:    func(dst string) error { return ac.CopyTo(dst, time.Now()) },
+					List:        refs.CopyTo, Settings: cs.Export})
+				if err != nil {
+					return err
+				}
+				defer b.Close()
+				return b.Write(w, now)
+			}}
+	}
 	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
 	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, Alarms: proto, Lookup: ac.Get, RefList: refs, RefCopy: refs.CopyTo, Free: store.FreeBytes,
+		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, BackupState: bstate, BackupDir: bdir, Alarms: proto, Lookup: ac.Get, RefList: refs, RefCopy: refs.CopyTo, Free: store.FreeBytes,
 			ClearDB: func() error {
 				old, err := wr.Replace(time.Now(), "")
 				if err == nil && old != "" {
@@ -196,7 +219,7 @@ func cmdServe(args []string) error {
 				return backup.Restore(context.Background(), zipPath, ac.Dir(), backup.Targets{
 					Overflights: func(src string) (string, error) { return wr.Replace(time.Now(), src) },
 					Aircraft:    func(src string) (string, error) { return ac.Replace(time.Now(), src) },
-					List:        list, Free: store.FreeBytes, Logf: log.Printf,
+					List:        list, Settings: cs.PrepareImport, Free: store.FreeBytes, Logf: log.Printf,
 				})
 			},
 			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
@@ -315,6 +338,7 @@ func cmdServe(args []string) error {
 					} else {
 						log.Printf("maintenance: %d positions deleted, vacuumed: %v", res.DeletedPositions, res.Vacuumed)
 					}
+					auto.Run(ctx, time.Now())
 				})
 			}
 		}
@@ -429,9 +453,14 @@ func applyReference(ac *acdb.Lookup, refs *reflist.Manager, loaded bool) int {
 	return ac.ReapplyReference()
 }
 
-// listAlarms reads the alarm log from the database as protocol entries.
+// maxAlarmList caps the alarm log sent to the web page. The page loads the whole list
+// and sorts and pages it in the browser; the cap bounds memory and transfer time on a
+// Pi Zero (about 300 bytes per entry). Keep in sync with MAX_ALARMS in alarms.html.
+const maxAlarmList = 20000
+
+// listAlarms reads the newest maxAlarmList alarm log entries from the database as protocol entries.
 func listAlarms(wr *store.Writer, peek func(hex string) acdb.Info) ([]alarm.Entry, error) {
-	recs, err := wr.ListAlarms(1000)
+	recs, err := wr.ListAlarms(maxAlarmList)
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +468,8 @@ func listAlarms(wr *store.Writer, peek func(hex string) acdb.Info) ([]alarm.Entr
 	for i, r := range recs {
 		out[i] = alarm.Entry{Time: r.TS, Trigger: r.Trigger, PassID: r.PassID, Rule: r.Rule, Aircraft: r.Aircraft, Hex: r.Hex,
 			Recipients: r.Recipients, Status: r.Status, Attempt: r.Attempt, Error: r.Error,
-			Callsign: r.Callsign, Registration: r.Registration, Einsatz: r.Einsatz, EinsatzGrund: r.EinsatzGrund}
+			Callsign: r.Callsign, Registration: r.Registration, Einsatz: r.Einsatz, EinsatzGrund: r.EinsatzGrund,
+			MinHeightM: r.MinHeightM, MinDistM: r.MinDistM}
 		completeAlarm(&out[i], peek)
 	}
 	return out, nil

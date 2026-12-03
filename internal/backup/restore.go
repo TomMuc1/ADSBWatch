@@ -1,6 +1,6 @@
-// Package backup puts the databases of a backup ZIP in place of the current ones (SPEC 8):
-// everything is unpacked and checked first, and if one database cannot be replaced, the ones
-// already replaced are taken back.
+// Package backup builds the backup ZIP and puts its databases and settings in place of the
+// current ones (SPEC 8): everything is unpacked and checked first, and if one part cannot be
+// replaced, the ones already replaced are taken back.
 package backup
 
 import (
@@ -29,6 +29,9 @@ const (
 	MinFreeBytes = reflist.MinFreeBytes
 )
 
+// maxSettings bounds config.json in a backup.
+const maxSettings = 1 << 20
+
 // maxUnpacked bounds the entries together (a variable for tests).
 var maxUnpacked uint64 = 2 << 30
 
@@ -40,6 +43,9 @@ type Targets struct {
 	Aircraft    func(src string) (old string, err error)
 	// List puts the aircraft list in place, "" = none. It changes nothing if it fails.
 	List func(src string) error
+	// Settings checks the config.json of a backup and returns what puts it into effect; that
+	// returns how to take it back. Without config.json in the ZIP it is not called.
+	Settings func(data []byte) (apply func() (undo func() error, err error), err error)
 	// Free reports the free bytes in a folder; nil = not checked.
 	Free func(dir string) (uint64, error)
 	// Logf is optional.
@@ -80,6 +86,17 @@ func Restore(ctx context.Context, zipPath, dir string, t Targets) error {
 		return err
 	}
 
+	var apply func() (func() error, error)
+	if p, ok := files[ConfigName]; ok && t.Settings != nil {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return fileError(ConfigName, i18n.E("err.restore.write", "error", err.Error()))
+		}
+		if apply, err = t.Settings(data); err != nil {
+			return fileError(ConfigName, err)
+		}
+	}
+
 	oldDB, err := t.Overflights(files[DBName])
 	if err != nil {
 		return fileError(DBName, err)
@@ -88,8 +105,20 @@ func Restore(ctx context.Context, zipPath, dir string, t Targets) error {
 	if err != nil {
 		return takeBack(fileError(acdb.FileName, err), step{t.Overflights, oldDB})
 	}
+	var undo func() error
+	if apply != nil {
+		if undo, err = apply(); err != nil {
+			return takeBack(fileError(ConfigName, err), step{t.Aircraft, oldAC}, step{t.Overflights, oldDB})
+		}
+	}
 	if err := t.List(files[reflist.FileName]); err != nil {
-		return takeBack(fileError(reflist.FileName, err), step{t.Aircraft, oldAC}, step{t.Overflights, oldDB})
+		cause := fileError(reflist.FileName, err)
+		if undo != nil {
+			if err := undo(); err != nil {
+				cause = i18n.E("err.restore.rollback", "error", err)
+			}
+		}
+		return takeBack(cause, step{t.Aircraft, oldAC}, step{t.Overflights, oldDB})
 	}
 	for _, p := range []string{oldDB, oldAC} {
 		if p != "" {
@@ -135,7 +164,7 @@ func unpack(ctx context.Context, zipPath, dir string, files map[string]string) e
 	seen := map[string]bool{}
 	for _, f := range zr.File {
 		switch f.Name {
-		case DBName, acdb.FileName, reflist.FileName: // exactly these, no folders
+		case DBName, acdb.FileName, reflist.FileName, ConfigName: // exactly these, no folders
 		default:
 			return i18n.E("err.restore.content", "name", shorten(f.Name))
 		}
@@ -147,6 +176,9 @@ func unpack(ctx context.Context, zipPath, dir string, files map[string]string) e
 			return i18n.E("err.reflist.file_too_large", "mb", maxUnpacked>>20)
 		}
 		total += f.UncompressedSize64
+		if f.Name == ConfigName && f.UncompressedSize64 > maxSettings {
+			return i18n.E("err.reflist.file_too_large", "mb", maxSettings>>20)
+		}
 	}
 	for _, name := range []string{DBName, acdb.FileName} {
 		if !seen[name] {
@@ -260,7 +292,8 @@ func Clean(dbPath string) error {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if !e.IsDir() && (n == UploadName || strings.Contains(n, swap.TmpSuffix)) {
+		// *.dl.tmp: copies of a backup that a power cut interrupted
+		if !e.IsDir() && (n == UploadName || strings.Contains(n, swap.TmpSuffix) || strings.HasPrefix(n, "backup-") && strings.HasSuffix(n, ".dl.tmp")) {
 			keep(os.Remove(filepath.Join(dir, n)))
 		}
 	}

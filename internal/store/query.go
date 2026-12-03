@@ -278,7 +278,8 @@ func (d *DB) PassTrack(id int64) ([]Position, error) {
 func (d *DB) PassAlarms(id int64) ([]AlarmRec, error) {
 	rows, err := d.SQL.Query(`SELECT id, pass_id, COALESCE(rule_name,''), COALESCE(aircraft,''), COALESCE(hex,''), ts, trigger_ts,
 		COALESCE(recipients,''), COALESCE(status,''), COALESCE(attempt,0), COALESCE(error,''),
-		COALESCE(callsign,''), COALESCE(registration,''), COALESCE(einsatz,''), COALESCE(einsatz_grund,'')
+		COALESCE(callsign,''), COALESCE(registration,''), COALESCE(einsatz,''), COALESCE(einsatz_grund,''),
+		NULL, NULL -- the pass itself carries these
 		FROM alarms WHERE pass_id = ? ORDER BY ts, id`, id)
 	if err != nil {
 		return nil, err

@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
@@ -33,7 +34,7 @@
   .listp > .ph button { padding:2px 10px; }
   body.sidehidden .side, body.sidehidden #split { display:none; }
   .stat { margin:0; font-size:12px; width:100%; } .stat td { padding:4px 12px !important; }
-  .stat td { border:0; padding:1px 8px 1px 0; } .stat td:first-child { color:var(--mut); width:1%; white-space:nowrap; }
+  .stat td { border:0; padding:1px 8px 1px 0; } .stat .dot.none { visibility:hidden; }
   #filter { display:none; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
   #filter.open { display:flex; }
   #colsP { display:none; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
@@ -49,9 +50,12 @@
   .leaflet-top.leaflet-left { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px; right:70px; padding-left:10px; box-sizing:border-box; }
   .leaflet-left .leaflet-control { float:none; clear:none; margin:10px 0 0 0; }
   /* + / − look like the other map buttons (K6-4) */
-  .leaflet-left .leaflet-control-zoom { display:flex; gap:6px; border:0; box-shadow:none; background:none; }
+  .leaflet-left .leaflet-control-zoom { display:flex; gap:3px; margin-right:10px; border:0; box-shadow:none; background:none; }
   .leaflet-left .leaflet-control-zoom a { box-sizing:border-box; width:28px; height:28px; line-height:25px; font-size:18px; text-indent:0; border:1px solid var(--line) !important; border-radius:5px !important; background-color:var(--hd) !important; }
   .leaflet-left .leaflet-control-zoom a:hover { background-color:var(--line) !important; }
+  /* Leaflet sets cursor:auto on every control; our own map buttons show the hand like + / − */
+  .leaflet-left button.leaflet-control, .leaflet-left .leaflet-control button { cursor:pointer; }
+  .leaflet-left button.leaflet-control:disabled, .leaflet-left .leaflet-control button:disabled { cursor:default; }
   .leaflet-left .leaflet-bar button:disabled { opacity:.45; cursor:default; }
   .leaflet-left .leaflet-bar button { width:auto; white-space:nowrap; }
   .legend { font-size:10.8px; padding:5px 7px; }
@@ -117,9 +121,9 @@
   <div class="panel">
     <h2 data-i18n="map.status">Status</h2>
     <table class="stat">
-      <tr><td data-i18n="map.receiver">Receiver</td><td><span id="dot" class="dot"></span><span id="recv" data-i18n="map.connecting">Connecting …</span></td></tr>
-      <tr><td data-i18n="map.aircraft">Aircraft</td><td><span id="count"></span> · <span id="rate"></span></td></tr>
-      <tr><td data-i18n="map.database">Database</td><td><span id="dbInfo"></span></td></tr>
+      <tr><td><span id="count"></span> · <span id="rate"></span></td></tr>
+      <tr><td><span id="dot" class="dot"></span><span id="recv" data-i18n="map.connecting">Receiver: connecting …</span></td></tr>
+      <tr><td><span id="dbDot" class="dot none"></span><span id="dbInfo"></span></td></tr>
     </table>
   </div>
   <div class="panel listp">
@@ -152,7 +156,7 @@
 </main>
 <div id="help"><div class="box">
   <h2 data-i18n="map.help.title">Help</h2>
-  <p data-i18n="map.help.altitude">Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your location with the “Set location” button on the map. The “Altitude from/to” filter applies at any distance.</p>
+  <p data-i18n="map.help.altitude">Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your location with the “Location” button on the map. The “Altitude from/to” filter applies at any distance.</p>
   <p data-i18n="map.help.colors">Grey = position older than 15 s, red = emergency, orange background = inside an alert zone (red circles).</p>
   <p data-i18n="map.help.column">The right column can be resized at the divider and shown or hidden with “◂ ▸” on the map.</p>
   <p data-i18n="map.help.credit">Map © OpenStreetMap contributors.</p>
@@ -174,9 +178,9 @@ var COLS = [
   { k:"country", title:t("list.col.country"), v:function(a){return a.country||"";}, f:function(a){return flag(a.country);} },
   { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";}, node:function(a){return a.flight ? ExtLink.call(a.flight) : null;} },
   { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
-  { k:"reg", title:t("list.col.registration"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(a.hex, a.reg) : null;} },
+  { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(a.hex, a.reg) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
-  { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
+  { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), full:t("list.col.altitude_full", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
   { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : "FL"+String(a.fl).padStart(3,"0");} },
   { k:"vr", title:t("list.col.vrate", {unit:U.sym("vrate")}), num:1, v:function(a){return a.vrate_ms;}, f:function(a){return a.vrate_ms==null ? "–" : (a.vrate_ms>0?"+":"")+U.num("vrate", a.vrate_ms);} },
@@ -282,6 +286,7 @@ function buildHead() {
     var th = document.createElement("th");
     if (c.num) th.className = "num";
     th.textContent = c.title + " ";
+    if (c.full) th.title = c.full;
     var s = document.createElement("span"); s.className = "arr";
     s.textContent = c.k===sortKey ? (sortDir>0 ? "▲" : "▼") : "";
     th.appendChild(s);
@@ -335,7 +340,8 @@ function apply(r) {
   if (st.db) {
     di.textContent = st.db.ok ? t("map.db_ok") : st.db.buffered ? t("map.db_down_buffered", {n:st.db.buffered}) : t("map.db_down");
     di.style.color = st.db.ok ? "" : "#ff6b6b"; di.title = st.db.error || st.db.path || "";
-  } else di.textContent = "";
+  } else { di.textContent = t("map.db_none"); di.style.color = ""; di.title = ""; }
+  $("dbDot").className = "dot" + (st.db ? st.db.ok ? " ok" : " bad" : "");
   readFilter();
 }
 var connectedAt = 0;
@@ -403,7 +409,7 @@ var centerCtl = L.control({ position:"topleft" });
 centerCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.center"); b.id = "centerBtn"; b.onclick = function(e) { e.stopPropagation(); centerView(); }; return b; };
 centerCtl.addTo(map);
 var zoneCtl = L.control({ position:"topleft" });
-zoneCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.zone_btn"); b.id = "zoneBtn"; b.disabled = true;
+zoneCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.zone_btn"); b.title = t("map.zone_title"); b.id = "zoneBtn"; b.disabled = true;
   b.onclick = function(e) { e.stopPropagation(); if (zoneCircle) map.fitBounds(zoneCircle.getBounds(), { padding:[40,40] }); }; return b; };
 zoneCtl.addTo(map);
 /* a click/tap next to an aircraft selects the nearest one within a tolerance (small icons are hard to hit with a finger);
@@ -469,7 +475,7 @@ function loadConfig() {
 }
 var houseCtl = L.control({ position:"topleft" });
 houseCtl.onAdd = function() {
-  var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.set_home"); b.id = "houseBtn";
+  var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.set_home"); b.title = t("map.set_home_title"); b.id = "houseBtn";
   b.onclick = function(e) { e.stopPropagation(); setHouseMode = !setHouseMode; b.textContent = setHouseMode ? t("map.set_home_cancel") : t("map.set_home"); map.getContainer().style.cursor = setHouseMode ? "crosshair" : ""; };
   return b;
 };
@@ -652,7 +658,7 @@ function buildColsPanel() {
       if (i.checked) colSel.push(c.k); else colSel.splice(colSel.indexOf(c.k), 1);
       save();
     };
-    l.appendChild(i); l.appendChild(document.createTextNode(" " + (c.opt ? t("list.if_known", {name:c.title}) : c.title)));
+    l.appendChild(i); l.appendChild(document.createTextNode(" " + (c.opt ? t("list.if_known", {name:c.full || c.title}) : c.full || c.title)));
     [["◀", -1, t("list.move_left")], ["▶", 1, t("list.move_right")]].forEach(function(m) {
       var b = document.createElement("button"); b.type = "button"; b.textContent = m[0]; b.title = m[2];
       b.style.cssText = "margin-left:4px;padding:0 5px;";

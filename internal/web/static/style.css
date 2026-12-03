@@ -62,6 +62,9 @@ tbody tr:hover td { background:rgba(128,128,128,.10); }
 .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--mut); margin-right:6px; }
 .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
 main.page { padding:14px; }
+/* small grey hints (settings): close to the field or button above, a little more room below */
+.pb small { margin:3px 0 5px; }
+.pb small:empty { margin:0; }
 /* K6-7: same 12 px text as the live aircraft table on all other pages */
 .t12 { font-size:12px; }
 
@@ -113,3 +116,10 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .chart-legend span { display:inline-flex; align-items:center; gap:6px; }
 .chart-legend i.dash { height:0; border-radius:0; border-top:2px dashed var(--mut); }
 .chart-live { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+
+/* reminder to download a backup (backuphint.js) */
+.panel.bkhint { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 12px; border-color:var(--bad); flex:none; font-size:12px; }
+.bkhint .txt { flex:1 1 220px; min-width:0; }
+.bkhint .btns { display:flex; flex-wrap:wrap; gap:8px; }
+.bkhint button { font-size:12px; }
+.panel.bkhint.alone { margin:12px 14px; }

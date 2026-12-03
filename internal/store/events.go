@@ -1,6 +1,8 @@
 package store
 
 import (
+	"time"
+
 	"os"
 	"sort"
 	"syscall"
@@ -96,4 +98,12 @@ func Disk(path string) DiskInfo {
 	d.FreeBytes = uint64(fs.Bavail) * uint64(fs.Bsize)
 	d.TotalBytes = uint64(fs.Blocks) * uint64(fs.Bsize)
 	return d
+}
+
+// SystemEvent records an event of another part of the service (level "info", "warn" or
+// "error", packed message). It is written with the next flush.
+func (w *Writer) SystemEvent(now time.Time, level, msg string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sysEvent(now, level, msg)
 }

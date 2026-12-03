@@ -78,6 +78,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo "Logs: $LOGS"
   echo "User '$USER_NAME' is kept. To delete everything: sudo bash install.sh --purge"
   echo "A data folder in the home directory (~/ADSBWatch) is always kept."
+  echo "Automatic backups: ~/.adsbwatch-backups (always kept)"
   exit 0
 fi
 
@@ -88,14 +89,14 @@ if [ "${1:-}" = "--purge" ]; then
   echo "  $DATA (database: $size)"
   echo "  $LOGS"
   echo "  user '$USER_NAME'"
-  echo "~/ADSBWatch (settings and database) is kept."
+  echo "~/ADSBWatch (settings and database) and ~/.adsbwatch-backups (automatic backups) are kept."
   read -r -p "Type 'yes' to confirm: " answer
   if [ "$answer" != "yes" ]; then echo "Cancelled, nothing deleted."; exit 1; fi
   remove_service
   rm -rf "$DATA" "$LOGS"
   id "$USER_NAME" >/dev/null 2>&1 && userdel "$USER_NAME" || true
   echo "ADSBWatch and all data in $DATA have been deleted."
-  echo "Note: ~/ADSBWatch (settings including the mail password, and database) is never deleted automatically. Remove it by hand if needed."
+  echo "Note: ~/ADSBWatch (settings including the mail password, and database) and ~/.adsbwatch-backups (automatic backups) are never deleted automatically. Remove them by hand if needed."
   exit 0
 fi
 
@@ -129,6 +130,11 @@ DATADIR="$HOME_DIR/ADSBWatch"
 mkdir -p "$DATADIR"
 chown "$USER_NAME:$USER_GROUP" "$DATADIR"
 chmod 2770 "$DATADIR"
+# Automatic backups, hidden so that they do not clutter the home folder; same owner and mode.
+BACKUPDIR="$HOME_DIR/.adsbwatch-backups"
+mkdir -p "$BACKUPDIR"
+chown "$USER_NAME:$USER_GROUP" "$BACKUPDIR"
+chmod 2770 "$BACKUPDIR"
 
 # Manual in the data folder, replaced on every install and update.
 manual_note=""
@@ -183,14 +189,15 @@ fi
 install -m 0755 "$HERE/$SRC_BIN" "$BIN"
 install -m 0644 "$HERE/adsbwatchd.service" "$UNIT"
 
-# ProtectHome=tmpfs shows an empty /home; BindPaths makes only the data folder visible and writable.
+# ProtectHome=tmpfs shows an empty /home; BindPaths makes only these two folders visible and writable.
 mkdir -p "$DROPIN_DIR"
 cat > "$DROPIN" <<EOF
 [Service]
 ProtectHome=tmpfs
-BindPaths=$DATADIR
-ReadWritePaths=$DATADIR
+BindPaths=$DATADIR $BACKUPDIR
+ReadWritePaths=$DATADIR $BACKUPDIR
 Environment=ADSBWATCH_DATA_DIR=$DATADIR
+Environment=ADSBWATCH_BACKUP_DIR=$BACKUPDIR
 EOF
 chmod 0644 "$DROPIN"
 
@@ -244,6 +251,7 @@ echo
 echo "Installed:   $("$BIN" version 2>/dev/null | head -n1)"
 echo "Address:     http://${ip:-<pi-ip>}:$P"
 echo "Data folder: $DATADIR (group $USER_GROUP may read/write)"
+echo "Backups:     $BACKUPDIR (written automatically at night)"
 [ -n "$manual_note" ] && echo "$manual_note"
 [ -n "${cfg_note:-}" ] && echo "$cfg_note"
 echo "Settings:    $NEWCFG (contains the mail password; backup: see README.txt)"

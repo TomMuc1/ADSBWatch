@@ -10,15 +10,21 @@
 <title data-i18n="title.alarms">ADSBWatch – Alerts</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <script src="einsatz.js"></script>
 <style>
   main { padding:14px; }
+  .tw { overflow-x:auto; }
   table { border-collapse:collapse; width:100%; min-width:860px; }
   th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { background:var(--hd); position:sticky; top:0; }
+  th { background:var(--hd); cursor:pointer; user-select:none; position:sticky; top:0; }
+  th.sorted::after { content:" ▲"; font-size:10px; } th.sorted.desc::after { content:" ▼"; }
+  .bar { display:flex; gap:12px; align-items:center; margin:0 0 8px; flex-wrap:wrap; }
+  .bar .mut { color:var(--mut); }
+  td.num, th.num { text-align:right; }
   td.ok { color:var(--ok); } td.bad { color:var(--bad); } td.warn { color:var(--warn); }
   #empty { color:var(--mut); padding:14px 0; }
 </style>
@@ -26,44 +32,108 @@
 <body>
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><span data-i18n="nav.alarms">Alerts</span><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
-<div class="panel"><h2 data-i18n="alarms.title">Alert log</h2><div class="pb" style="overflow-x:auto">
+<div class="panel"><h2 data-i18n="alarms.title">Alert log</h2><div class="pb">
 <p id="empty" hidden data-i18n="alarms.empty">No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.</p>
-<table id="t" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.callsign">Callsign</th><th data-i18n="alarms.col.registration">Registration</th><th data-i18n="alarms.col.mission">Mission</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th><th data-i18n="detail.overflight">Overflight</th></tr></thead><tbody></tbody></table>
+<div class="bar" id="bar" hidden><span id="count" class="mut"></span><button type="button" id="prev" data-i18n="search.prev">‹ Back</button><span id="pg" class="mut"></span><button type="button" id="next" data-i18n="search.next">Next ›</button><span id="limit" class="mut" hidden></span></div>
+<div class="tw"><table id="t" hidden><thead><tr id="hr"></tr></thead><tbody></tbody></table></div>
 <p id="err" style="color:var(--bad)"></p>
 </div></div>
 </main>
 <script>
 "use strict";
 I18N.ready.then(function() {
+// Same value as maxAlarmList in cmd/adsbwatchd/serve.go: the server sends at most this many (the newest).
+var MAX_ALARMS = 20000, PER_PAGE = 100;
 function cell(tr, text, cls) { var td = document.createElement("td"); td.append(text); if (cls) td.className = cls; tr.appendChild(td); }
-function load() {
-  fetch("/api/alarms").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(list) {
-    var tb = document.querySelector("#t tbody"); tb.textContent = "";
-    list.forEach(function(e) {
-      var tr = document.createElement("tr");
-      cell(tr, I18N.dateTime(Date.parse(e.time)));
-      cell(tr, I18N.alarmRule(e.rule));
-      // The hex code only stands in when neither is known; system entries have no aircraft.
-      cell(tr, !e.callsign && !e.registration && e.hex ? ExtLink.hex(e.hex) : ExtLink.call(e.callsign));
-      cell(tr, ExtLink.reg(e.hex, e.registration));
-      var mc = document.createElement("td"), mn = einsatzNode(e.einsatz, e.einsatz_grund);
-      if (mn) mc.appendChild(mn); else mc.textContent = "–";
-      tr.appendChild(mc);
-      cell(tr, (e.recipients || []).join(", "));
-      var st = I18N.alarmStatus(e.status);
-      cell(tr, st.text, st.cls);
-      cell(tr, e.attempt ? String(e.attempt) : "");
-      cell(tr, e.error || "");
-      var td = document.createElement("td");
-      if (e.pass_id) { var a = document.createElement("a"); a.href = "detail.html?id=" + e.pass_id; a.textContent = t("common.details"); td.appendChild(a); }
-      tr.appendChild(td);
-      tb.appendChild(tr);
+function txt(v) { return v ? String(v) : null; }
+// Column key, header text, numeric, sort value (null/empty sorts last in both directions).
+var COLS = [
+  ["time", t("alarms.col.time"), false, function(e) { var v = Date.parse(e.time); return isNaN(v) ? null : v; }],
+  ["rule", t("alarms.col.rule"), false, function(e) { return txt(I18N.alarmRule(e.rule)); }],
+  ["callsign", t("alarms.col.callsign"), false, function(e) { return txt(!e.callsign && !e.registration && e.hex ? e.hex : e.callsign); }],
+  ["registration", t("alarms.col.registration"), false, function(e) { return txt(e.registration); }],
+  ["mission", t("alarms.col.mission"), false, function(e) { return txt(e.einsatz); }],
+  ["alt", t("search.col.min_alt", {unit:U.sym("alt")}), true, function(e) { return e.min_height_m == null ? null : e.min_height_m; }],
+  ["dist", t("search.col.min_dist", {unit:U.sym("dist")}), true, function(e) { return e.min_dist_m == null ? null : e.min_dist_m; }],
+  ["recipients", t("alarms.col.recipients"), false, function(e) { return txt((e.recipients || []).join(", ")); }],
+  ["status", t("alarms.col.status"), false, function(e) { return txt(I18N.alarmStatus(e.status).text); }],
+  ["attempt", t("alarms.col.attempt"), false, function(e) { return e.attempt || null; }],
+  ["error", t("alarms.col.error"), false, function(e) { return txt(e.error); }],
+  ["pass", t("detail.overflight"), false, function(e) { return e.pass_id || null; }]
+];
+var state = { sort:"time", order:"desc", page:1 }, list = [];
+try { var sv = JSON.parse(localStorage.getItem("adsbw.alarmsort")); if (sv && COLS.some(function(c) { return c[0] === sv.k; })) { state.sort = sv.k; state.order = sv.d === "asc" ? "asc" : "desc"; } } catch (e) {}
+function buildHead() {
+  var hr = document.getElementById("hr"); hr.textContent = "";
+  COLS.forEach(function(c) {
+    var th = document.createElement("th"); th.textContent = c[1];
+    th.className = (c[2] ? "num" : "") + (c[0] === state.sort ? " sorted" + (state.order === "desc" ? " desc" : "") : "");
+    th.addEventListener("click", function() {
+      if (state.sort === c[0]) state.order = state.order === "desc" ? "asc" : "desc";
+      else { state.sort = c[0]; state.order = c[0] === "time" || c[2] ? "desc" : "asc"; }
+      localStorage.setItem("adsbw.alarmsort", JSON.stringify({ k:state.sort, d:state.order }));
+      state.page = 1; buildHead(); render();
     });
-    document.getElementById("t").hidden = !list.length;
-    document.getElementById("empty").hidden = !!list.length;
+    hr.appendChild(th);
+  });
+}
+function sorted() {
+  var col = COLS.filter(function(c) { return c[0] === state.sort; })[0], dir = state.order === "desc" ? -1 : 1;
+  // Decorate with the original index so equal values keep the server order (newest first).
+  return list.map(function(e, i) { return { e:e, v:col[3](e), i:i }; }).sort(function(a, b) {
+    var x = a.v, y = b.v;
+    if (x == null || y == null) return x == null && y == null ? a.i - b.i : (x == null ? 1 : -1);
+    var r = typeof x === "string" ? x.localeCompare(y, undefined, { numeric:true, sensitivity:"base" }) : x - y;
+    return r ? dir * r : a.i - b.i;
+  }).map(function(d) { return d.e; });
+}
+function render() {
+  var pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+  if (state.page > pages) state.page = pages;
+  var tb = document.querySelector("#t tbody"); tb.textContent = "";
+  sorted().slice((state.page - 1) * PER_PAGE, state.page * PER_PAGE).forEach(function(e) {
+    var tr = document.createElement("tr");
+    cell(tr, I18N.dateTime(Date.parse(e.time)));
+    cell(tr, I18N.alarmRule(e.rule));
+    // The hex code only stands in when neither is known; system entries have no aircraft.
+    cell(tr, !e.callsign && !e.registration && e.hex ? ExtLink.hex(e.hex) : ExtLink.call(e.callsign));
+    cell(tr, ExtLink.reg(e.hex, e.registration));
+    var mc = document.createElement("td"), mn = einsatzNode(e.einsatz, e.einsatz_grund);
+    if (mn) mc.appendChild(mn); else mc.textContent = "–";
+    tr.appendChild(mc);
+    cell(tr, U.num("alt", e.min_height_m), "num");
+    cell(tr, U.num("dist", e.min_dist_m == null ? null : e.min_dist_m / 1000), "num");
+    cell(tr, (e.recipients || []).join(", "));
+    var st = I18N.alarmStatus(e.status);
+    cell(tr, st.text, st.cls);
+    cell(tr, e.attempt ? String(e.attempt) : "");
+    cell(tr, e.error || "");
+    var td = document.createElement("td");
+    if (e.pass_id) { var a = document.createElement("a"); a.href = "detail.html?id=" + e.pass_id; a.textContent = t("common.details"); td.appendChild(a); }
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+  document.getElementById("t").hidden = !list.length;
+  document.getElementById("bar").hidden = !list.length;
+  document.getElementById("empty").hidden = !!list.length;
+  document.getElementById("count").textContent = tn("alarms.count", list.length, {n:I18N.num(list.length)});
+  document.getElementById("pg").textContent = t("search.page", {page:state.page, pages:pages});
+  document.getElementById("prev").disabled = state.page <= 1;
+  document.getElementById("next").disabled = state.page >= pages;
+  var lim = document.getElementById("limit");
+  lim.hidden = list.length < MAX_ALARMS;
+  lim.textContent = t("alarms.limit", {n:I18N.num(MAX_ALARMS)});
+}
+function load() {
+  fetch("/api/alarms").then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(l) {
+    list = l || [];
+    render();
     document.getElementById("err").textContent = "";
   }).catch(function() { document.getElementById("err").textContent = t("alarms.unreachable"); });
 }
+document.getElementById("prev").addEventListener("click", function() { if (state.page > 1) { state.page--; render(); } });
+document.getElementById("next").addEventListener("click", function() { state.page++; render(); });
+buildHead();
 load(); setInterval(load, 10000);
 });
 </script>

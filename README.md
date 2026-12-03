@@ -26,8 +26,12 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Status page:** service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on: CPU,
   temperature, memory, network and SD card, each with its history.
 - **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
-  plus system alerts when the receiver or the database is unreachable. One switch turns all mails off.
-- **Backup and restore:** download all databases as one ZIP file, restore them from it or clear them one by one.
+  plus system alerts when the receiver or the database is unreachable. One switch turns all mails off. The alert log is
+  sortable, shows 100 entries per page and lists the lowest altitude and closest distance of each overflight.
+- **Backup and restore:** download all databases and the settings (without the mail password) as one ZIP file, restore
+  from it or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes weekly backups (the last 4 are
+  kept) and monthly backups (kept while there is room) to the hidden folder `~/.adsbwatch-backups`. These are on the
+  same SD card, so the pages remind you after 30 days without a download.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
   receiver does not send, such as the registration.
 - **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
@@ -68,7 +72,8 @@ data it added. ADSBWatch does not ship any aircraft data; which list you load is
 ## Requirements
 
 - A receiver that serves `aircraft.json` over HTTP: PiAware/dump1090-fa or readsb/tar1090 (or another decoder with a
-  compatible file). ADSBWatch detects which one it is.
+  compatible file). ADSBWatch detects which one it is. It can run alongside a FlightAware, Flightradar24 or
+  ADS-B Exchange feeder, as long as that setup uses PiAware/dump1090-fa or readsb/tar1090.
 - To run ADSBWatch: a Raspberry Pi Zero, 2, 3 or 4 with Raspberry Pi OS (64-bit recommended on Pi 3 and 4, 32-bit works
   on all), or another arm64 or armhf Linux with systemd and `dpkg`. It can be
   the receiver itself or a separate computer in the same network.
@@ -76,7 +81,8 @@ data it added. ADSBWatch does not ship any aircraft data; which list you load is
 
 **Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
 port to the internet. Anyone in your network can open the settings page and there download all databases as a backup,
-replace or delete them (`config.json` is never part of a download).
+replace or delete them. The backup contains `config.json` without the mail password; restoring one also changes the
+settings.
 
 ## Install on a Raspberry Pi
 
@@ -106,8 +112,8 @@ replace or delete them (`config.json` is never part of a download).
 **Update:** unpack the new package and run `sudo bash install.sh` again. Settings and data are kept.
 
 **Uninstall:** `sudo bash install.sh --uninstall` keeps settings, database and logs. `sudo bash install.sh --purge`
-also deletes the data in `/var/lib/adsbwatch` and the logs, after asking. Your folder `~/ADSBWatch` (settings and
-database) is never deleted automatically.
+also deletes the data in `/var/lib/adsbwatch` and the logs, after asking. Your folders `~/ADSBWatch` (settings and
+database) and `~/.adsbwatch-backups` (automatic backups) are never deleted automatically.
 
 `~/ADSBWatch/config.json` contains your mail password in plain text. Do not share this file.
 

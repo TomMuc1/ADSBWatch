@@ -4,6 +4,7 @@ package web
 import (
 	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/alarm"
+	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/geo"
@@ -50,6 +51,10 @@ type Server struct {
 	Metrics MetricsSource
 	// DBCopy copies the running database to a new file (backup); nil = not available.
 	DBCopy func(dst string) error
+	// BackupState remembers the last download of a backup; nil = no reminder. BackupDir is
+	// the folder of the automatic backups, "" = switched off.
+	BackupState *backup.StateFile
+	BackupDir   string
 	// RefCopy copies the loaded aircraft list to a new file (reflist.ErrNotLoaded = there is
 	// none). With DBCopy, ACCopy and ACDir it makes up /api/backup; nil = left out.
 	RefCopy func(dst string) error
@@ -113,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/reflist/remove", s.reflistRemove)
 	mux.HandleFunc("/api/backup", s.backup)
 	mux.HandleFunc("/api/backup/restore", s.backupRestore)
+	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
+	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
 	mux.HandleFunc("/api/db", s.dbInfo)
 	mux.HandleFunc("/api/db/clear", s.dbClear)
 	mux.HandleFunc("/api/acdb/clear", s.acdbClear)

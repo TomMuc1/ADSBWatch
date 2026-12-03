@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/swap"
@@ -253,7 +254,7 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 		"not a zip":       {notZip, "ZIP"},
 		"no overflights":  {makeZip(t, with(DBName, nil)), DBName},
 		"no aircraft":     {makeZip(t, with(acdb.FileName, nil)), acdb.FileName},
-		"unknown name":    {makeZip(t, with("config.json", []byte("{}"))), "config.json"},
+		"unknown name":    {makeZip(t, with("other.json", []byte("{}"))), "other.json"},
 		"path":            {makeZip(t, with("../adsbwatch.db", good[DBName])), "../"},
 		"newer overflows": {makeZip(t, with(DBName, newer(DBName))), DBName},
 		"newer aircraft":  {makeZip(t, with(acdb.FileName, newer(acdb.FileName))), acdb.FileName},
@@ -333,4 +334,89 @@ func TestClean(t *testing.T) {
 	if err := Clean(filepath.Join(dir, "missing", "x.db")); err != nil {
 		t.Errorf("missing folder: %v", err)
 	}
+}
+
+// The settings of a backup are put in effect, except the database path and the password.
+func TestRestoreSettings(t *testing.T) {
+	src, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := src.Get()
+	c.Zone.RadiusKm, c.Database.Path, c.Mail.User = 7, "/elsewhere/x.db", "from-backup"
+	if err := src.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetMailPassword("secret-of-backup"); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := src.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	l := newLive(t, "old")
+	l.loadList(t, "LIST-OLD")
+	cs, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = cs.Get()
+	c.Database.Path = filepath.Join(l.dir, DBName)
+	if err := cs.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.SetMailPassword("device"); err != nil {
+		t.Fatal(err)
+	}
+	use := func(tg *Targets) { tg.Settings = cs.PrepareImport }
+	unchanged := func(what string) {
+		t.Helper()
+		if got := cs.Get(); got.Zone.RadiusKm != 3 || got.Mail.User != "" || cs.MailPassword() != "device" {
+			t.Errorf("%s: settings changed: radius %v, user %q", what, got.Zone.RadiusKm, got.Mail.User)
+		}
+	}
+	files := source(t, true)
+
+	// without config.json the settings stay
+	if err := l.restore(t, makeZip(t, files), use); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("no config.json")
+
+	// a broken or invalid config.json changes nothing
+	before := l.state(t)
+	other := source(t, false)
+	for _, bad := range []string{"{broken", `{"zone":{"radius_km":-1}}`} {
+		other[ConfigName] = []byte(bad)
+		if err := l.restore(t, makeZip(t, other), use); err == nil {
+			t.Fatalf("%s: no error", bad)
+		}
+		unchanged(bad)
+		if got := l.state(t); got != before {
+			t.Errorf("%s: databases changed: %s", bad, got)
+		}
+		l.clean(t)
+	}
+
+	// a later failure takes the settings back
+	files[ConfigName] = settings
+	l.failL = true
+	if err := l.restore(t, makeZip(t, files), use); err == nil {
+		t.Fatal("no error")
+	}
+	l.failL = false
+	unchanged("rolled back")
+
+	if err := l.restore(t, makeZip(t, files), use); err != nil {
+		t.Fatal(err)
+	}
+	got := cs.Get()
+	if got.Zone.RadiusKm != 7 || got.Mail.User != "from-backup" {
+		t.Errorf("not taken over: radius %v, user %q", got.Zone.RadiusKm, got.Mail.User)
+	}
+	if got.Database.Path != filepath.Join(l.dir, DBName) || cs.MailPassword() != "device" {
+		t.Errorf("path %q or password changed", got.Database.Path)
+	}
+	l.clean(t)
 }

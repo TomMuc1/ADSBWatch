@@ -10,6 +10,7 @@
 <title data-i18n="title.settings">ADSBWatch – Settings</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="backuphint.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
 <style>
@@ -19,7 +20,8 @@
   input, select, textarea { width:100%; }
   label { display:block; margin:8px 0 2px; }
   .row { display:flex; gap:12px; flex-wrap:wrap; } .row > div { flex:1; min-width:140px; }
-  small { color:var(--mut); display:block; margin-top:2px; }
+  small { color:var(--mut); display:block; }
+  #dbhint { overflow-wrap:anywhere; }
   #msg { margin:0 0 12px; padding:8px 12px; border-radius:6px; display:none; }
   #msg.ok { display:block; background:rgba(26,143,60,.15); color:var(--ok); }
   #msg.bad { display:block; background:rgba(198,40,40,.12); color:var(--bad); }
@@ -35,7 +37,7 @@
   button.primary[type=submit] { transition:opacity .15s; }
   button.primary[type=submit]:disabled { opacity:.4; cursor:default; filter:none; }
   .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
-  .dbtop { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0; }
+  .dbtop { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 0; }
   .dbs { overflow-wrap:anywhere; } .dbs p { margin:6px 0; }
   .dbs .hd { justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; }
   .dbs .hd .dot { margin:0; } .dbs .hd small { margin:0; font-weight:400; } .dbs .hd .size { font-weight:400; }
@@ -43,7 +45,7 @@
   #ov[hidden] { display:none; }
   #dlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:520px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
   #dlg h3 { margin:0 0 8px; font-size:16px; } #dlg p { margin:6px 0; }
-  #dlg .btns { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:12px; } #dlgbackup { margin-right:auto; }
+  #dlg .btns { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:12px; } #dlgbackup { margin-right:auto; } #dlgyes { color:var(--bad); }
 </style>
 </head>
 <body>
@@ -74,7 +76,7 @@
   </div>
   <label for="house.elevation_m" data-i18n="settings.elevation" data-i18n-unit="alt">Elevation of the location (m above sea level, optional)</label>
   <input id="house.elevation_m" data-t="numnull" data-kind="alt" inputmode="decimal" style="max-width:140px">
-  <small data-i18n="settings.home_hint">You can also set the position by clicking the map (“Set location” on the start page).</small>
+  <small data-i18n="settings.home_hint">You can also set the position by clicking the map (“Location” on the start page).</small>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.zone">Storage zone</div><div class="pb">
   <div class="row">
@@ -113,7 +115,9 @@
 <fieldset class="panel"><div class="ph" data-i18n="settings.dbs">Databases</div><div class="pb">
   <div class="dbtop"><button type="button" id="dbdownload" data-i18n="settings.dbs.download">Download backup</button><button type="button" id="dbrestore" disabled data-i18n="settings.dbs.restore">Restore from backup …</button></div>
   <input type="file" id="dbfile" accept=".zip" hidden>
-  <small><span data-i18n="settings.dbs.backup_hint">Contains all three databases. Store it on your computer.</span> <span id="dbdir"></span></small>
+  <small id="dbhint"></small>
+  <small id="dblast"></small>
+  <small id="dbauto"></small>
   <p id="dbres" aria-live="polite" hidden></p>
   <div class="rule dbs">
     <div class="hd"><span class="dot" id="ovdot"></span><span data-i18n="settings.dbs.overflights"></span><small id="ovname"></small><span class="sp"></span><span class="size" id="ovsize"></span><button type="button" id="ovclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
@@ -145,7 +149,7 @@
 <button class="primary" type="submit" data-i18n="common.save">Save</button> <button type="button" id="reload" data-i18n="common.reset">Reset</button>
 </form>
 </main>
-<div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h3 id="dlgt"></h3><div id="dlgb"></div><div class="btns"><button type="button" id="dlgbackup" data-i18n="settings.dbs.backup_first">Download backup first</button><button type="button" id="dlgno" data-i18n="common.cancel">Cancel</button><button type="button" id="dlgyes" class="primary"></button></div></div></div>
+<div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h3 id="dlgt"></h3><div id="dlgb"></div><div class="btns"><button type="button" id="dlgbackup" data-i18n="settings.dbs.backup_first">Download backup first</button><button type="button" id="dlgno" class="primary" data-i18n="common.cancel">Cancel</button><button type="button" id="dlgyes"></button></div></div></div>
 <script>
 "use strict";
 I18N.ready.then(function() {
@@ -189,12 +193,15 @@ function getJSON(url) { return fetch(url).then(function(r) { if (!r.ok) throw 0;
 function setText(id, text) { $(id).textContent = text; $(id).hidden = !text; }
 function dot(id, cls) { $(id).className = "dot " + cls; }
 function shortTime(ms) { return new Date(ms).toLocaleString(I18N.locale, { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+// The backup hint names the folder of the databases; the brackets are left out while it is unknown.
+function backupHint(dir) { $("dbhint").textContent = dir ? t("settings.dbs.backup_hint", {dir:dir}) : t("settings.dbs.backup_hint", {dir:"\u0000"}).replace(" (\u0000)", ""); }
+backupHint("");
 // File names, sizes and the folder.
 function loadFiles() {
   getJSON("/api/system").then(function(s) {
     var f = s.files;
     if (!f) return;
-    $("dbdir").textContent = f.dir;
+    backupHint(f.dir);
     [["ov", f.overflights, true], ["ac", f.aircraft, true], ["rl", f.list, f.list.loaded]].forEach(function(x) {
       $(x[0] + "name").textContent = x[1].name;
       $(x[0] + "size").textContent = x[2] && x[1].bytes != null ? fmtSize(x[1].bytes) : "";
@@ -223,7 +230,20 @@ function loadAC() {
     dot("acdot", a.ok ? "ok" : "bad");
   }).catch(function() { $("acinfo").textContent = t("common.unavailable"); dot("acdot", "bad"); });
 }
-function loadDBs() { loadFiles(); loadOverflights(); loadAC(); }
+// When a backup was downloaded last, and the automatic backups.
+function loadBackupInfo() {
+  getJSON("/api/backup/reminder").then(function(b) {
+    var a = b.auto, text;
+    $("dblast").textContent = t("settings.dbs.last_download", {date:b.last_download ? I18N.date(b.last_download) : t("settings.dbs.never")});
+    if (!a.enabled) text = t("settings.dbs.auto_off");
+    else if (a.error) text = t("settings.dbs.auto_failed", {error:a.error});
+    else if (!a.count) text = t("settings.dbs.auto_none", {dir:a.dir});
+    else text = tn("settings.dbs.auto", a.count, {date:I18N.date(a.newest_ms), n:I18N.num(a.count), size:fmtSize(a.bytes), dir:a.dir});
+    $("dbauto").textContent = text;
+    $("dbauto").className = a.error ? "bad" : "";
+  }).catch(function() {});
+}
+function loadDBs() { loadFiles(); loadOverflights(); loadAC(); loadBackupInfo(); }
 function fillListURL(u) {
   if ($("rlurl").value === rlShownURL) $("rlurl").value = u; // keep what is being typed
   rlShownURL = u;
@@ -286,17 +306,26 @@ var EMPTY_JSON = { method:"POST", headers:{ "Content-Type":"application/json" },
 function downloadBackup() {
   var a = document.createElement("a"); a.href = "/api/backup"; a.download = "";
   document.body.appendChild(a); a.click(); a.remove();
+  refreshBackupInfo();
 }
+// The server notes the download when it has sent the file; there is no event for that.
+function refreshBackupInfo() { [2000, 10000, 60000].forEach(function(ms) { setTimeout(loadBackupInfo, ms); }); }
+document.addEventListener("backupdownload", refreshBackupInfo); // from the reminder (backuphint.js)
 $("dbdownload").addEventListener("click", downloadBackup);
 $("dlgbackup").addEventListener("click", downloadBackup); // the question stays open
-// confirmDialog asks before data is deleted or replaced; resolves true or false.
-function confirmDialog(title, text, yesLabel) {
+// confirmDialog asks twice before data is deleted or replaced; resolves true or false.
+// "Cancel" is the highlighted and focused button in both steps.
+function confirmDialog(title, text, yesLabel, finalLabel) {
   return new Promise(function(resolve) {
-    var p = document.createElement("p"), yes = $("dlgyes"), no = $("dlgno");
+    var p = document.createElement("p"), yes = $("dlgyes"), no = $("dlgno"), asked = false;
     p.textContent = text; $("dlgb").textContent = ""; $("dlgb").appendChild(p);
     $("dlgt").textContent = title; yes.textContent = yesLabel;
     function done(v) { $("ov").hidden = true; yes.onclick = no.onclick = $("ov").onkeydown = null; resolve(v); }
-    yes.onclick = function() { done(true); };
+    yes.onclick = function(e) {
+      if (e.detail > 1) return; // a double click must not answer both questions
+      if (asked) { done(true); return; }
+      asked = true; p.textContent = t("settings.dbs.really"); yes.textContent = finalLabel; no.focus();
+    };
     no.onclick = function() { done(false); };
     $("ov").onkeydown = function(e) { if (e.key === "Escape") done(false); };
     $("ov").hidden = false; no.focus();
@@ -304,7 +333,7 @@ function confirmDialog(title, text, yesLabel) {
 }
 // clearDB empties one of the two databases ADSBWatch fills itself.
 function clearDB(url, errorID, titleKey, textKey) {
-  confirmDialog(t(titleKey), t(textKey), t("common.delete")).then(function(yes) {
+  confirmDialog(t(titleKey), t(textKey), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (!yes) return;
     dbBusy = true; showList(); setText(errorID, "");
     fetch(url, EMPTY_JSON).then(readReply)
@@ -316,7 +345,7 @@ function clearDB(url, errorID, titleKey, textKey) {
 $("ovclear").addEventListener("click", function() { clearDB("/api/db/clear", "overr", "settings.dbs.clear_overflights_title", "settings.dbs.clear_overflights"); });
 $("acclear").addEventListener("click", function() { clearDB("/api/acdb/clear", "acerr", "settings.dbs.clear_aircraft_title", "settings.dbs.clear_aircraft"); });
 $("rlclear").addEventListener("click", function() {
-  confirmDialog(t("settings.dbs.clear_list_title"), t("settings.dbs.clear_list"), t("common.delete")).then(function(yes) {
+  confirmDialog(t("settings.dbs.clear_list_title"), t("settings.dbs.clear_list"), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (yes) listAction("/api/reflist/remove", EMPTY_JSON);
   });
 });
@@ -348,7 +377,7 @@ $("dbfile").addEventListener("change", function() {
   var f = this.files[0];
   this.value = ""; // the same file can be chosen again
   if (!f) return;
-  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace")).then(function(yes) { if (yes) restore(f); });
+  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace"), t("settings.dbs.replace_final")).then(function(yes) { if (yes) restore(f); });
 });
 $("rlload").addEventListener("click", function() {
   var u = $("rlurl").value.trim(); $("rlurl").value = u;
@@ -378,7 +407,10 @@ function load() {
     var shown = c.language + " " + c.units;
     if (loadedLang && loadedLang !== shown) langChanged = true;
     loadedLang = shown;
-    $("pwhint").textContent = t(c.mail_password_set ? "settings.mail.password_set" : "settings.mail.password_unset");
+    // a user without a password: for example after restoring a backup on a new device
+    var pwMissing = !c.mail_password_set && !!(c.mail && c.mail.user);
+    $("pwhint").textContent = t(c.mail_password_set ? "settings.mail.password_set" : pwMissing ? "settings.mail.password_missing" : "settings.mail.password_unset");
+    $("pwhint").className = pwMissing ? "bad" : "";
     applyPreset(false);
     renderRules(c.alarm && c.alarm.rules);
     $("alarm.system_alarms").checked = !!(c.alarm && c.alarm.system_alarms);

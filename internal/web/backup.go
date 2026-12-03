@@ -1,27 +1,19 @@
 package web
 
-// Backup of all databases as one ZIP (SPEC 8).
+// Backup of all databases and the settings as one ZIP (SPEC 8).
 
 import (
-	"archive/zip"
-	"errors"
-	"io"
+	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
-	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/backup"
-	"adsbwatch/internal/reflist"
+	"adsbwatch/internal/i18n"
 )
 
-// Entry names in a backup ZIP. The overflight database is stored under this name
-// whatever its file is called.
-const backupDBName = backup.DBName
-
 // backup serves GET /api/backup: consistent copies of the overflight database, the aircraft
-// database and (only if one is loaded) the aircraft list in one ZIP. All copies are made
+// database, (only if one is loaded) the aircraft list and the settings in one ZIP. All copies are made
 // before the first byte is sent, so a failure never leaves half a file at the browser.
 // The temporary copies (*.dl.tmp in the data folder) are removed in every case.
 func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
@@ -48,83 +40,102 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	parts := []struct {
-		entry  string
-		copyTo func(dst string) error
-		path   string
-	}{
-		{entry: backupDBName, copyTo: s.DBCopy},
-		{entry: acdb.FileName, copyTo: s.ACCopy},
-		{entry: reflist.FileName, copyTo: s.RefCopy},
+	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Aircraft: s.ACCopy, List: s.RefCopy}
+	if s.Config != nil {
+		src.Settings = s.Config.Export
 	}
-	defer func() {
-		for _, p := range parts {
-			if p.path != "" {
-				os.Remove(p.path)
-				os.Remove(p.path + "-journal")
-			}
-		}
-	}()
-	dir := s.ACDir()
-	for i := range parts {
-		p := &parts[i]
-		if p.copyTo == nil {
-			continue
-		}
-		tmp, err := tempName(dir, "backup-*.dl.tmp")
-		if err != nil {
-			s.httpError(w, r, http.StatusInternalServerError, "err.download.copy", "error", err.Error())
-			return
-		}
-		p.path = tmp
-		if err := p.copyTo(tmp); err != nil {
-			if errors.Is(err, reflist.ErrNotLoaded) {
-				os.Remove(tmp)
-				p.path = ""
-				continue
-			}
-			s.httpError(w, r, http.StatusConflict, "err.download.copy", "error", s.msg(r, err))
-			return
-		}
+	bundle, err := backup.Prepare(src)
+	if err != nil {
+		s.httpError(w, r, http.StatusConflict, "err.download.copy", "error", s.msg(r, err))
+		return
 	}
+	defer bundle.Close()
 
 	setHeaders()
-	zw := zip.NewWriter(w)
-	for _, p := range parts {
-		if p.path == "" {
-			continue
-		}
-		if err := addToZip(zw, p.entry, p.path, now); err != nil {
-			panic(http.ErrAbortHandler) // headers are out: cut the connection, no half file
-		}
+	if err := bundle.Write(w, now); err != nil {
+		panic(http.ErrAbortHandler) // headers are out: cut the connection, no half file
 	}
-	if err := zw.Close(); err != nil {
-		panic(http.ErrAbortHandler)
+	if s.BackupState != nil {
+		if err := s.BackupState.Update(func(st *backup.State) { st.LastDownload = now.UnixMilli() }); err != nil {
+			log.Printf("backup: %v", err)
+		}
 	}
 }
 
-// tempName returns an unused file name in dir. The file does not exist: VACUUM INTO and the
-// list copy need a new target.
-func tempName(dir, pattern string) (string, error) {
-	f, err := os.CreateTemp(filepath.Clean(dir), pattern)
-	if err != nil {
-		return "", err
-	}
-	name := f.Name()
-	f.Close()
-	return name, os.Remove(name)
+type reminderDTO struct {
+	Due bool `json:"due"`
+	// Days since the last download, null = never downloaded.
+	Days         *int          `json:"days"`
+	LastDownload *int64        `json:"last_download"`
+	Auto         autoBackupDTO `json:"auto"`
 }
 
-func addToZip(zw *zip.Writer, entry, path string, modified time.Time) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
+type autoBackupDTO struct {
+	Enabled bool   `json:"enabled"`
+	Dir     string `json:"dir,omitempty"`
+	Newest  int64  `json:"newest_ms,omitempty"`
+	Count   int    `json:"count"`
+	Bytes   int64  `json:"bytes"`
+	Error   string `json:"error,omitempty"`
+}
+
+// backupReminder serves GET /api/backup/reminder: whether a download is overdue, and the
+// state of the automatic backup for the settings page.
+func (s *Server) backupReminder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
 	}
-	defer f.Close()
-	zf, err := zw.CreateHeader(&zip.FileHeader{Name: entry, Method: zip.Deflate, Modified: modified})
-	if err != nil {
-		return err
+	if s.BackupState == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+		return
 	}
-	_, err = io.Copy(zf, f)
-	return err
+	now := s.now()
+	if err := s.BackupState.Started(now); err != nil {
+		log.Printf("backup: %v", err)
+	}
+	st := s.BackupState.Load()
+	out := reminderDTO{Due: st.Due(now)}
+	if st.LastDownload > 0 {
+		days := int(now.Sub(time.UnixMilli(st.LastDownload)) / (24 * time.Hour))
+		if days < 0 {
+			days = 0
+		}
+		out.Days, out.LastDownload = &days, &st.LastDownload
+	}
+	if s.BackupDir != "" {
+		a := autoBackupDTO{Enabled: true, Dir: s.BackupDir}
+		if filepath.Base(a.Dir) == ".adsbwatch-backups" { // in the home folder
+			a.Dir = "~/" + filepath.Base(a.Dir)
+		}
+		if st.AutoError != "" {
+			a.Error = i18n.Unpack(s.lang(r), st.AutoError)
+		}
+		sum, err := backup.Summary(s.BackupDir)
+		if err != nil {
+			a.Error = err.Error()
+		} else if sum.Count > 0 {
+			a.Newest, a.Count, a.Bytes = sum.Newest.UnixMilli(), sum.Count, sum.Bytes
+		}
+		out.Auto = a
+	}
+	writeJSON(w, out)
+}
+
+// backupDismiss serves POST /api/backup/reminder/dismiss {}: remind again in 30 days.
+func (s *Server) backupDismiss(w http.ResponseWriter, r *http.Request) {
+	var req struct{}
+	if !s.postJSON(w, r, &req) {
+		return
+	}
+	if s.BackupState == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+		return
+	}
+	now := s.now()
+	if err := s.BackupState.Update(func(st *backup.State) { st.Dismissed = now.UnixMilli() }); err != nil {
+		s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true})
 }

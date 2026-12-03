@@ -34,6 +34,10 @@ type AlarmRec struct {
 	// The aircraft when the rule fired. Einsatz is the mission code of einsatz.Classify.
 	Callsign, Registration string
 	Einsatz, EinsatzGrund  string
+
+	// Lowest flight altitude and smallest distance of the zone pass, read by ListAlarms; nil
+	// without a pass.
+	MinHeightM, MinDistM *float64
 }
 
 // AddAlarm queues an alarm log entry for the next Flush; the zone pass is looked up then.
@@ -104,7 +108,8 @@ func (w *Writer) ListAlarms(limit int) ([]AlarmRec, error) {
 		COALESCE(a.recipients,''), COALESCE(a.status,''), COALESCE(a.attempt,0), COALESCE(a.error,''),
 		COALESCE(NULLIF(a.callsign,''), p.callsign, ''), COALESCE(NULLIF(a.registration,''), p.registration, ''),
 		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz ELSE a.einsatz END, ''),
-		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz_grund ELSE a.einsatz_grund END, '')
+		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz_grund ELSE a.einsatz_grund END, ''),
+		p.min_height_m, p.min_dist_m
 		FROM alarms a LEFT JOIN passes p ON p.id = a.pass_id ORDER BY a.ts DESC, a.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -121,7 +126,7 @@ func scanAlarms(rows *sql.Rows) ([]AlarmRec, error) {
 		var ts int64
 		var rcpt string
 		if err := rows.Scan(&a.ID, &pid, &a.Rule, &a.Aircraft, &a.Hex, &ts, &trig, &rcpt, &a.Status, &a.Attempt, &a.Error,
-			&a.Callsign, &a.Registration, &a.Einsatz, &a.EinsatzGrund); err != nil {
+			&a.Callsign, &a.Registration, &a.Einsatz, &a.EinsatzGrund, &a.MinHeightM, &a.MinDistM); err != nil {
 			return nil, err
 		}
 		if pid.Valid {

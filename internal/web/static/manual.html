@@ -202,16 +202,23 @@ list</a>.</p>
 <tr><td>Update</td><td>Run the same three commands as for the installation with the new package. Settings and
 data are kept. The installer also puts this manual into <code>~/ADSBWatch/MANUAL.pdf</code>.</td></tr>
 <tr><td>Uninstall</td><td><code>sudo bash install.sh --uninstall</code> in the installer folder. Settings, database and
-logs are kept.</td></tr>
-<tr><td>Delete everything</td><td><code>sudo bash install.sh --purge</code> keeps only <code>~/ADSBWatch</code>; it asks first.</td></tr>
-<tr><td>Back up the data</td><td><b>Settings</b> → <a href="#settings-databases">Databases</a> → <span class="btn">Download
-backup</span> saves all databases in one ZIP file on your computer; <span class="btn">Restore from backup …</span> puts
-them back. The settings are not in it.</td></tr>
-<tr><td>Back up the settings</td><td>Copy <code>~/ADSBWatch/config.json</code>, for example with
-<code>scp &lt;user&gt;@&lt;pi-ip&gt;:ADSBWatch/config.json .</code> It holds your mail password in plain text: do not
-share it or put it into Git or cloud folders.</td></tr>
-<tr><td>Restore the settings</td><td>Copy <code>config.json</code> back to <code>~/ADSBWatch/</code>, then run
-<code>sudo bash install.sh</code> in the installer folder.</td></tr>
+logs are kept, and so are the automatic backups.</td></tr>
+<tr><td>Delete everything</td><td><code>sudo bash install.sh --purge</code> keeps only <code>~/ADSBWatch</code> and <code>~/.adsbwatch-backups</code>; it asks first.</td></tr>
+<tr><td>Download a backup</td><td><b>Settings</b> → <a href="#settings-databases">Databases</a> → <span class="btn">Download
+backup</span> saves all databases and the settings in one ZIP file on your computer. The mail password is never in it.</td></tr>
+<tr><td>Restore a backup</td><td><span class="btn">Restore from backup …</span> puts databases and settings back. The path
+of the database and the mail password stay as they are on this Pi; on a new Pi, enter the password again under
+<a href="#settings-mail-alert-mails">Mail</a>.</td></tr>
+<tr><td>Automatic backups</td><td>At night ADSBWatch writes the same ZIP by itself into the hidden folder
+<code>~/.adsbwatch-backups</code>: one a week (the newest 4 are kept) and one a month (all are kept; the oldest go when less
+than 2 GB are free). The first ones appear after the first night. Nothing is written with less than 1 GB free. The
+folder is on the same memory card, so these copies do not help if the card fails.</td></tr>
+<tr><td>Restore an automatic backup</td><td>Fetch the ZIP to your computer with an SFTP program (show hidden files) or
+with <code>scp &lt;user&gt;@&lt;pi-ip&gt;:.adsbwatch-backups/&lt;file&gt;.zip .</code>, then load it with <span class="btn">Restore
+from backup …</span> and enter the mail password again if the Pi has none.</td></tr>
+<tr><td>Reminder</td><td>If you have not downloaded a backup for 30 days, a box at the top of the pages asks you to.
+<span class="btn">Download backup</span> downloads one, <span class="btn">Dismiss</span> hides the box for 30 days. This
+holds for all browsers.</td></tr>
 <tr><td>Writing to disk</td><td>ADSBWatch writes to disk once an hour and when the service stops, so a power failure may
 lose up to one hour of data. <code>README.txt</code> in the package explains where to find the logs.</td></tr>
 </tbody></table>
@@ -234,8 +241,9 @@ simulated data.</p>
 <span class="num" style="left:66%;top:2.8%">9</span>
 </figure>
 <ol class="legend">
-<li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Storage zone</b> (zoom to it), <b>Set location</b> (then click your
-location and confirm), light or dark map, <b>Labels</b> (off, selected, all), distance <b>Rings</b>.</span></li>
+<li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Zone</b> (zoom to the storage zone), <b>Location</b> (set your
+location: click it, then the map, and confirm), light or dark map, <b>Labels</b> (off; one = the selected aircraft;
+all), distance <b>Rings</b>. Move the mouse over <b>Zone</b> or <b>Location</b> to see the full name.</span></li>
 <li><span class="num">2</span><span>Your location (red crosshair) and the storage zone (blue).</span></li>
 <li><span class="num">3</span><span>The zone of an alert rule (red).</span></li>
 <li><span class="num">4</span><span>The selected aircraft with its track since first reception (up to 4 hours), coloured
@@ -243,9 +251,11 @@ by altitude.</span></li>
 <li><span class="num">5</span><span>Its details. Click an aircraft on the map or in the list to select it.</span></li>
 <li><span class="num">6</span><span>Colour = altitude as sent by the transponder; grey = on the ground, unknown altitude
 or position older than 15 s; red = emergency. Click to fold.</span></li>
-<li><span class="num">7</span><span>State of receiver and database.</span></li>
+<li><span class="num">7</span><span>Status: aircraft and messages per second, then receiver and database, each with a
+dot: green = OK, red = problem; the database has a grey dot if there is none.</span></li>
 <li><span class="num">8</span><span>The aircraft list (below the map on narrow screens). Click a header to sort;
-<b>Columns</b> chooses and orders them, <b>Filter</b> limits to the storage zone or one alert rule, radius and
+<b>Reg.</b> and <b>Alt.</b> stand for registration and altitude (the full name appears when you move the mouse over
+them). <b>Columns</b> chooses and orders them, <b>Filter</b> limits to the storage zone or one alert rule, radius and
 altitude, <b>?</b> explains the colours. Orange background = inside an alert zone. Here and on the other pages a click
 on a registration opens planespotters.net, on a callsign FlightAware (on a hex code shown instead of both, ADS-B
 Exchange), in a new tab; nothing is sent there before the click.</span></li>
@@ -290,9 +300,12 @@ for <b>24 h</b> and <b>7 days</b>, ten minutes for <b>30 days</b> and <b>3 month
 
 <h3 id="pages-alerts">Alerts</h3>
 <p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, callsign,
-registration, mission, recipients, status, attempt and error. If neither callsign nor registration is known, the hex
-code is shown instead. A failed mail is tried up to three times. <b>suppressed</b> means the limit of
-mails per hour was reached, <b>Mails off</b> that <a href="#settings-mail-alert-mails">Send mails</a> is switched off.</p>
+registration, mission, lowest altitude and closest distance of the overflight (“–” without one), recipients, status,
+attempt, error and a link to the overflight. If neither callsign nor registration is known, the hex code is shown
+instead. Click a header to sort; the browser remembers the choice, and empty values are always at the end. The log
+comes in pages of 100 and shows at most the newest 20,000 alerts. A failed mail is tried up to three times.
+<b>suppressed</b> means the limit of mails per hour was reached, <b>Mails off</b> that
+<a href="#settings-mail-alert-mails">Send mails</a> is switched off.</p>
 
 <h3 class="page" id="pages-reception">Reception</h3>
 <p>Shows how well your receiver is doing over time. Choose a period from <b>1 h</b> to <b>Max</b>; the browser
@@ -433,7 +446,8 @@ fires, the mail is sent without it.</p>
 <tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:
 usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in your own network. Certificates are checked. <span class="def">Default: smtp.web.de / 587 / STARTTLS</span></td></tr>
 <tr data-field="mail.user"><td>User</td><td>The user name for the login, often your mail address. <span class="def">Default: empty</span></td></tr>
-<tr data-field="mail_password"><td>Password</td><td>Never shown again after saving; leave the field empty to keep it. Stored in plain text in
+<tr data-field="mail_password"><td>Password</td><td>Never shown again after saving; leave the field empty to keep it.
+<b>Password not set</b> means a user is entered but no password, for example after restoring a backup on a new Pi. Stored in plain text in
 <code>config.json</code>, so use an app password if your provider offers one. <span class="def">Default: empty</span></td></tr>
 <tr data-field="mail.from"><td>Sender</td><td>Sender address. If empty, the user name is used, if it is a mail address. <span class="def">Default: empty</span></td></tr>
 <tr data-field="mail.recipients"><td>Recipients (one per line)</td><td>Without a recipient no mail is sent; the alert log shows “no recipient”. <span class="def">Default: empty</span></td></tr>
@@ -447,15 +461,18 @@ web.de and GMX, first enable external access (POP3/IMAP) in your mailbox setting
 <div class="side">
 <div>
 <p>ADSBWatch keeps its data in three SQLite files in one folder, which the box shows. Its buttons act at once, without
-<b>Save</b>; deleting and replacing ask first and offer <b>Download backup first</b>. The folder cannot be changed on this page.
+<b>Save</b>; deleting and replacing ask twice and offer <b>Download backup first</b>. The folder cannot be changed on this page.
+Below the buttons you see when you last downloaded a backup, and the date of the newest
+<a href="#maintain">automatic backup</a>, their number and size. “off” means there are none on this system; a red line
+says why the last one failed.
 Archive and backup files made by versions before 1.6.0 stay in it, but are no longer shown. The third part of the box,
 the <a href="#settings-aircraft-list">aircraft list</a>, is described below.</p>
 </div>
 <figure><img src="manual/settings-databases.png" alt="Databases box on the Settings page"><figcaption>The Databases box, with an invented aircraft list loaded</figcaption></figure>
 </div>
 <table class="fields"><tbody>
-<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases. Store it on your computer.</td></tr>
-<tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases; the current data is lost. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
+<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without the mail password. Store it on your computer.</td></tr>
+<tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases and the settings; the current data is lost. The path of the database and the mail password stay. A changed port applies after a restart. Backups made by older versions hold no settings, so yours stay. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
 <tr data-field="ovclear"><td>Overflights: <span class="btn">Clear …</span></td><td>Deletes all overflights, tracks, alert log entries and the history of the measurements.</td></tr>
 <tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>
 <tr data-field="acclear"><td>Aircraft: <span class="btn">Clear …</span></td><td>Deletes what is stored about each aircraft (<code>aircraft.db</code>: type, description, country). Aircraft are added again when they are received.</td></tr>

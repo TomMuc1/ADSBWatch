@@ -34,6 +34,9 @@ type Entry struct {
 	Registration string `json:"registration,omitempty"`
 	Einsatz      string `json:"einsatz,omitempty"` // code of einsatz.Classify
 	EinsatzGrund string `json:"einsatz_grund,omitempty"`
+	// Lowest flight altitude and smallest distance of the zone pass, if there is one.
+	MinHeightM *float64 `json:"min_height_m,omitempty"`
+	MinDistM   *float64 `json:"min_dist_m,omitempty"`
 }
 
 // Rule values of entries that do not belong to an alert rule; the pages translate them.

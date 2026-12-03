@@ -59,27 +59,30 @@ About writing to disk
    Alert log writes immediately before the page is shown.
    After a power failure up to one hour of data may be missing.
 
-Backing up the data
-   Settings -> Databases -> "Download backup" saves all databases in one ZIP
-   file on your computer. "Restore from backup" puts them back. The settings
-   are not in this file, see below.
+Backups
+   Settings -> Databases -> "Download backup" saves all databases and the
+   settings in one ZIP file on your computer. "Restore from backup" puts them
+   back. The mail password is never in the ZIP: after restoring on a new Pi,
+   enter it again under Settings -> Mail.
 
-Backing up the settings
-   All settings (location, receiver, mail, alert rules) are in one file:
-   ~/ADSBWatch/config.json. To back up, copy this file somewhere else,
-   e.g. from another computer:
-     scp <user>@<pi-ip>:ADSBWatch/config.json .
-   WARNING: the file contains the mail password in plain text. Do not share it,
-   do not put it into Git or cloud folders.
+   The service also writes backups by itself, at night, into the hidden folder
+   ~/.adsbwatch-backups: weekly ones (the last 4 are kept) and monthly ones
+   (all are kept; the oldest go when less than 2 GB are free). They are on the
+   same SD card, so they do not help if the card fails: download a backup to
+   your computer from time to time.
 
-Restoring the settings
-   Copy the saved config.json to ~/ADSBWatch/ (replace the existing file),
-   then run "sudo bash install.sh" in the installer folder.
-   The installer sets owner and permissions (0640) and restarts the service.
+   To restore an automatic backup, copy the ZIP to your computer (SFTP or
+   scp), e.g.
+     scp <user>@<pi-ip>:.adsbwatch-backups/<file>.zip .
+   and load it with "Restore from backup".
+
+   ~/ADSBWatch/config.json holds the settings including the mail password in
+   plain text. Do not share it, do not put it into Git or cloud folders.
 
 Data folder in your home directory
    The installer creates ~/ADSBWatch (owner: the service, group: your group,
-   permissions 2770). Only this folder is visible to the service, the rest of
-   your home directory is not. New installation: the database is stored there.
+   permissions 2770). Apart from ~/.adsbwatch-backups only this folder is
+   visible to the service, the rest of your home directory is not. New
+   installation: the database is stored there.
    Update: the previous database path is kept.
-   This folder is never deleted by --uninstall or --purge.
+   Neither folder is ever deleted by --uninstall or --purge.

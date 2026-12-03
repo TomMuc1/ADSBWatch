@@ -38,14 +38,16 @@ mission.gov_maybe	Government?	Behörde?	État ?	¿Gobierno?
 map.side_toggle	Show/hide side column	Spalte ein-/ausblenden	Afficher/masquer la colonne	Mostrar/ocultar la columna
 map.split	Drag to change the width	Ziehen, um die Breite zu ändern	Faire glisser pour changer la largeur	Arrastrar para cambiar el ancho
 map.center	Centre	Zentrieren	Centrer	Centrar
-map.zone_btn	Storage zone	Speicherzone	Zone d'enregistrement	Zona de registro
-map.set_home	Set location	Standort setzen	Placer l'emplacement	Fijar ubicación
+map.zone_btn	Zone	Zone	Zone	Zona
+map.zone_title	Storage zone	Speicherzone	Zone d'enregistrement	Zona de registro
+map.set_home	Location	Standort	Emplacement	Ubicación
+map.set_home_title	Set location	Standort setzen	Placer l'emplacement	Fijar ubicación
 map.set_home_cancel	Cancel – click the map	Abbrechen – Karte anklicken	Annuler – cliquer sur la carte	Cancelar: clic en el mapa
 map.confirm_home	Set the location here? ({lat}, {lon})	Standort hier setzen? ({lat}, {lon})	Placer l'emplacement ici ? ({lat}, {lon})	¿Fijar la ubicación aquí? ({lat}, {lon})
 map.map_light	Light map	Karte hell	Carte claire	Mapa claro
 map.map_dark	Dark map	Karte dunkel	Carte sombre	Mapa oscuro
 map.labels_off	Labels: off	Label: aus	Noms : non	Nombres: no
-map.labels_sel	Labels: selected	Label: Auswahl	Noms : sélection	Nombres: selección
+map.labels_sel	Labels: one	Label: eins	Noms : un	Nombres: uno
 map.labels_all	Labels: all	Label: alle	Noms : tous	Nombres: todos
 map.rings_on	Rings: on	Ringe: an	Cercles : oui	Anillos: sí
 map.rings_off	Rings: off	Ringe: aus	Cercles : non	Anillos: no
@@ -57,10 +59,7 @@ map.compass	N,NNE,NE,ENE,E,ESE,SE,SSE,S,SSW,SW,WSW,W,WNW,NW,NNW	N,NNO,NO,ONO,O,O
 
 # Main page: status box and banner
 map.status	Status	Status	État	Estado
-map.receiver	Receiver	Empfänger	Récepteur	Receptor
-map.aircraft	Aircraft	Flugzeuge	Avions	Aviones
-map.database	Database	Datenbank	Base de données	Base de datos
-map.connecting	Connecting …	Verbinde …	Connexion …	Conectando …
+map.connecting	Receiver: connecting …	Empfänger wird verbunden …	Récepteur : connexion …	Receptor: conectando …
 map.receiver_online	Receiver online	Empfänger online	Récepteur en ligne	Receptor en línea
 map.receiver_offline	Receiver offline	Empfänger offline	Récepteur hors ligne	Receptor sin conexión
 map.clock_skew	⚠ Pi clock is off by {s} s	⚠ Uhr des Pi weicht um {s} s ab	⚠ Horloge du Pi décalée de {s} s	⚠ Reloj del Pi desviado {s} s
@@ -68,9 +67,10 @@ map.count.one	{n} aircraft ({pos} with position)	{n} Flugzeug ({pos} mit Positio
 map.count.other	{n} aircraft ({pos} with position)	{n} Flugzeuge ({pos} mit Position)	{n} avions ({pos} avec position)	{n} aviones ({pos} con posición)
 map.rate	{n} msg/s	{n} Nachr./s	{n} msg/s	{n} msj/s
 map.db_ok	Database OK	Datenbank OK	Base de données OK	Base de datos OK
+map.db_none	Database: none	Datenbank: keine	Base de données : aucune	Base de datos: ninguna
 map.db_down	⚠ Database unreachable	⚠ Datenbank nicht erreichbar	⚠ Base de données inaccessible	⚠ Base de datos no accesible
 map.db_down_buffered	⚠ Database unreachable ({n} buffered)	⚠ Datenbank nicht erreichbar ({n} gepuffert)	⚠ Base de données inaccessible ({n} en tampon)	⚠ Base de datos no accesible ({n} en búfer)
-map.no_connection	No connection to the service	Keine Verbindung zum Dienst	Pas de connexion au service	Sin conexión con el servicio
+map.no_connection	Service not connected	Dienst nicht verbunden	Service non connecté	Servicio no conectado
 map.retrying	Service unreachable – retrying …	Dienst nicht erreichbar – neuer Versuch …	Service inaccessible – nouvelle tentative …	Servicio no accesible: reintentando …
 
 # Main page: aircraft list and filter
@@ -99,9 +99,11 @@ list.default_cols	Restore defaults	Standard wiederherstellen	Rétablir les valeu
 list.col.country	Country	Land	Pays	País
 list.col.callsign	Callsign	Rufzeichen	Indicatif	Indicativo
 list.col.hex	Hex	Hex	Hex	Hex
-list.col.registration	Registration	Kennzeichen	Immatriculation	Matrícula
+list.col.registration	Reg.	Kennz.	Immat.	Matr.
+list.col.registration_full	Registration	Kennzeichen	Immatriculation	Matrícula
 list.col.type	Type	Typ	Type	Tipo
-list.col.altitude	Altitude {unit}	Flughöhe {unit}	Altitude {unit}	Altitud {unit}
+list.col.altitude	Alt. {unit}	Höhe {unit}	Alt. {unit}	Alt. {unit}
+list.col.altitude_full	Altitude {unit}	Flughöhe {unit}	Altitude {unit}	Altitud {unit}
 list.col.altitude_ft	Alt. ft	Höhe ft	Alt. ft	Alt. ft
 list.col.vrate	Vert. rate {unit}	Steigen {unit}	Taux de montée {unit}	Vel. vertical {unit}
 list.col.distance	Dist. {unit}	Entf. {unit}	Dist. {unit}	Dist. {unit}
@@ -141,7 +143,7 @@ map.info.last_seen	Last seen	Zuletzt gesehen	Vu en dernier	Visto por última vez
 
 # Main page: help box
 map.help.title	Help	Erklärung	Aide	Ayuda
-map.help.altitude	Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your location with the “Set location” button on the map. The “Altitude from/to” filter applies at any distance.	Farbe und Liste = Flughöhe, wie vom Transponder gesendet (barometrisch, bezogen auf 1013 hPa; fehlt sie, GPS-Höhe). Standort festlegen: Knopf „Standort setzen“ auf der Karte. Der Filter „Flughöhe von/bis“ gilt in jeder Entfernung.	Couleur et liste = altitude envoyée par le transpondeur (barométrique, référencée à 1013 hPa ; à défaut, altitude GPS). Pour définir l'emplacement : bouton « Placer l'emplacement » sur la carte. Le filtre « Altitude de/à » s'applique à toute distance.	Color y lista = altitud enviada por el transpondedor (barométrica, referida a 1013 hPa; si falta, altitud GPS). Para fijar la ubicación: botón «Fijar ubicación» en el mapa. El filtro «Altitud de/a» se aplica a cualquier distancia.
+map.help.altitude	Colour and list = altitude as sent by the transponder (barometric, referenced to 1013 hPa; GPS altitude if missing). Set your location with the “Location” button on the map. The “Altitude from/to” filter applies at any distance.	Farbe und Liste = Flughöhe, wie vom Transponder gesendet (barometrisch, bezogen auf 1013 hPa; fehlt sie, GPS-Höhe). Standort festlegen: Knopf „Standort“ auf der Karte. Der Filter „Flughöhe von/bis“ gilt in jeder Entfernung.	Couleur et liste = altitude envoyée par le transpondeur (barométrique, référencée à 1013 hPa ; à défaut, altitude GPS). Pour définir l'emplacement : bouton « Emplacement » sur la carte. Le filtre « Altitude de/à » s'applique à toute distance.	Color y lista = altitud enviada por el transpondedor (barométrica, referida a 1013 hPa; si falta, altitud GPS). Para fijar la ubicación: botón «Ubicación» en el mapa. El filtro «Altitud de/a» se aplica a cualquier distancia.
 map.help.colors	Grey = position older than 15 s, red = emergency, orange background = inside an alert zone (red circles).	Grau = Position älter als 15 s, rot = Notfall, orange hinterlegt = in einer Alarmzone (rote Kreise).	Gris = position de plus de 15 s, rouge = urgence, fond orange = dans une zone d'alerte (cercles rouges).	Gris = posición de más de 15 s, rojo = emergencia, fondo naranja = dentro de una zona de alerta (círculos rojos).
 map.help.column	The right column can be resized at the divider and shown or hidden with “◂ ▸” on the map.	Die Spalte rechts lässt sich am Trenner in der Breite ziehen und mit „◂ ▸“ auf der Karte ein- und ausblenden.	La colonne de droite se redimensionne avec le séparateur ; « ◂ ▸ » sur la carte l'affiche ou la masque.	La columna derecha se redimensiona con el separador y se muestra u oculta con «◂ ▸» en el mapa.
 map.help.credit	Map © OpenStreetMap contributors.	Karte © OpenStreetMap-Mitwirkende.	Carte © contributeurs OpenStreetMap.	Mapa © colaboradores de OpenStreetMap.
@@ -170,7 +172,7 @@ settings.home	Location	Standort	Emplacement	Ubicación
 settings.lat	Latitude (°)	Breite (°)	Latitude (°)	Latitud (°)
 settings.lon	Longitude (°)	Länge (°)	Longitude (°)	Longitud (°)
 settings.elevation	Elevation of the location ({unit} above sea level, optional)	Höhe des Standorts ({unit} über NN, optional)	Altitude de l'emplacement ({unit} au-dessus du niveau de la mer, facultatif)	Altitud de la ubicación ({unit} sobre el nivel del mar, opcional)
-settings.home_hint	You can also set the position by clicking the map (“Set location” on the start page).	Die Position lässt sich auch per Klick auf die Karte setzen („Standort setzen“ auf der Startseite).	La position peut aussi être définie en cliquant sur la carte (« Placer l'emplacement » sur la page d'accueil).	La posición también se puede fijar con un clic en el mapa («Fijar ubicación» en la página de inicio).
+settings.home_hint	You can also set the position by clicking the map (“Location” on the start page).	Die Position lässt sich auch per Klick auf die Karte setzen („Standort“ auf der Startseite).	La position peut aussi être définie en cliquant sur la carte (« Emplacement » sur la page d'accueil).	La posición también se puede fijar con un clic en el mapa («Ubicación» en la página de inicio).
 settings.zone	Storage zone	Speicherzone	Zone d'enregistrement	Zona de registro
 settings.radius	Radius ({unit})	Radius ({unit})	Rayon ({unit})	Radio ({unit})
 settings.alt_from	Altitude from ({unit})	Flughöhe von ({unit})	Altitude de ({unit})	Altitud desde ({unit})
@@ -209,6 +211,7 @@ settings.mail.user	User	Benutzer	Utilisateur	Usuario
 settings.mail.password	Password	Passwort	Mot de passe	Contraseña
 settings.mail.password_set	A password is set. Leave empty to keep it; enter a new one to change it.	Passwort ist gesetzt. Leer lassen, um es zu behalten; zum Ändern ein neues eintragen.	Un mot de passe est défini. Laissez vide pour le conserver ; saisissez-en un nouveau pour le changer.	Hay una contraseña guardada. Dejar vacío para conservarla; escribir una nueva para cambiarla.
 settings.mail.password_unset	No password set yet.	Noch kein Passwort gesetzt.	Aucun mot de passe défini.	Aún no hay contraseña.
+settings.mail.password_missing	Password not set	Passwort nicht gesetzt	Mot de passe non défini	Contraseña sin guardar
 settings.mail.from	Sender (empty = user)	Absender (leer = Benutzer)	Expéditeur (vide = utilisateur)	Remitente (vacío = usuario)
 settings.mail.recipients	Recipients (one per line)	Empfänger (einer pro Zeile)	Destinataires (un par ligne)	Destinatarios (uno por línea)
 settings.mail.max_per_hour	Maximum mails per hour	Höchstens Mails pro Stunde	Nombre maximal d'e-mails par heure	Máximo de correos por hora
@@ -242,7 +245,7 @@ settings.db.retention	Keep tracks (months, 0 = unlimited)	Spuren aufbewahren (Mo
 settings.dbs	Databases	Datenbanken	Bases de données	Bases de datos
 settings.dbs.download	Download backup	Sicherung herunterladen	Télécharger une sauvegarde	Descargar copia de seguridad
 settings.dbs.restore	Restore from backup …	Aus Sicherung zurückspielen …	Restaurer une sauvegarde …	Restaurar desde copia …
-settings.dbs.backup_hint	Contains all three databases. Store it on your computer.	Enthält alle drei Datenbanken. Bewahre sie auf deinem Computer auf.	Contient les trois bases. À conserver sur votre ordinateur.	Contiene las tres bases de datos. Guárdala en tu ordenador.
+settings.dbs.backup_hint	Contains all three databases ({dir}) and the settings, without the mail password. Keep it on your computer.	Enthält alle drei Datenbanken ({dir}) und die Einstellungen, ohne das Mail-Passwort. Bewahre sie auf deinem Computer auf.	Contient les trois bases ({dir}) et les réglages, sans le mot de passe e-mail. À conserver sur votre ordinateur.	Contiene las tres bases de datos ({dir}) y los ajustes, sin la contraseña del correo. Guárdala en tu ordenador.
 settings.dbs.clear	Clear …	Leeren …	Vider …	Vaciar …
 settings.dbs.overflights	Overflights	Überflüge	Survols	Sobrevuelos
 settings.dbs.aircraft	Aircraft	Flugzeuge	Avions	Aviones
@@ -250,10 +253,24 @@ settings.dbs.list	Aircraft list	Flugzeugliste	Liste d'aéronefs	Lista de aeronav
 settings.dbs.since	since {date}	seit {date}	depuis le {date}	desde el {date}
 settings.dbs.written	last written {time}	zuletzt geschrieben {time}	dernière écriture {time}	última escritura {time}
 settings.dbs.not_loaded	not loaded	nicht geladen	non chargée	no cargada
+settings.dbs.last_download	Last downloaded: {date}	Zuletzt heruntergeladen: {date}	Dernier téléchargement : {date}	Última descarga: {date}
+settings.dbs.never	never	nie	jamais	nunca
+settings.dbs.auto.one	Automatic backup: {date}, {n} file, {size} in {dir}	Automatische Sicherung: {date}, {n} Datei, {size} in {dir}	Sauvegarde automatique : {date}, {n} fichier, {size} dans {dir}	Copia automática: {date}, {n} archivo, {size} en {dir}
+settings.dbs.auto.other	Automatic backup: {date}, {n} files, {size} in {dir}	Automatische Sicherung: {date}, {n} Dateien, {size} in {dir}	Sauvegarde automatique : {date}, {n} fichiers, {size} dans {dir}	Copia automática: {date}, {n} archivos, {size} en {dir}
+settings.dbs.auto_none	Automatic backup: none yet, the first one is written tonight in {dir}	Automatische Sicherung: noch keine, die erste entsteht heute Nacht in {dir}	Sauvegarde automatique : aucune pour l'instant, la première sera écrite cette nuit dans {dir}	Copia automática: todavía ninguna, la primera se escribirá esta noche en {dir}
+settings.dbs.auto_off	Automatic backup: off	Automatische Sicherung: aus	Sauvegarde automatique : désactivée	Copia automática: desactivada
+settings.dbs.auto_failed	Automatic backup: {error}	Automatische Sicherung: {error}	Sauvegarde automatique : {error}	Copia automática: {error}
+hint.backup.days	No backup downloaded for {n} days	Seit {n} Tagen keine Sicherung heruntergeladen	Aucune sauvegarde téléchargée depuis {n} jours	Hace {n} días que no se descarga ninguna copia de seguridad
+hint.backup.never	No backup downloaded yet	Noch keine Sicherung heruntergeladen	Aucune sauvegarde téléchargée pour l'instant	Todavía no se ha descargado ninguna copia de seguridad
+hint.backup.why	The automatic copy on the Pi won't help if the SD card fails.	Die automatische Kopie auf dem Pi hilft nicht, wenn die SD-Karte ausfällt.	La copie automatique sur le Pi n'aide pas si la carte SD tombe en panne.	La copia automática en la Pi no sirve de nada si falla la tarjeta SD.
+hint.backup.dismiss	Dismiss	Ausblenden	Ignorer	Descartar
 settings.dbs.backup_first	Download backup first	Erst Sicherung herunterladen	Télécharger d'abord une sauvegarde	Descargar antes una copia
 settings.dbs.replace	Replace	Ersetzen	Remplacer	Sustituir
+settings.dbs.really	Really, for good? This cannot be undone.	Wirklich endgültig? Das lässt sich nicht rückgängig machen.	Vraiment définitivement ? Cette action est irréversible.	¿Seguro y definitivo? Esto no se puede deshacer.
+settings.dbs.delete_final	Delete permanently	Endgültig löschen	Supprimer définitivement	Borrar definitivamente
+settings.dbs.replace_final	Replace permanently	Endgültig ersetzen	Remplacer définitivement	Sustituir definitivamente
 settings.dbs.restore_title	Restore from backup	Aus Sicherung zurückspielen	Restaurer une sauvegarde	Restaurar desde copia
-settings.dbs.restore_confirm	Replace all three databases with this backup? The current data will be lost.	Alle drei Datenbanken durch diese Sicherung ersetzen? Die jetzigen Daten gehen verloren.	Remplacer les trois bases par cette sauvegarde ? Les données actuelles seront perdues.	¿Sustituir las tres bases de datos por esta copia? Los datos actuales se perderán.
+settings.dbs.restore_confirm	Replace all three databases and the settings with this backup? The current data will be lost.	Alle drei Datenbanken und die Einstellungen durch diese Sicherung ersetzen? Die jetzigen Daten gehen verloren.	Remplacer les trois bases et les réglages par cette sauvegarde ? Les données actuelles seront perdues.	¿Sustituir las tres bases de datos y los ajustes por esta copia? Los datos actuales se perderán.
 settings.dbs.uploading	Uploading … {percent} %	Wird hochgeladen … {percent} %	Envoi … {percent} %	Subiendo … {percent} %
 settings.dbs.restoring	Restoring …	Wird zurückgespielt …	Restauration …	Restaurando …
 settings.dbs.restored	The backup has been restored.	Die Sicherung wurde zurückgespielt.	La sauvegarde a été restaurée.	La copia de seguridad se ha restaurado.
@@ -385,6 +402,9 @@ alarms.col.registration	Registration	Kennzeichen	Immatriculation	Matrícula
 alarms.col.mission	Mission	Einsatz	Mission	Misión
 alarms.empty	No alerts yet. As soon as an aircraft triggers a rule (or a system alert is due), every sending attempt appears here.	Noch keine Alarme. Sobald ein Flugzeug eine Regel auslöst (oder ein Systemalarm fällig ist), erscheint hier jeder Versandversuch.	Aucune alerte pour l'instant. Dès qu'un avion déclenche une règle (ou qu'une alerte système est due), chaque tentative d'envoi apparaît ici.	Aún no hay alertas. En cuanto un avión active una regla (o toque una alerta del sistema), aquí aparecerá cada intento de envío.
 alarms.unreachable	Alert log not reachable.	Alarmprotokoll nicht erreichbar.	Journal des alertes inaccessible.	Registro de alertas no accesible.
+alarms.count.one	{n} alert	{n} Alarm	{n} alerte	{n} alerta
+alarms.count.other	{n} alerts	{n} Alarme	{n} alertes	{n} alertas
+alarms.limit	Showing only the newest {n} alerts.	Es werden nur die neuesten {n} Alarme gezeigt.	Seules les {n} alertes les plus récentes sont affichées.	Solo se muestran las {n} alertas más recientes.
 
 # Charts (chart.js)
 chart.no_data	No data	Keine Daten	Aucune donnée	Sin datos
@@ -754,6 +774,8 @@ err.acdb.newer	Aircraft database {path} comes from a newer version	Flugzeugdaten
 err.acdb.not_ours	The file is not an ADSBWatch aircraft database.	Die Datei ist keine ADSBWatch-Flugzeugdatenbank.	Le fichier n'est pas une base de données d'avions ADSBWatch.	El archivo no es una base de datos de aviones de ADSBWatch.
 err.acdb.copy	Aircraft database could not be copied to {path}: {error}	Flugzeugdatenbank konnte nicht nach {path} kopiert werden: {error}	La base de données des avions n'a pas pu être copiée vers {path} : {error}	No se ha podido copiar la base de datos de aviones a {path}: {error}
 err.download.copy	Database could not be copied for download: {error}	Datenbank konnte für den Download nicht kopiert werden: {error}	La base de données n'a pas pu être copiée pour le téléchargement : {error}	No se ha podido copiar la base de datos para la descarga: {error}
+err.autobackup.no_space	Not enough free space for a backup ({free} MB free, 1 GB needed).	Nicht genug freier Platz für eine Sicherung ({free} MB frei, 1 GB nötig).	Pas assez d'espace libre pour une sauvegarde ({free} Mo libres, 1 Go nécessaire).	No hay espacio libre suficiente para una copia de seguridad ({free} MB libres, se necesita 1 GB).
+err.autobackup.write	Writing the backup failed: {error}	Schreiben der Sicherung fehlgeschlagen: {error}	L'écriture de la sauvegarde a échoué : {error}	No se ha podido escribir la copia de seguridad: {error}
 err.restore.not_zip	The file is not a readable ZIP archive.	Die Datei ist kein lesbares ZIP-Archiv.	Le fichier n'est pas une archive ZIP lisible.	El archivo no es un archivo ZIP legible.
 err.restore.content	Not an ADSBWatch backup: unexpected file {name}.	Keine ADSBWatch-Sicherung: unerwartete Datei {name}.	Ce n'est pas une sauvegarde ADSBWatch : fichier inattendu {name}.	No es una copia de seguridad de ADSBWatch: archivo inesperado {name}.
 err.restore.missing	Not an ADSBWatch backup: {name} is missing.	Keine ADSBWatch-Sicherung: {name} fehlt.	Ce n'est pas une sauvegarde ADSBWatch : {name} manque.	No es una copia de seguridad de ADSBWatch: falta {name}.
@@ -772,6 +794,8 @@ event.maintenance	Maintenance finished: {n} positions deleted	Wartung abgeschlos
 event.maintenance_vacuum	Maintenance finished: {n} positions deleted, database compacted	Wartung abgeschlossen: {n} Positionen gelöscht, Datenbank verkleinert	Maintenance terminée : {n} positions supprimées, base de données compactée	Mantenimiento terminado: {n} posiciones eliminadas, base de datos compactada
 event.mission_reevaluated	Mission re-evaluated for {n} overflights ({changed} changed, detection version {version})	Einsatz für {n} Überflüge neu bewertet ({changed} geändert, Erkennung Version {version})	Mission réévaluée pour {n} survols ({changed} modifiés, version de détection {version})	Misión reevaluada para {n} sobrevuelos ({changed} cambiados, versión de detección {version})
 event.alarmlog_imported	Old alert log imported: {n} entries	Altes Alarmprotokoll übernommen: {n} Einträge	Ancien journal des alertes importé : {n} entrées	Registro de alertas antiguo importado: {n} entradas
+event.autobackup_done	Automatic backup: {name} ({mb} MB)	Automatische Sicherung: {name} ({mb} MB)	Sauvegarde automatique : {name} ({mb} Mo)	Copia de seguridad automática: {name} ({mb} MB)
+event.autobackup_failed	Automatic backup failed: {error}	Automatische Sicherung fehlgeschlagen: {error}	Échec de la sauvegarde automatique : {error}	Ha fallado la copia de seguridad automática: {error}
 event.db_replaced	Overflight database replaced (cleared or restored)	Überflug-Datenbank ersetzt (geleert oder zurückgespielt)	Base de données des survols remplacée (vidée ou restaurée)	Base de datos de sobrevuelos sustituida (vaciada o restaurada)
 event.archive_started	New database started, the previous one is being archived: {name}	Neue Datenbank begonnen, bisherige wird archiviert: {name}	Nouvelle base de données commencée, la précédente est en cours d'archivage : {name}	Nueva base de datos iniciada, la anterior se está archivando: {name}
 event.archive_failed	Archiving failed, {name} is kept: {error}	Archivieren fehlgeschlagen, {name} bleibt erhalten: {error}	Échec de l'archivage, {name} est conservé : {error}	Error al archivar, se conserva {name}: {error}
