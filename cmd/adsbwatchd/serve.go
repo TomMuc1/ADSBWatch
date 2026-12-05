@@ -76,6 +76,11 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
+	// A forgotten settings password: removed before anything is served (SPEC 4).
+	pwReset, err := cs.ResetSettingsPassword()
+	if err != nil {
+		log.Printf("settings password reset: %v", err)
+	}
 	cfg := cs.Get()
 	if !given["url"] {
 		*url = cfg.Receiver.URL
@@ -172,6 +177,10 @@ func cmdServe(args []string) error {
 	}
 	if err := wr.Flush(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
+	}
+	if pwReset {
+		log.Printf("settings password removed (%s)", config.ResetPasswordFile)
+		wr.SystemEvent(time.Now(), "info", i18n.PackKey("event.settings_password_reset"))
 	}
 	// Automatic backup (SPEC 8), only with a backup folder (set by the installer on the Pi).
 	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}
@@ -312,11 +321,7 @@ func cmdServe(args []string) error {
 	maintDone := make(chan struct{})
 	go func() {
 		defer close(maintDone)
-		berlin, err := time.LoadLocation("Europe/Berlin")
-		if err != nil {
-			berlin = time.Local
-		}
-		last := store.MaintInitial(time.Now(), berlin)
+		last := store.MaintInitial(time.Now(), cs.Get().Location())
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
@@ -324,8 +329,15 @@ func cmdServe(args []string) error {
 			case <-ctx.Done():
 				return
 			case now := <-t.C:
+				safe.Do("weekly summary", func() {
+					// An unreachable database is reported elsewhere; the next minute tries again.
+					if err := eng.WeekTick(wr, now); err != nil && err != store.ErrNoDB {
+						log.Printf("weekly summary: %v", err)
+					}
+				})
 				safe.Do("maintenance", func() {
-					if !store.MaintDue(now, last, berlin) {
+					loc := cs.Get().Location() // read each time: the setting applies at once
+					if !store.MaintDue(now, last, loc) {
 						return
 					}
 					res, err := wr.Maintain(now, cs.Get().Database.RetentionMonths)
@@ -338,7 +350,7 @@ func cmdServe(args []string) error {
 					} else {
 						log.Printf("maintenance: %d positions deleted, vacuumed: %v", res.DeletedPositions, res.Vacuumed)
 					}
-					auto.Run(ctx, time.Now())
+					auto.Run(ctx, time.Now().In(loc))
 				})
 			}
 		}

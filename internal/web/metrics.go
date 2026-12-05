@@ -18,7 +18,7 @@ type MetricsSource interface {
 }
 
 const (
-	dayStep  = 24 * time.Hour     // calendar days in Europe/Berlin, 23 to 25 hours long
+	dayStep  = 24 * time.Hour     // calendar days of the time zone, 23 to 25 hours long
 	weekStep = 7 * 24 * time.Hour // calendar weeks, Monday to Sunday
 
 	weeksFrom   = 2     // years of data from which "max" shows weeks
@@ -50,44 +50,44 @@ var metricsRanges = map[string]metricsRange{
 }
 
 // stepStart returns the start of the display step containing t.
-func stepStart(t time.Time, step time.Duration) time.Time {
+func stepStart(t time.Time, step time.Duration, loc *time.Location) time.Time {
 	if step < dayStep {
 		return time.UnixMilli(t.UnixMilli() - t.UnixMilli()%step.Milliseconds())
 	}
-	l := t.In(berlin)
+	l := t.In(loc)
 	d := l.Day()
 	if step == weekStep {
 		d -= (int(l.Weekday()) + 6) % 7 // back to Monday
 	}
-	return time.Date(l.Year(), l.Month(), d, 0, 0, 0, 0, berlin)
+	return time.Date(l.Year(), l.Month(), d, 0, 0, 0, 0, loc)
 }
 
-func nextStep(t time.Time, step time.Duration) time.Time {
+func nextStep(t time.Time, step time.Duration, loc *time.Location) time.Time {
 	switch step {
 	case dayStep:
-		return t.In(berlin).AddDate(0, 0, 1)
+		return t.In(loc).AddDate(0, 0, 1)
 	case weekStep:
-		return t.In(berlin).AddDate(0, 0, 7)
+		return t.In(loc).AddDate(0, 0, 7)
 	}
 	return t.Add(step)
 }
 
 // stepStarts lists the starts (UTC ms) of all steps from the one containing first
 // to the one containing now.
-func stepStarts(first, now time.Time, step time.Duration) []int64 {
+func stepStarts(first, now time.Time, step time.Duration, loc *time.Location) []int64 {
 	var out []int64
-	for t := stepStart(first, step); !t.After(now); t = nextStep(t, step) {
+	for t := stepStart(first, step, loc); !t.After(now); t = nextStep(t, step, loc) {
 		out = append(out, t.UnixMilli())
 	}
 	return out
 }
 
 // firstShown returns a time within the oldest step of a range ending now.
-func (r metricsRange) firstShown(now time.Time) time.Time {
+func (r metricsRange) firstShown(now time.Time, loc *time.Location) time.Time {
 	if r.step >= dayStep {
-		return stepStart(now, r.step).In(berlin).AddDate(0, 0, 1-int(r.span/dayStep))
+		return stepStart(now, r.step, loc).In(loc).AddDate(0, 0, 1-int(r.span/dayStep))
 	}
-	return stepStart(now, r.step).Add(r.step - r.span)
+	return stepStart(now, r.step, loc).Add(r.step - r.span)
 }
 
 // jsonValue returns f for JSON with the digits of a float32, nil if there is none.
@@ -173,16 +173,17 @@ func (s *Server) metricsAPI(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key, now time.Time) (*metricsDTO, error) {
 	to := now.UnixMilli()
 	step := rg.step
+	loc := s.location()
 	var first time.Time
 	if rg.span > 0 {
-		first = rg.firstShown(now)
+		first = rg.firstShown(now, loc)
 	} else {
 		ts, found, err := s.Metrics.OldestMetric(to)
 		if err != nil {
 			return nil, err
 		}
 		// At least as wide as "1y", further back if there are older values.
-		first = metricsRanges["1y"].firstShown(now)
+		first = metricsRanges["1y"].firstShown(now, loc)
 		if oldest := time.UnixMilli(ts); found && oldest.Before(first) {
 			first = oldest
 			if !oldest.After(now.AddDate(-weeksFrom, 0, 0)) {
@@ -190,7 +191,7 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 			}
 		}
 	}
-	starts := stepStarts(first, now, step)
+	starts := stepStarts(first, now, step, loc)
 
 	merged := make([]*metrics.Merger, len(starts))
 	dbOK, err := s.Metrics.ReadMetrics(rg.res, starts[0], to, func(ts int64, v *metrics.Values) {
@@ -237,6 +238,50 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 		}
 	}
 	return out, nil
+}
+
+// directionsDTO holds per direction sector (see metrics.Sector) the largest range
+// and the mean of the minute maxima in m, null without a value.
+type directionsDTO struct {
+	Max     []*float64 `json:"max"`
+	Typical []*float64 `json:"typical"`
+}
+
+// directionsAPI serves GET /api/metrics/directions?range=24h. The values are
+// combined here so that the browser does not need a series per direction.
+func (s *Server) directionsAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Metrics == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+		return
+	}
+	rg, ok := metricsRanges[r.URL.Query().Get("range")]
+	if !ok {
+		http.Error(w, "unknown range", http.StatusBadRequest)
+		return
+	}
+	now, loc := s.now(), s.location()
+	from := int64(0) // everything
+	if rg.span > 0 {
+		from = stepStart(rg.firstShown(now, loc), rg.step, loc).UnixMilli()
+	}
+	var all metrics.Merger
+	if _, err := s.Metrics.ReadMetrics(rg.res, from, now.UnixMilli(), func(_ int64, v *metrics.Values) {
+		all.Add(v)
+	}); err != nil {
+		s.dbFail(w, r, err)
+		return
+	}
+	v := all.Values()
+	out := directionsDTO{make([]*float64, metrics.Sectors), make([]*float64, metrics.Sectors)}
+	for i := 0; i < metrics.Sectors; i++ {
+		x := v[int(metrics.RangeDir)+i]
+		out.Max[i], out.Typical[i] = jsonValue(x.Max), jsonValue(x.Avg)
+	}
+	writeJSON(w, out)
 }
 
 // lastMinute returns the newest complete minute if it ended at most 3 minutes ago.

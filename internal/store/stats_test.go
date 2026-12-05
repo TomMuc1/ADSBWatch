@@ -346,3 +346,20 @@ func TestDistribution(t *testing.T) {
 	check("mi", dist(units.Imperial, 1609.344), 0.25*1609.344, []int{0, 0, 0, 0, 1}, 1609.344, false)
 	check("NM", dist(units.Aviation, 1852*3.5), 0.5*1852, []int{0, 0, 0, 0, 0, 0, 0, 1}, 1852*3.5, false)
 }
+
+// Zones half an hour off UTC: the hours start at :00 of local time.
+func TestStepStartHalfHourZone(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, step, _ := window(time.Date(2026, 11, 18, 14, 10, 5, 7, time.UTC), time.Time{}, loc, Range24h)
+	for i, x := 0, from; i < 24; i, x = i+1, nextStep(x, step, 1) {
+		if l := x.In(loc); l.Minute() != 0 || l.Second() != 0 || l.Nanosecond() != 0 {
+			t.Fatalf("hour %d starts at %v", i, l)
+		}
+	}
+	if got := from.In(loc).Format("01-02 15:04"); got != "11-17 20:00" {
+		t.Errorf("from %s", got)
+	}
+}

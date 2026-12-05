@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"time"
 )
@@ -37,8 +38,26 @@ const (
 	RcvTemp              // °C, device of the receiver
 	RcvCPU               // %, whole device of the receiver
 
-	NumKeys int = iota
+	// RangeDir is the first of Sectors keys: the largest range of the minute
+	// per direction (m), sector 0 centred on north, then clockwise.
+	RangeDir
+
+	NumKeys = int(RangeDir) + Sectors
 )
+
+const (
+	Sectors     = 36                       // directions of the range by direction
+	SectorWidth = 360.0 / float64(Sectors) // degrees
+)
+
+// Sector returns the direction sector of a bearing of 0..360 degrees.
+func Sector(bearing float64) int { return int((bearing+SectorWidth/2)/SectorWidth) % Sectors }
+
+func init() {
+	for i := 0; i < Sectors; i++ {
+		keyNames[int(RangeDir)+i] = fmt.Sprintf("range_dir_%02d", i)
+	}
+}
 
 var keyNames = [NumKeys]string{
 	"msgs", "aircraft", "with_pos", "msgs_per_ac", "range_max", "range_med",

@@ -8,7 +8,12 @@
   var OVERRIDES = ["lang", "units"].map(function(k) { return [k, new URLSearchParams(location.search).get(k) || ""]; })
     .filter(function(o) { return o[1]; });
   var texts = {}, lang = "en";
-  var TZ = "Europe/Berlin", cache = {};
+  // The configured time zone, set before pages run; undefined = that of the browser,
+  // also if it does not know the name the service uses.
+  var TZ, cache = {};
+  function knownZone(name) {
+    try { new Intl.DateTimeFormat("en-US", { timeZone: name }); return name || undefined; } catch (e) { return undefined; }
+  }
 
   root.classList.add("i18n-wait");
   function show() { root.classList.remove("i18n-wait"); }
@@ -93,10 +98,11 @@
   var STATUS = { sent: "sent", gesendet: "sent", error: "error", Fehler: "error", gave_up: "gave_up", aufgegeben: "gave_up",
     suppressed: "suppressed", "unterdr\u00fcckt": "suppressed", no_recipient: "no_recipient", "kein Empf\u00e4nger": "no_recipient", mail_off: "mail_off" };
   var STATUS_CLASS = { sent: "ok", error: "bad", gave_up: "bad", suppressed: "warn", no_recipient: "warn", mail_off: "warn" };
-  // alarmRule translates the rule column: codes "digest"/"system" and the older stored words.
+  // alarmRule translates the rule column: codes "digest"/"system"/"summary" and the older stored words.
   function alarmRule(value) {
     if (value === "digest" || value === "Sammelmail") return t("alarms.rule.digest");
     if (value === "system" || value === "System") return t("alarms.rule.system");
+    if (value === "summary") return t("alarms.rule.summary");
     return value || "";
   }
   // alarmStatus returns {text, cls} for a status value.
@@ -111,11 +117,11 @@
   });
   var loaded = fetch(url("/api/i18n"))
     .then(function(r) { if (!r.ok) throw new Error("i18n " + r.status); return r.json(); })
-    .then(function(j) { texts = j.texts; lang = I18N.lang = j.lang; I18N.locale = j.locale; root.lang = j.lang; I18N.units = j.units; if (j.display) I18N.display = j.display; })
+    .then(function(j) { texts = j.texts; lang = I18N.lang = j.lang; I18N.locale = j.locale; root.lang = j.lang; I18N.units = j.units; TZ = I18N.tz = knownZone(j.tz); I18N.tzSystem = j.tz_system; if (j.display) I18N.display = j.display; })
     .catch(function(e) { console.error(e); });
 
   window.I18N = {
-    lang: lang, locale: "en-GB", units: "metric",
+    lang: lang, locale: "en-GB", units: "metric", tz: TZ, tzSystem: "",
     display: { labels: { name: "call", extra: "fl" } }, // replaced by the configured settings
     t: t, tn: tn, num: num, short: short, dateTime: dateTime, time: time, hourMinute: hourMinute, date: date, apply: apply, url: url, alarmStatus: alarmStatus, alarmRule: alarmRule
   };

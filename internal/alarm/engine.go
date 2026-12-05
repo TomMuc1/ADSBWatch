@@ -43,6 +43,8 @@ type Entry struct {
 const (
 	RuleDigest = "digest"
 	RuleSystem = "system"
+	// RuleSummary marks the weekly summary.
+	RuleSummary = "summary"
 )
 
 // Status codes of the alert log; the pages translate them.
@@ -100,6 +102,8 @@ type Engine struct {
 
 	offlineAlerted bool // "receiver offline" mail was sent and "online again" is pending
 	dbAlerted      bool // "database unreachable" mail was sent and "reachable again" is pending
+
+	weekDone time.Time // Monday of the week whose summary is handled; only used by WeekTick
 }
 
 // NewEngine creates an engine; call Close to stop pending retries.
@@ -200,6 +204,13 @@ func (e *Engine) Tick(tracks []tracker.Track, now time.Time) {
 			key := rk + "|" + t.Hex
 			st := e.state[key]
 			if Match(r, t, now, lat, lon) {
+				// Not (yet) the wanted mission: neither enters nor leaves, so a late
+				// lookup still alerts and a changing classification does not mail twice.
+				if r.Einsatz != "" {
+					if code, _ := e.classify(t).code(); !einsatzMatches(r.Einsatz, code) {
+						continue
+					}
+				}
 				if st == nil {
 					st = &ruleState{}
 					e.state[key] = st
@@ -293,11 +304,11 @@ func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
 	if len(e.suppressed) == 0 || len(cfg.Mail.Recipients) == 0 || e.windowCount(now) >= cfg.Mail.MaxPerHour {
 		return
 	}
-	lang := cfg.Language
+	lang, loc := cfg.Language, cfg.Location()
 	var b strings.Builder
 	b.WriteString(i18n.N(lang, "mail.summary.intro", len(e.suppressed), "max", cfg.Mail.MaxPerHour) + "\n\n")
 	for _, s := range e.suppressed {
-		b.WriteString(i18n.T(lang, "mail.summary.line", "time", s.at.In(berlin()).Format(i18n.T(lang, "fmt.datetime_short")),
+		b.WriteString(i18n.T(lang, "mail.summary.line", "time", s.at.In(loc).Format(i18n.T(lang, "fmt.datetime_short")),
 			"name", s.name, "rule", s.rule) + "\n")
 	}
 	subj := i18n.N(lang, "mail.summary.subject", len(e.suppressed))
@@ -306,18 +317,47 @@ func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
 	e.deliver(Entry{Time: now, Rule: RuleDigest, Aircraft: "-", Recipients: cfg.Mail.Recipients}, subj, b.String())
 }
 
-func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) Info {
-	i := Info{RuleName: r.Name, Time: now, Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk}
-	// The same input as for the live list (web.aircraftDTOs).
-	ei := einsatz.Input{Hex: t.Hex, Callsign: t.Flight, Category: t.Category}
+type classified struct {
+	reg, typ, operator string
+	input              einsatz.Input
+}
+
+func (c classified) code() (code, reason string) { return einsatz.Classify(c.input) }
+
+// classify looks the aircraft up and builds the same mission input as for the live list
+// (web.aircraftDTOs).
+func (e *Engine) classify(t *tracker.Track) classified {
+	c := classified{input: einsatz.Input{Hex: t.Hex, Callsign: t.Flight, Category: t.Category}}
 	if t.Squawk != "" {
-		ei.Squawks = []string{t.Squawk}
+		c.input.Squawks = []string{t.Squawk}
 	}
 	if e.Lookup != nil {
-		i.Reg, i.Type, i.Operator, ei.Flags = e.Lookup(t.Hex)
-		ei.Registration, ei.Operator = i.Reg, i.Operator
+		c.reg, c.typ, c.operator, c.input.Flags = e.Lookup(t.Hex)
+		c.input.Registration, c.input.Operator = c.reg, c.operator
 	}
-	i.Einsatz, i.EinsatzGrund = einsatz.Classify(ei)
+	return c
+}
+
+// einsatzMatches reports whether a mission code satisfies a rule filter.
+func einsatzMatches(filter, code string) bool {
+	mil := code == einsatz.Mil || code == einsatz.MilMaybe
+	gov := code == einsatz.Gov || code == einsatz.GovMaybe
+	switch filter {
+	case config.EinsatzMil:
+		return mil
+	case config.EinsatzGov:
+		return gov
+	case config.EinsatzAny:
+		return mil || gov
+	}
+	return filter == ""
+}
+
+func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, now time.Time, lat, lon float64) Info {
+	i := Info{RuleName: r.Name, Time: now.In(cfg.Location()), Callsign: t.Flight, Hex: t.Hex, Squawk: t.Squawk}
+	c := e.classify(t)
+	i.Reg, i.Type, i.Operator = c.reg, c.typ, c.operator
+	i.Einsatz, i.EinsatzGrund = c.code()
 	if e.BaseURL != nil {
 		i.BaseURL = e.BaseURL()
 	}
@@ -443,7 +483,7 @@ func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string,
 	case !online && !offlineSince.IsZero() && !e.offlineAlerted &&
 		now.Sub(offlineSince) >= time.Duration(cfg.Receiver.OfflineMinutes)*time.Minute:
 		e.offlineAlerted = true
-		body := i18n.T(lang, "mail.offline.body", "url", cfg.Receiver.URL, "time", stamp(lang, offlineSince)) + "\n"
+		body := i18n.T(lang, "mail.offline.body", "url", cfg.Receiver.URL, "time", stamp(lang, offlineSince.In(cfg.Location()))) + "\n"
 		if lastErr != "" {
 			body += i18n.T(lang, "mail.offline.last_error", "error", lastErr) + "\n"
 		}
@@ -451,7 +491,7 @@ func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string,
 	case online && e.offlineAlerted:
 		e.offlineAlerted = false
 		e.system(ent, cfg, i18n.T(lang, "mail.online.subject"),
-			i18n.T(lang, "mail.online.body", "url", cfg.Receiver.URL, "time", stamp(lang, now))+"\n")
+			i18n.T(lang, "mail.online.body", "url", cfg.Receiver.URL, "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
 }
 
@@ -488,7 +528,7 @@ func (e *Engine) DBTick(failing bool, since time.Time, lastErr string, now time.
 	switch {
 	case failing && !since.IsZero() && !e.dbAlerted && now.Sub(since) >= DBGrace:
 		e.dbAlerted = true
-		body := i18n.T(lang, "mail.db_down.body", "time", stamp(lang, since)) + "\n"
+		body := i18n.T(lang, "mail.db_down.body", "time", stamp(lang, since.In(cfg.Location()))) + "\n"
 		if lastErr != "" {
 			body += i18n.T(lang, "mail.db_down.error", "error", i18n.Unpack(lang, lastErr)) + "\n"
 		}
@@ -497,6 +537,6 @@ func (e *Engine) DBTick(failing bool, since time.Time, lastErr string, now time.
 	case !failing && e.dbAlerted:
 		e.dbAlerted = false
 		e.system(ent, cfg, i18n.T(lang, "mail.db_up.subject"),
-			i18n.T(lang, "mail.db_up.body", "time", stamp(lang, now))+"\n")
+			i18n.T(lang, "mail.db_up.body", "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
 }

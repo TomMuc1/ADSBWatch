@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	_ "time/tzdata" // Europe/Berlin even where the system has no zone database
 
 	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/config"
@@ -21,17 +20,18 @@ import (
 	"adsbwatch/internal/store"
 )
 
-var berlin = func() *time.Location {
-	l, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		return time.UTC
+// location is the configured time zone; without settings that of the system.
+func (s *Server) location() *time.Location {
+	var c config.Config
+	if s.Config != nil {
+		c = s.Config.Get()
 	}
-	return l
-}()
+	return c.Location()
+}
 
-// parseTime accepts YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] (Europe/Berlin), RFC 3339 or Unix
+// parseTime accepts YYYY-MM-DD, YYYY-MM-DDTHH:MM[:SS] (in loc), RFC 3339 or Unix
 // milliseconds. A bare date as end of a range means "through that day".
-func parseTime(s string, endOfRange bool) (time.Time, error) {
+func parseTime(s string, endOfRange bool, loc *time.Location) (time.Time, error) {
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return time.UnixMilli(n), nil
 	}
@@ -39,11 +39,11 @@ func parseTime(s string, endOfRange bool) (time.Time, error) {
 		return t, nil
 	}
 	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
-		if t, err := time.ParseInLocation(layout, s, berlin); err == nil {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return t, nil
 		}
 	}
-	if t, err := time.ParseInLocation("2006-01-02", s, berlin); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
 		if endOfRange {
 			t = t.AddDate(0, 0, 1)
 		}
@@ -68,7 +68,7 @@ func floatParam(q map[string][]string, name string) (*float64, error) {
 }
 
 // passFilter reads the search parameters of /api/passes.
-func passFilter(r *http.Request) (f store.PassFilter, err error) {
+func passFilter(r *http.Request, loc *time.Location) (f store.PassFilter, err error) {
 	q := r.URL.Query()
 	f.Callsign, f.Hex = strings.TrimSpace(q.Get("callsign")), strings.TrimSpace(q.Get("hex"))
 	f.Registration, f.Type = strings.TrimSpace(q.Get("reg")), strings.TrimSpace(q.Get("type"))
@@ -80,12 +80,12 @@ func passFilter(r *http.Request) (f store.PassFilter, err error) {
 		return f, fmt.Errorf("invalid mission filter %q (any, mil, gov)", e)
 	}
 	if s := q.Get("from"); s != "" {
-		if f.From, err = parseTime(s, false); err != nil {
+		if f.From, err = parseTime(s, false, loc); err != nil {
 			return
 		}
 	}
 	if s := q.Get("to"); s != "" {
-		if f.To, err = parseTime(s, true); err != nil {
+		if f.To, err = parseTime(s, true, loc); err != nil {
 			return
 		}
 	}
@@ -132,7 +132,7 @@ func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	f, err := passFilter(r)
+	f, err := passFilter(r, s.location())
 	if err != nil {
 		http.Error(w, s.msg(r, err), http.StatusBadRequest)
 		return
@@ -161,7 +161,7 @@ func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 			s.dbFail(w, r, err)
 			return
 		}
-		writePassCSV(w, list)
+		writePassCSV(w, list, s.location())
 		return
 	}
 	list, total, err := db.ListPasses(f, sort, desc, page, store.PerPage)
@@ -184,7 +184,7 @@ func (s *Server) passItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rest == "lookup" { // mail link: hex + trigger time -> pass
-		ts, err := parseTime(r.URL.Query().Get("ts"), false)
+		ts, err := parseTime(r.URL.Query().Get("ts"), false, s.location())
 		hex := r.URL.Query().Get("hex")
 		if err != nil || hex == "" {
 			http.Error(w, "hex and ts required", http.StatusBadRequest)
@@ -248,7 +248,7 @@ func (s *Server) passItem(w http.ResponseWriter, r *http.Request) {
 	case "gpx":
 		writeGPX(w, p, track)
 	case "csv":
-		writeTrackCSV(w, p, track)
+		writeTrackCSV(w, p, track, s.location())
 	case "", "json":
 		writeJSON(w, map[string]interface{}{"pass": p, "positions": track})
 	default:
@@ -264,11 +264,11 @@ func csvText(s string) string {
 	return s
 }
 
-func iso(ms int64) string {
+func iso(ms int64, loc *time.Location) string {
 	if ms == 0 {
 		return ""
 	}
-	return time.UnixMilli(ms).In(berlin).Format("2006-01-02 15:04:05")
+	return time.UnixMilli(ms).In(loc).Format("2006-01-02 15:04:05")
 }
 
 func num(p *float64, dec int) string {
@@ -291,14 +291,14 @@ func csvHeaders(w http.ResponseWriter, name string) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
-func writePassCSV(w http.ResponseWriter, list []store.Pass) {
+func writePassCSV(w http.ResponseWriter, list []store.Pass, loc *time.Location) {
 	csvHeaders(w, "overflights.csv")
 	c := csv.NewWriter(w)
 	// Column names are English and fixed (machine-readable), independent of the UI language.
 	c.Write([]string{"id", "first_seen", "last_seen", "hex", "callsign", "registration", "type", "category",
 		"min_distance_m", "min_altitude_m", "max_altitude_m", "source", "emergency", "squawk", "alert_sent", "positions", "mission", "mission_reason"})
 	for _, p := range list {
-		c.Write([]string{strconv.FormatInt(p.ID, 10), iso(p.FirstTS), iso(p.LastTS), csvText(p.Hex), csvText(p.Callsign),
+		c.Write([]string{strconv.FormatInt(p.ID, 10), iso(p.FirstTS, loc), iso(p.LastTS, loc), csvText(p.Hex), csvText(p.Callsign),
 			csvText(p.Registration), csvText(p.TypeCode), csvText(p.Category), num(p.MinDistM, 0), num(p.MinHeightM, 0), num(p.MaxHeightM, 0), csvText(p.Sources),
 			yn(p.Emergency), csvText(strings.Join(p.Squawks, " ")), yn(p.AlarmSent), strconv.Itoa(p.PositionCount),
 			csvText(p.Einsatz), csvText(p.EinsatzGrund)})
@@ -313,13 +313,13 @@ func yn(b bool) string {
 	return "no"
 }
 
-func writeTrackCSV(w http.ResponseWriter, p store.Pass, track []store.Position) {
+func writeTrackCSV(w http.ResponseWriter, p store.Pass, track []store.Position, loc *time.Location) {
 	csvHeaders(w, fmt.Sprintf("track-%d-%s.csv", p.ID, safeName(p.Hex)))
 	c := csv.NewWriter(w)
 	c.Write([]string{"time", "lat", "lon", "alt_baro_ft", "alt_gps_ft", "altitude_m", "altitude_source", "distance_m",
 		"speed_kt", "track", "vertical_rate_fpm", "squawk", "rssi", "source"})
 	for _, t := range track {
-		c.Write([]string{iso(t.TS), strconv.FormatFloat(t.Lat, 'f', 6, 64), strconv.FormatFloat(t.Lon, 'f', 6, 64),
+		c.Write([]string{iso(t.TS, loc), strconv.FormatFloat(t.Lat, 'f', 6, 64), strconv.FormatFloat(t.Lon, 'f', 6, 64),
 			inum(t.AltBaroFt), inum(t.AltGeomFt), num(t.HeightM, 1), csvText(t.HeightSrc), num(t.DistM, 0), num(t.GSKt, 0), num(t.Track, 0),
 			inum(t.VRateFpm), csvText(t.Squawk), num(t.RSSI, 1), csvText(t.Src)})
 	}
@@ -394,13 +394,13 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	if s.Config != nil {
 		path = s.Config.DBPath()
 	}
-	system, now := s.units(r), s.now()
-	e := s.statsCache.get(path, statsKey{rng, system}, now, func() (store.Stats, bool, error) {
+	system, now, loc := s.units(r), s.now(), s.location()
+	e := s.statsCache.get(path, statsKey{rng, system, loc.String()}, now, func() (store.Stats, bool, error) {
 		db, err := s.DB()
 		if err != nil {
 			return store.Stats{}, false, errStatsNoDB
 		}
-		st, err := db.Stats(now, berlin, rng, system)
+		st, err := db.Stats(now, loc, rng, system)
 		// Right after a change of the path the old database may still be the open one.
 		return st, path == "" || db.Path == path, err
 	})

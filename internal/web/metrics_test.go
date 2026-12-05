@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,14 @@ import (
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/zone"
 )
+
+// The tests of this package run with Europe/Berlin as the zone of the system.
+var berlin, _ = time.LoadLocation("Europe/Berlin")
+
+func TestMain(m *testing.M) {
+	os.Setenv("TZ", "Europe/Berlin")
+	os.Exit(m.Run())
+}
 
 // Monday 2 November 2026, 12:00:30 in Europe/Berlin.
 var metricsNow = time.Date(2026, 11, 2, 12, 0, 30, 0, berlin)
@@ -133,7 +142,7 @@ func TestMetricsAllRanges(t *testing.T) {
 
 func TestMetricsDaysAndWeeksFollowBerlin(t *testing.T) {
 	// Across the end of summer time (25 October 2026).
-	days := stepStarts(time.Date(2026, 10, 23, 13, 0, 0, 0, berlin), metricsNow, dayStep)
+	days := stepStarts(time.Date(2026, 10, 23, 13, 0, 0, 0, berlin), metricsNow, dayStep, berlin)
 	if len(days) != 11 {
 		t.Fatalf("%d days", len(days))
 	}
@@ -145,7 +154,7 @@ func TestMetricsDaysAndWeeksFollowBerlin(t *testing.T) {
 	if g := time.Duration(days[3]-days[2]) * time.Millisecond; g != 25*time.Hour {
 		t.Errorf("25 October has %v", g)
 	}
-	weeks := stepStarts(time.Date(2026, 10, 18, 23, 59, 0, 0, berlin), metricsNow, weekStep)
+	weeks := stepStarts(time.Date(2026, 10, 18, 23, 59, 0, 0, berlin), metricsNow, weekStep, berlin)
 	var dates []string
 	for _, ms := range weeks {
 		l := time.UnixMilli(ms).In(berlin)
@@ -367,5 +376,58 @@ func TestMetricsRecent(t *testing.T) {
 	}
 	if _, got := getMetrics(t, s, "range=1h&keys=noise"); filled(got.Series["noise"].Avg) == 0 {
 		t.Error("the history of noise is gone")
+	}
+}
+
+func TestDirectionsAPI(t *testing.T) {
+	s, w := metricsServer(t, filepath.Join(t.TempDir(), "a.db"))
+	add := func(ago time.Duration, sector int, v float32) {
+		r := &metrics.Record{TS: metricsNow.Add(-ago).Truncate(time.Minute), Values: metrics.NoValues()}
+		r.Values[int(metrics.RangeDir)+sector] = metrics.Value{Avg: v, Min: v, Max: v}
+		w.AddMetrics(r)
+	}
+	add(3*time.Minute, 0, 100_000)
+	add(2*time.Minute, 0, 300_000)
+	add(4*time.Minute, 9, 50_000)
+	add(2*time.Hour, 9, 90_000) // outside of 1h
+
+	get := func(query string) (int, directionsDTO) {
+		req := httptest.NewRequest(http.MethodGet, "/api/metrics/directions?"+query, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		res := httptest.NewRecorder()
+		s.Handler().ServeHTTP(res, req)
+		var d directionsDTO
+		if res.Code == http.StatusOK {
+			if err := json.Unmarshal(res.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return res.Code, d
+	}
+	check := func(name string, got *float64, want float64) {
+		t.Helper()
+		if got == nil || *got != want {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+	code, d := get("range=1h")
+	if code != http.StatusOK || len(d.Max) != 36 || len(d.Typical) != 36 {
+		t.Fatalf("%d %+v", code, d)
+	}
+	check("max north", d.Max[0], 300_000)
+	check("typical north", d.Typical[0], 200_000)
+	check("max east", d.Max[9], 50_000)
+	if d.Max[1] != nil || d.Typical[1] != nil {
+		t.Error("value in an empty direction")
+	}
+	for _, name := range []string{"6h", "24h", "7d", "30d", "90d", "1y", "max"} {
+		code, d := get("range=" + name)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d", name, code)
+		}
+		check(name+" max east", d.Max[9], 90_000)
+	}
+	if code, _ := get("range=2h"); code != http.StatusBadRequest {
+		t.Errorf("unknown range: %d", code)
 	}
 }

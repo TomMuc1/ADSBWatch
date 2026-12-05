@@ -26,6 +26,17 @@
   .sub { color:var(--mut); margin:8px 0 2px; }
   .grid2 > h2 { font-size:14px; margin:4px 0 8px; }
   #cpuHint { margin:6px 0 0; }
+  #c-dirs circle.ring { fill:none; stroke:var(--line); }
+  #c-dirs line.axis { stroke:var(--line); }
+  #c-dirs path.area { fill-opacity:.2; stroke-width:1.5; stroke-linejoin:round; }
+  #c-dirs path.pick { fill:none; stroke:var(--mut); }
+  #c-dirs circle.home { fill:var(--acc); }
+  /* ring numbers and compass letters stay readable on top of the areas */
+  #c-dirs text.dist, #c-dirs text.compass { paint-order:stroke; stroke:var(--bg); stroke-width:3px; }
+  /* the legend stands beside the diagram, so that the circle gets the full height */
+  #p-dirs .pb { display:flex; align-items:center; gap:12px; }
+  #c-dirs { flex:1; min-width:0; }
+  #l-dirs { flex:none; flex-direction:column; flex-wrap:nowrap; margin-top:0; }
   #err, #dbdown { color:var(--bad); }
   #err:empty { display:none; }
 </style>
@@ -44,12 +55,13 @@
   <div class="panel" id="p-aircraft"><h2><span data-i18n="reception.aircraft">Aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-aircraft"></div><div id="l-aircraft"></div></div></div>
   <div class="panel" id="p-new"><h2><span data-i18n="reception.new_ac">New aircraft per hour</span><span class="now"></span></h2><div class="pb"><div id="c-new"></div><div id="l-new"></div></div></div>
   <div class="panel" id="p-range"><h2><span data-i18n="reception.distance" data-i18n-unit="dist">Range (km)</span><span class="now"></span></h2><div class="pb"><div id="c-range"></div><div id="l-range"></div></div></div>
+  <div class="panel" id="p-dirs"><h2><span data-i18n="reception.directions" data-i18n-unit="dist">Range by direction (km)</span></h2><div class="pb"><div id="c-dirs"></div><div id="l-dirs"></div></div></div>
   <div class="panel" id="p-signal"><h2><span id="signalTitle"></span><span class="now"></span></h2><div class="pb"><div id="c-signal"></div><div id="l-signal"></div></div></div>
   <div class="panel" id="p-strong"><h2><span data-i18n="reception.strong">Strong signals (above −3 dBFS)</span><span class="now"></span></h2><div class="pb">
     <div id="c-strong"></div>
     <div id="b-gain"><div class="sub" data-i18n="reception.gain">Gain (dB)</div><div id="c-gain"></div></div>
     <div id="l-strong"></div></div></div>
-  <div class="panel" id="p-perac"><h2><span data-i18n="reception.per_aircraft">Messages per aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-perac"></div></div></div>
+  <div class="panel wide" id="p-perac"><h2><span data-i18n="reception.per_aircraft">Messages per aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-perac"></div></div></div>
   <h2 class="wide" id="h-device" data-i18n="reception.device">Receiver device</h2>
   <div class="panel" id="p-temp"><h2><span data-i18n="status.pi.temp">Temperature</span><span class="now"></span></h2><div class="pb"><div id="c-temp"></div></div></div>
   <div class="panel" id="p-devcpu"><h2><span data-i18n="reception.device_cpu">CPU load (whole device)</span><span class="now"></span></h2><div class="pb"><div id="c-devcpu"></div></div></div>
@@ -96,7 +108,8 @@ chart("msgs", [null, null, "msgs"], [
 chart("positions", ["positions"], [line(t("reception.positions"), 3, fixed(1))], { height: 90 });
 chart("aircraft", ["aircraft", "with_pos"], [line(t("reception.all"), 1, count), line(t("reception.with_pos"), 2, count)]);
 chart("new", ["new_ac", "new_single"], [line(t("reception.all"), 1, count), line(t("reception.single"), 2, count)]);
-chart("range", ["range_max", "range_med"], [line(t("reception.maximum"), 1, dist), line(t("reception.median"), 3, dist)]);
+// higher than usual: the diagram by direction beside it takes the same height
+chart("range", ["range_max", "range_med"], [line(t("reception.maximum"), 1, dist), line(t("reception.median"), 3, dist)], { height: 220 });
 chart("signal", ["peak", "signal", "noise"], [line(t("reception.signal_peak"), 2, dbfs), line(t("reception.signal_mean"), 1, dbfs),
   line(t("reception.noise"), 3, dbfs)], { refLines: [{ value: LIMIT_DBFS }] });
 chart("strong", ["strong"], [line(t("reception.share"), 1, fixed(1, " %"))], { height: 160 });
@@ -106,6 +119,193 @@ chart("temp", ["rcv_temp"], [line(t("status.pi.temp"), 2, celsius)], { zero: fal
 chart("devcpu", ["rcv_cpu"], [line(t("reception.device_cpu"), 1, percent, { area: true })], { unit: " %" });
 chart("cpu", ["dec_cpu"], [line(t("reception.cpu_series"), 1, percent, { area: true })], { height: 150, unit: " %" });
 $("signalTitle").textContent = t("reception.signal");
+
+// Range by direction: a polar diagram, north up, one sector of 10 degrees per
+// value. A sector without a value stays empty.
+var dirs = (function() {
+  var NS = "http://www.w3.org/2000/svg", SECTORS = 36, WIDTH = 360 / SECTORS, FALLBACK = 250;
+  var root = $("c-dirs"), COMPASS = t("map.compass").split(",");
+  var data = null, index = -1, geo = null, height = FALLBACK;
+  var parts = [{ key: "max", name: t("reception.maximum"), color: color(1) }, { key: "typical", name: t("reception.typical"), color: color(3) }];
+  function el(name, attrs, parent, text) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function div(cls, parent, text) {
+    var e = document.createElement("div");
+    e.className = cls;
+    if (text != null) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  }
+  root.classList.add("chart");
+  var svg = el("svg", { tabindex: "0", role: "img", focusable: "true", "aria-label": $("p-dirs").querySelector("h2 span").textContent }, root);
+  var empty = div("chart-empty", root, t("chart.no_data")), tip = div("chart-tip", root), live = div("chart-live", root);
+  live.setAttribute("aria-live", "polite");
+  empty.hidden = tip.hidden = true;
+
+  function filled() { return !!data && data.max.some(function(v) { return v != null; }); }
+  // nice returns the smallest round ring distance of which three reach v.
+  function nice(v) {
+    var raw = v / 3, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    return mag * [1, 2, 2.5, 3, 4, 5, 6, 8, 10].filter(function(f) { return f * mag >= raw - 1e-9; })[0];
+  }
+  function point(deg, r) {
+    var a = deg * Math.PI / 180;
+    return Math.round((geo.cx + r * Math.sin(a)) * 10) / 10 + " " + Math.round((geo.cy - r * Math.cos(a)) * 10) / 10;
+  }
+  // area joins the values of neighbouring sectors. A stretch ends half a sector
+  // beyond its outer values and goes back to the centre.
+  function area(values, radius) {
+    function has(i) { return values[(i + SECTORS) % SECTORS] != null; }
+    var gap = -1, d = "", run = [];
+    for (var i = 0; i < SECTORS && gap < 0; i++) if (!has(i)) gap = i;
+    if (gap < 0) return "M" + values.map(function(v, i) { return point(i * WIDTH, radius(v)); }).join("L") + "Z";
+    for (var k = 1; k <= SECTORS; k++) {
+      var n = (gap + k) % SECTORS;
+      if (has(n)) { run.push(n); continue; }
+      if (!run.length) continue;
+      var first = run[0], last = run[run.length - 1];
+      d += "M" + geo.cx + " " + geo.cy + "L" + point(first * WIDTH - WIDTH / 2, radius(values[first])) +
+        run.map(function(j) { return "L" + point(j * WIDTH, radius(values[j])); }).join("") +
+        "L" + point(last * WIDTH + WIDTH / 2, radius(values[last])) + "Z";
+      run = [];
+    }
+    return d;
+  }
+
+  function draw() {
+    var W = root.clientWidth, H = height;
+    svg.textContent = "";
+    geo = null;
+    tip.hidden = true;
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    empty.style.lineHeight = H + "px";
+    empty.hidden = !data || filled();
+    svg.style.visibility = filled() ? "" : "hidden";
+    if (!W || !filled()) return;
+    var top = 0;
+    data.max.forEach(function(v) { if (v > top) top = v; });
+    if (!(top > 0)) return;
+    var R = Math.max(20, Math.min(W, H) / 2 - 2), step = nice(top), outer = 3 * step;
+    geo = { cx: Math.round(W / 2), cy: Math.round(H / 2), r: R };
+    function radius(v) { return v / outer * R; }
+    for (var i = 1; i <= 3; i++) el("circle", { cx: geo.cx, cy: geo.cy, r: R * i / 3, "class": "ring" }, svg);
+    for (var a = 0; a < 180; a += 90) {
+      el("line", { x1: point(a, R).split(" ")[0], y1: point(a, R).split(" ")[1], x2: point(a + 180, R).split(" ")[0], y2: point(a + 180, R).split(" ")[1], "class": "axis" }, svg);
+    }
+    parts.forEach(function(p) {
+      el("path", { d: area(data[p.key], radius), "class": "area", style: "fill:" + p.color + ";stroke:" + p.color }, svg);
+    });
+    el("circle", { cx: geo.cx, cy: geo.cy, r: 3.5, "class": "home" }, svg);
+    // inside the outer ring
+    [[0, 0, 13 - R, "middle"], [4, R - 4, 4, "end"], [8, 0, R - 5, "middle"], [12, 4 - R, 4, "start"]].forEach(function(c) {
+      el("text", { x: geo.cx + c[1], y: geo.cy + c[2], "text-anchor": c[3], "class": "compass" }, svg, COMPASS[c[0]]);
+    });
+    // the ring distances along the north-east diagonal
+    var digits = step % 1 === 0 ? 0 : 1;
+    for (var n = 1; n <= 3; n++) {
+      var at = point(45, R * n / 3).split(" ");
+      el("text", { x: at[0], y: at[1], "class": "dist" }, svg, I18N.num(n * step, digits) + (n === 3 ? " " + U.sym("dist") : ""));
+    }
+    geo.pick = el("path", { "class": "pick", visibility: "hidden" }, svg);
+    if (index >= 0) show(index);
+  }
+
+  function show(i) {
+    if (!geo) return;
+    index = i;
+    var deg = i * WIDTH, head = COMPASS[Math.round(deg / 22.5) % 16] + " " + deg + "°", spoken = [head], any = false;
+    geo.pick.setAttribute("d", "M" + geo.cx + " " + geo.cy + "L" + point(deg - WIDTH / 2, geo.r) +
+      "A" + geo.r + " " + geo.r + " 0 0 1 " + point(deg + WIDTH / 2, geo.r) + "Z");
+    geo.pick.setAttribute("visibility", "visible");
+    tip.textContent = "";
+    div("chart-when", tip, head);
+    parts.forEach(function(p) {
+      var v = data[p.key][i];
+      if (v == null) return;
+      any = true;
+      var row = div("chart-row", tip), key = document.createElement("i"), name = document.createElement("span"), b = document.createElement("b");
+      key.style.background = p.color;
+      name.textContent = p.name;
+      b.textContent = dist(v);
+      row.appendChild(key); row.appendChild(name); row.appendChild(b);
+      spoken.push(p.name + " " + dist(v));
+    });
+    if (!any) { div("chart-range", tip, t("chart.no_data")); spoken.push(t("chart.no_data")); }
+    tip.hidden = false;
+    // in the corner opposite the sector, so that it does not cover it
+    var w = tip.offsetWidth;
+    tip.style.left = (deg < 180 ? 0 : Math.max(0, root.clientWidth - w)) + "px";
+    spokenText = spoken.join(", ");
+  }
+  var spokenText = "";
+  function hide() {
+    index = -1;
+    tip.hidden = true;
+    live.textContent = "";
+    if (geo) geo.pick.setAttribute("visibility", "hidden");
+  }
+  function at(x, y) {
+    if (!geo) return;
+    var box = svg.getBoundingClientRect(), dx = x - box.left - geo.cx, dy = y - box.top - geo.cy;
+    if (Math.sqrt(dx * dx + dy * dy) > geo.r + 14) { hide(); return; }
+    var deg = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+    show(Math.floor((deg + WIDTH / 2) / WIDTH) % SECTORS);
+  }
+  function pointer(e) { at(e.clientX, e.clientY); }
+  if (window.PointerEvent) {
+    svg.addEventListener("pointermove", pointer);
+    svg.addEventListener("pointerdown", pointer);
+    svg.addEventListener("pointerleave", function(e) { if (e.pointerType === "mouse") hide(); });
+    svg.addEventListener("pointercancel", hide);
+  } else { // old Safari
+    svg.addEventListener("mousemove", pointer);
+    svg.addEventListener("mouseleave", hide);
+    svg.addEventListener("touchstart", function(e) { at(e.touches[0].clientX, e.touches[0].clientY); });
+  }
+  document.addEventListener(window.PointerEvent ? "pointerdown" : "touchstart", function(e) {
+    if (index >= 0 && !root.contains(e.target)) hide();
+  });
+  svg.addEventListener("focus", function() { if (index < 0) show(0); });
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", function(e) {
+    var k = e.key, i = index < 0 ? 0 : index;
+    if (k === "ArrowLeft" || k === "Left") i = (i + SECTORS - 1) % SECTORS;
+    else if (k === "ArrowRight" || k === "Right") i = (i + 1) % SECTORS;
+    else if (k === "Escape" || k === "Esc") { hide(); return; }
+    else return;
+    e.preventDefault();
+    show(i);
+    live.textContent = spokenText; // read aloud for keyboard users only
+  });
+  var width = 0;
+  function resized() { if (root.clientWidth !== width) { width = root.clientWidth; hide(); draw(); } }
+  if (window.ResizeObserver) new ResizeObserver(resized).observe(root);
+  else window.addEventListener("resize", resized);
+
+  return {
+    // the legend first: it takes its width from the diagram
+    set: function(d) {
+      data = d;
+      Chart.legend($("l-dirs"), filled() ? parts.map(function(p) { return { name: p.name, color: p.color, kind: "area" }; }) : []);
+      width = root.clientWidth;
+      draw();
+    },
+    filled: filled,
+    // height follows the panel beside, else the usual one
+    height: function(h) {
+      h = h || FALLBACK;
+      if (h === height) return;
+      height = h;
+      draw();
+    }
+  };
+})();
 
 // The title of a panel names its charts for screen readers.
 Object.keys(charts).forEach(function(id) {
@@ -136,9 +336,12 @@ function legendOf(data) {
 function now(id, text) { $("p-" + id).querySelector(".now").textContent = text; }
 function nowValue(id, value, format) { now(id, value == null ? "" : t("reception.now", { value: format(value) })); }
 
-function render(data, name) {
+function render(data, around, name) {
   // distances arrive in metres
   var factor = 1 / 1000 / U.size("dist");
+  ["max", "typical"].forEach(function(k) {
+    around[k] = around[k].map(function(v) { return v == null ? null : v * factor; });
+  });
   ["range_max", "range_med"].forEach(function(k) {
     data.series[k] = scaled(data.series[k], factor);
     if (data.last[k] != null) data.last[k] *= factor;
@@ -154,6 +357,8 @@ function render(data, name) {
     $(x[0]).hidden = gone(x[1]);
   });
   $("c-strong").hidden = gone(["strong"]);
+  // the same while messages arrive, but no direction has a value in this period
+  $("p-dirs").hidden = heard && !!data.recent.msgs && !around.max.some(function(v) { return v != null; });
   $("h-device").hidden = $("p-temp").hidden && $("p-devcpu").hidden && $("p-cpu").hidden;
 
   var peak = null;
@@ -171,6 +376,8 @@ function render(data, name) {
       return i === 0 ? ref : { avg: ref.avg };
     }) });
   });
+
+  dirs.set(around);
 
   legend("msgs", legendOf(data, "msgs", "positions"));
   legend("aircraft", legendOf(data, "aircraft"));
@@ -201,39 +408,42 @@ function render(data, name) {
   fit();
 }
 
-// Beside "strong signals" the chart "messages per aircraft" is as high as the
-// content of that panel, else it has the usual height.
+// In two columns the diagram by direction is as high as the content of the
+// panel "range", in one column it has its usual height.
 function fit() {
-  var strong = $("p-strong"), perac = $("p-perac"), c = charts.perac, height = 170;
-  if (!strong.hidden && strong.offsetTop === perac.offsetTop) {
-    var pb = strong.querySelector(".pb"), css = getComputedStyle(pb);
-    height = Math.max(height, Math.round(pb.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)));
+  var range = $("p-range"), own = $("p-dirs"), height = 0;
+  if (!own.hidden && own.offsetWidth < $("panels").clientWidth) {
+    var pb = range.querySelector(".pb"), css = getComputedStyle(pb);
+    height = Math.max(170, Math.round(pb.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)));
   }
-  if (c.options.height === height) return;
-  c.options.height = height;
-  c.chart.hide();
-  c.chart.draw();
+  dirs.height(height);
 }
 // The content also changes with the width: the legend wraps, one column.
 if (window.ResizeObserver) {
   var watch = new ResizeObserver(function() { fit(); });
-  watch.observe($("p-strong").querySelector(".pb"));
+  watch.observe($("p-range").querySelector(".pb"));
   watch.observe($("panels"));
 } else window.addEventListener("resize", fit);
 
 // Long ranges change slowly and are costly to read.
 function interval() { return ["30d", "90d", "1y", "max"].indexOf(range) >= 0 ? 600000 : 60000; }
 var loaded = 0, request = 0;
+function get(path) {
+  return fetch(I18N.url(path)).then(function(r) {
+    if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", { code: r.status })); });
+    return r.json();
+  }, function() { throw new Error(t("common.unreachable")); });
+}
 function load() {
   var id = ++request, name = range, ref = ["1h", "6h", "24h"].indexOf(name) >= 0;
   loaded = Date.now();
-  fetch(I18N.url("/api/metrics?range=" + name + "&keys=" + KEYS + (ref ? "&ref7=msgs" : ""))).then(function(r) {
-    if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", { code: r.status })); });
-    return r.json();
-  }, function() { throw new Error(t("common.unreachable")); }).then(function(data) {
+  Promise.all([
+    get("/api/metrics?range=" + name + "&keys=" + KEYS + (ref ? "&ref7=msgs" : "")),
+    get("/api/metrics/directions?range=" + name)
+  ]).then(function(got) {
     if (id !== request) return; // another range has been chosen meanwhile
     $("err").textContent = "";
-    render(data, name);
+    render(got[0], got[1], name);
   }).catch(function(e) {
     if (id === request) $("err").textContent = e.message;
   });

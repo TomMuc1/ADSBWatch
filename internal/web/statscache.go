@@ -26,7 +26,7 @@ type statsReply struct {
 	Computed int64 `json:"computed"`
 }
 
-type statsKey struct{ rng, units string }
+type statsKey struct{ rng, units, zone string }
 
 // statsEntry is one computation, running or finished. The result fields are set before done
 // is closed and never change afterwards.

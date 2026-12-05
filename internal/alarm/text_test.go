@@ -11,6 +11,8 @@ import (
 
 func fp(v float64) *float64 { return &v }
 
+var testZone, _ = time.LoadLocation("Europe/Berlin")
+
 func TestCompass(t *testing.T) {
 	cases := map[float64]string{0: "N", 359: "N", 45: "NO", 90: "O", 180: "S", 225: "SW", 315: "NW", 337.5: "NNW", -90: "W", 11.24: "N", 11.25: "NNO"}
 	for deg, want := range cases {
@@ -22,7 +24,7 @@ func TestCompass(t *testing.T) {
 
 func full() Info {
 	return Info{
-		RuleName: "Tiefflug", Time: time.Date(2026, 11, 23, 11, 30, 5, 0, time.UTC),
+		RuleName: "Tiefflug", Time: time.Date(2026, 11, 23, 11, 30, 5, 0, time.UTC).In(testZone),
 		Callsign: "DLH123", Hex: "3c6444", Reg: "D-AIXA", Type: "A359",
 		HeightM: fp(850), AltFt: fp(3500), DistKm: fp(2.34), Bearing: fp(315),
 		SpeedKmh: fp(463), ClimbMs: fp(-4.5), Squawk: "1234",
@@ -48,7 +50,7 @@ func TestBodyFull(t *testing.T) {
 	b := Body("de", units.Metric, full())
 	for _, want := range []string{
 		"Regel:             Tiefflug",
-		"12:30:05 CET", // Europe/Berlin in November
+		"12:30:05 CET", // testZone in November
 		"Rufzeichen:        DLH123",
 		"Hex:               3C6444",
 		"Kennzeichen:       D-AIXA",

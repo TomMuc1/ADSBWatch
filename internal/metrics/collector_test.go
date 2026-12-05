@@ -223,15 +223,16 @@ func TestCollectorSignalSource(t *testing.T) {
 func TestEncodeDecode(t *testing.T) {
 	v := NoValues()
 	v[Msgs] = Value{1, 0.5, 2}
-	v[RcvCPU] = Value{100, 90, 110}
+	end := Key(NumKeys - 1)
+	v[end] = Value{100, 90, 110}
 	b := v.Encode()
 	if len(b) != NumKeys*12 || math.Float32frombits(binary.LittleEndian.Uint32(b)) != 1 {
 		t.Fatalf("encoding: %d bytes", len(b))
 	}
 	check := func(got Values, last bool) {
 		t.Helper()
-		if got[Msgs] != v[Msgs] || got[Aircraft].OK() || got[RcvCPU].OK() != last {
-			t.Errorf("decoded: %v %v %v", got[Msgs], got[Aircraft], got[RcvCPU])
+		if got[Msgs] != v[Msgs] || got[Aircraft].OK() || got[end].OK() != last {
+			t.Errorf("decoded: %v %v %v", got[Msgs], got[Aircraft], got[end])
 		}
 	}
 	check(Decode(b), true)
@@ -245,7 +246,7 @@ func TestEncodeDecode(t *testing.T) {
 
 func TestKeyNames(t *testing.T) {
 	// The order is part of the stored format.
-	if NumKeys != 25 || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
+	if NumKeys != 61 || RangeDir != 25 || (RangeDir+35).String() != "range_dir_35" || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
 		RcvTemp != 23 || RcvTemp.String() != "rcv_temp" || RcvCPU.String() != "rcv_cpu" {
 		t.Errorf("keys changed: %d", NumKeys)
 	}
@@ -309,4 +310,46 @@ func TestCollectorReceiverDeviceWhileOffline(t *testing.T) {
 	}
 	want(t, r, RcvTemp, 51, 50, 52)
 	want(t, r, RcvCPU, 15, 10, 20)
+}
+
+func TestSector(t *testing.T) {
+	for bearing, want := range map[float64]int{0: 0, 4.9: 0, 5: 1, 14.9: 1, 90: 9, 180: 18, 270: 27, 354.9: 35, 355: 0, 359.9: 0} {
+		if got := Sector(bearing); got != want {
+			t.Errorf("Sector(%v) = %d, want %d", bearing, got, want)
+		}
+	}
+}
+
+// The value of a minute is the largest range per direction; a direction without
+// a position has none.
+func TestCollectorRangeByDirection(t *testing.T) {
+	c := NewCollector()
+	for i, north := range []float64{50.5, 50.52, 50.51} {
+		now := t0.Add(time.Duration(i) * SampleEvery)
+		c.Add(online(now, 1, plane("n", now, north, 8), plane("e", now, 50, 8.5), plane("s", now, 49.8, 8)))
+	}
+	r := c.Flush()
+	// The first position of an aircraft is not confirmed yet.
+	n := geo.Haversine(50, 8, 50.52, 8)
+	want(t, r, RangeDir+0, n, n, n)
+	e := geo.Haversine(50, 8, 50, 8.5)
+	want(t, r, RangeDir+9, e, e, e)
+	so := geo.Haversine(50, 8, 49.8, 8)
+	want(t, r, RangeDir+18, so, so, so)
+	missing(t, r, RangeDir+1, RangeDir+27, RangeDir+35)
+}
+
+// A record of an older version has no values per direction.
+func TestDecodeShortRecordHasNoDirections(t *testing.T) {
+	v := NoValues()
+	v[RangeMax] = Value{1, 1, 1}
+	got := Decode(v.Encode()[:int(RangeDir)*valueSize])
+	if !got[RangeMax].OK() {
+		t.Error("old value lost")
+	}
+	for i := 0; i < Sectors; i++ {
+		if got[int(RangeDir)+i].OK() {
+			t.Errorf("sector %d has a value", i)
+		}
+	}
 }

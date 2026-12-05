@@ -59,7 +59,7 @@ func TestUpdateRejectsInvalidAndKeepsOld(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	c := s.Get()
 	c.Web.Port = 80
-	c.Zone.RadiusKm = 500
+	c.Zone.RadiusKm = 700
 	c.Receiver.URL = "ftp://x"
 	c.House.Lat = fp(50) // lon missing
 	c.Zone.HeightFromM, c.Zone.HeightToM = 500, 100
@@ -551,5 +551,21 @@ func TestImportRejectsScriptLink(t *testing.T) {
 	}
 	if got := s.Get(); got.Display != DefaultDisplay() || got.Language != Default().Language {
 		t.Errorf("changed: %+v", got.Display)
+	}
+}
+
+// The storage zone and the alert rules reach up to 600 km.
+func TestRadiusLimit(t *testing.T) {
+	for km, ok := range map[float64]bool{0.1: true, 600: true, 600.1: false} {
+		c := Default()
+		c.Zone.RadiusKm = km
+		if got := len(c.Validate()) == 0; got != ok {
+			t.Errorf("zone %v km: valid %v", km, got)
+		}
+		c = Default()
+		c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: km, HeightToM: 1000}}
+		if got := len(c.Validate()) == 0; got != ok {
+			t.Errorf("rule %v km: valid %v: %v", km, got, c.Validate())
+		}
 	}
 }

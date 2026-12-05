@@ -15,7 +15,8 @@ import (
 
 // Info carries everything the alarm mail shows. Pointers are nil when unknown.
 type Info struct {
-	RuleName  string
+	RuleName string
+	// Time is shown as it is: the caller puts it into the configured zone.
 	Time      time.Time
 	Callsign  string
 	Hex       string
@@ -72,17 +73,9 @@ var missionKeys = map[string]string{
 	einsatz.Gov: "mission.gov", einsatz.GovMaybe: "mission.gov_maybe",
 }
 
-func berlin() *time.Location {
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		return time.UTC
-	}
-	return loc
-}
-
-// stamp is date and time (Europe/Berlin) in the format of the language.
+// stamp is date and time in the format of the language, in the zone of t.
 func stamp(lang string, t time.Time) string {
-	return t.In(berlin()).Format(i18n.T(lang, "fmt.datetime"))
+	return t.Format(i18n.T(lang, "fmt.datetime"))
 }
 
 // value is a metric value in the unit system, in the number format of the language.
@@ -114,7 +107,7 @@ func Body(lang, system string, i Info) string {
 		return s
 	}
 	line(i18n.T(lang, "mail.rule"), i.RuleName)
-	line(i18n.T(lang, "mail.time"), stamp(lang, i.Time)+" "+i.Time.In(berlin()).Format("MST"))
+	line(i18n.T(lang, "mail.time"), stamp(lang, i.Time)+" "+i.Time.Format("MST"))
 	line(i18n.T(lang, "mail.callsign"), orUnknown(i.Callsign))
 	line(i18n.T(lang, "mail.registration"), orUnknown(i.Reg))
 	if i.Type != "" {

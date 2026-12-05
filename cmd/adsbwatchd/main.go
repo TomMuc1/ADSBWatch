@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata" // zone data even where the system has none
 
 	"adsbwatch/internal/record"
 )

@@ -22,13 +22,16 @@ func (s *Store) Export() ([]byte, error) {
 
 // PrepareImport checks the config.json of a backup and returns what puts its settings into
 // effect, which in turn returns how to take that back. Missing fields get their default.
-// database.path and the mail password stay as they are on this device.
+// database.path, the mail password and the settings password stay as they are on this device.
 func (s *Store) PrepareImport(b []byte) (func() (func() error, error), error) {
 	fd := fileData{Config: Default()}
 	if err := json.Unmarshal(b, &fd); err != nil {
 		return nil, fmt.Errorf("not a valid JSON file: %v", err)
 	}
 	c := fd.Config
+	if !hasField(b, "timezone") { // a backup from before the setting
+		c.Timezone = legacyZone
+	}
 	c.Database.Path = s.Get().Database.Path
 	if p := c.Validate(); len(p) > 0 {
 		return nil, p[0]

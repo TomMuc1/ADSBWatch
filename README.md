@@ -14,7 +14,7 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Live map and list** of all received aircraft in your browser, updated every second, with altitude colours, distance
   rings and filters. Select an aircraft to see its full track since first reception (up to 4 hours), coloured by
   altitude. Works on desktop, tablet and phone.
-- **Overflight log:** define a zone around your location (radius and altitude range). Every flight that enters it is stored
+- **Overflight log:** define a zone around your location (radius up to 600 km and altitude range). Every flight that enters it is stored
   in a local SQLite database.
 - **Search, detail view and CSV export:** find past overflights, see the track, the altitude profile and a replay.
 - **Statistics** from the last 24 hours to everything recorded, compared with the period before where possible:
@@ -22,13 +22,14 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   altitude and distance, notable passes, most frequent types, operators and regulars.
 - **Reception graphs:** messages and positions, aircraft, range, signal and noise, strong signals and more, from the
   last hour to everything recorded. With PiAware also temperature and CPU load of the receiver device and the CPU load
-  of its decoder.
+  of its decoder. A circle shows how far you receive in each direction.
 - **Status page:** service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on: CPU,
   temperature, memory, network and SD card, each with its history.
-- **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, emergency squawk),
-  plus system alerts when the receiver or the database is unreachable. One switch turns all mails off. The alert log is
+- **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, military or
+  government, emergency squawk), plus system alerts when the receiver or the database is unreachable and an optional
+  weekly summary. One switch turns all mails off. The alert log is
   sortable, shows 100 entries per page and lists the lowest altitude and closest distance of each overflight.
-- **Backup and restore:** download all databases and the settings (without the mail password) as one ZIP file, restore
+- **Backup and restore:** download all databases and the settings (without passwords) as one ZIP file, restore
   from it or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes weekly backups (the last 4 are
   kept) and monthly backups (kept while there is room) to the hidden folder `~/.adsbwatch-backups`. These are on the
   same SD card, so the pages remind you after 30 days without a download.
@@ -38,7 +39,9 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   heuristic and deliberately generous, so expect some false hits.
 - **Configurable display:** what the labels on the map show and which websites callsigns, registrations and hex codes
   link to.
-- **Four languages** (English, German, French, Spanish) and **metric, imperial or aviation units**.
+- **Four languages** (English, German, French, Spanish), **metric, imperial or aviation units** and your own
+  **time zone**.
+- **Optional settings password**, so that other devices in your network can look but not change anything.
 - **One static binary**, no database server, no cloud account. Easy on SD cards: the Raspberry Pi version writes to disk
   once an hour.
 
@@ -81,10 +84,11 @@ data it added. ADSBWatch does not ship any aircraft data; which list you load is
   the receiver itself or a separate computer in the same network.
 - The map background is loaded from OpenStreetMap, so the browser needs internet access.
 
-**Security:** the web interface has no login. It only answers clients from private network addresses. Do not forward its
+**Security:** out of the box the web interface has no login. It only answers clients from private network addresses. Do not forward its
 port to the internet. Anyone in your network can open the settings page and there download all databases as a backup,
-replace or delete them. The backup contains `config.json` without the mail password; restoring one also changes the
-settings.
+replace or delete them, unless you set a settings password there (optional; downloading a backup stays open). The backup
+contains `config.json` without passwords; restoring one also changes the settings. Forgot the settings password?
+Run `touch ~/ADSBWatch/reset-settings-password && sudo systemctl restart adsbwatchd` on the Pi.
 
 ## Install on a Raspberry Pi
 

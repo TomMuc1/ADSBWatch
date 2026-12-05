@@ -20,6 +20,9 @@ import (
 
 const FileName = "config.json"
 
+// MaxRadiusKm is the largest radius of the storage zone and of an alert rule.
+const MaxRadiusKm = 600
+
 type Receiver struct {
 	URL            string  `json:"url"`
 	IntervalSec    float64 `json:"interval_sec"`
@@ -66,7 +69,10 @@ type Config struct {
 	Language string `json:"language"`
 	// Units shown in the web interface and the mails: metric, imperial or aviation.
 	// Stored values and the API are always metric.
-	Units    string   `json:"units"`
+	Units string `json:"units"`
+	// Timezone is an IANA name for everything shown, mailed and scheduled; "" = the
+	// zone of this computer.
+	Timezone string   `json:"timezone"`
 	Receiver Receiver `json:"receiver"`
 	House    House    `json:"house"`
 	Zone     Zone     `json:"zone"`
@@ -111,6 +117,9 @@ func (c Config) Validate() []error {
 	if !units.Valid(c.Units) {
 		add("err.cfg.units")
 	}
+	if c.Timezone != "" && !validZone(c.Timezone) {
+		add("err.timezone")
+	}
 	if u, err := url.Parse(c.Receiver.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		add("err.cfg.receiver_url")
 	}
@@ -132,7 +141,7 @@ func (c Config) Validate() []error {
 	if c.House.Lon != nil && (*c.House.Lon < -180 || *c.House.Lon > 180) {
 		add("err.cfg.house_lon")
 	}
-	if c.Zone.RadiusKm < 0.1 || c.Zone.RadiusKm > 200 {
+	if c.Zone.RadiusKm < 0.1 || c.Zone.RadiusKm > MaxRadiusKm {
 		add("err.cfg.zone_radius")
 	}
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {
@@ -186,7 +195,9 @@ type Store struct {
 	mu   sync.RWMutex
 	cur  Config
 	pw   string // mail password, stored in config.json but never part of Config
-	subs []func(old, new Config)
+	// Settings lock (lock.go), stored the same way.
+	lockHash, lockSecret string
+	subs                 []func(old, new Config)
 }
 
 // Open loads dir/config.json. A missing file yields the defaults and is created.
@@ -211,9 +222,13 @@ func Open(dir string) (*Store, error) {
 			return nil, fmt.Errorf("%s is not a valid JSON file: %v", s.path, err)
 		}
 		s.cur, s.pw = fd.Config, fd.MailPassword
+		s.lockHash, s.lockSecret = fd.SettingsPassword, fd.SettingsSecret
 		if !hasField(b, "language") {
 			// Installations from before the language setting were German only.
 			s.cur.Language = "de"
+		}
+		if !hasField(b, "timezone") {
+			s.cur.Timezone = legacyZone
 		}
 		if p := s.cur.Validate(); len(p) > 0 {
 			return nil, &ValidationError{p}
@@ -274,9 +289,9 @@ func (s *Store) Update(c Config) error {
 	return nil
 }
 
-// write saves c together with the current password. Callers hold s.mu (or own s exclusively).
+// write saves c together with the current passwords. Callers hold s.mu (or own s exclusively).
 func (s *Store) write(c Config) error {
-	return writeAtomic(s.path, fileData{Config: c, MailPassword: s.pw})
+	return writeAtomic(s.path, s.data(c))
 }
 
 // writeAtomic marshals v and replaces path atomically with mode FileMode

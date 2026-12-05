@@ -25,11 +25,7 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
 		return
 	}
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		loc = time.UTC
-	}
-	now := s.now()
+	loc, now := s.location(), s.now()
 	setHeaders := func() {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", `attachment; filename="adsbwatch-backup-`+now.In(loc).Format("2006-01-02-1504")+`.zip"`)

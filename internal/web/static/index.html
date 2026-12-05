@@ -489,15 +489,25 @@ function useDisplay(c) { if (c.display) { I18N.display = c.display; updateMap();
 // Back from another tab (e.g. the settings): take over changed display settings without a reload.
 document.addEventListener("visibilitychange", function() {
   if (document.visibilityState === "hidden") return;
+  checkLock(); // locked or unlocked on the settings page
   fetch("/api/config").then(function(r){ return r.json(); }).then(useDisplay).catch(function(){});
 });
 var houseCtl = L.control({ position:"topleft" });
 houseCtl.onAdd = function() {
   var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.set_home"); b.title = t("map.set_home_title"); b.id = "houseBtn";
   b.onclick = function(e) { e.stopPropagation(); setHouseMode = !setHouseMode; b.textContent = setHouseMode ? t("map.set_home_cancel") : t("map.set_home"); map.getContainer().style.cursor = setHouseMode ? "crosshair" : ""; };
+  b.hidden = true; // until it is known that the settings are not locked
   return b;
 };
 houseCtl.addTo(map);
+function checkLock() {
+  fetch("/api/auth").then(function(r){ return r.json(); }).then(function(a) {
+    var b = $("houseBtn");
+    b.hidden = !!(a.required && !a.unlocked);
+    if (b.hidden && setHouseMode) { setHouseMode = false; b.textContent = t("map.set_home"); map.getContainer().style.cursor = ""; }
+  }).catch(function(){});
+}
+checkLock();
 ADSBTheme.addMapToggle(map);
 var LABEL_MODES = [["off", t("map.labels_off")], ["sel", t("map.labels_sel")], ["all", t("map.labels_all")]];
 var labMode = localStorage.getItem("adsbw.labels") || "sel";
@@ -531,7 +541,7 @@ map.on("click", function(e) {
   fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ house:{ lat:lat, lon:lon } }) })
     .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
     .then(function(x) {
-      if (!x.ok) { alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
+      if (!x.ok) { checkLock(); alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
       return loadConfig();
     });
 });

@@ -10,14 +10,19 @@ import (
 )
 
 // i18nAPI serves GET /api/i18n[?lang=xx&units=yy]: all texts of one language, the
-// unit system and the display settings. Without a valid parameter the configured value is used.
+// unit system, the time zone and the display settings. Without a valid parameter the configured value is used.
 func (s *Server) i18nAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
 	lang := s.lang(r)
-	writeJSON(w, map[string]interface{}{"lang": lang, "locale": i18n.Locale(lang), "texts": i18n.Table(lang), "units": s.units(r), "display": s.display()})
+	var c config.Config
+	if s.Config != nil {
+		c = s.Config.Get()
+	}
+	// tz is the zone in effect, tz_system that of this computer (for the settings page).
+	writeJSON(w, map[string]interface{}{"tz": c.ZoneName(), "tz_system": config.SystemZone(), "lang": lang, "locale": i18n.Locale(lang), "texts": i18n.Table(lang), "units": s.units(r), "display": s.display()})
 }
 
 // display returns the configured display settings.

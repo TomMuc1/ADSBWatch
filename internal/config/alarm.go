@@ -19,8 +19,16 @@ type AlarmRule struct {
 	Hex           []string `json:"hex"`            // 6-digit hex codes; empty = any
 	Callsign      string   `json:"callsign"`       // pattern with "*"; empty = any
 	EmergencyOnly bool     `json:"emergency_only"` // squawk 7500/7600/7700 only
+	Einsatz       string   `json:"einsatz"`        // one of the Einsatz* filters; empty = any
 	LockoutMin    int      `json:"lockout_min"`    // minimum minutes between mails per aircraft
 }
+
+// Values of AlarmRule.Einsatz. Uncertain classifications ("mil?", "gov?") count as well.
+const (
+	EinsatzMil = "mil"
+	EinsatzGov = "gov"
+	EinsatzAny = "any" // military or authority
+)
 
 // Alarm groups the rules and the system alarms.
 type Alarm struct {
@@ -39,6 +47,7 @@ type Mail struct {
 	From       string   `json:"from"`
 	Recipients []string `json:"recipients"`
 	MaxPerHour int      `json:"max_per_hour"`
+	Weekly     bool     `json:"weekly"` // summary of the previous week on Monday morning
 }
 
 // Sender returns the From address: the configured one, else the user name if it is an address.
@@ -82,7 +91,7 @@ func (a Alarm) validate(add func(string, ...interface{})) {
 			}
 			seen[strings.ToLower(r.Name)] = true
 		}
-		if r.RadiusKm < 0.1 || r.RadiusKm > 400 {
+		if r.RadiusKm < 0.1 || r.RadiusKm > MaxRadiusKm {
 			add("err.rule.radius", "rule", n)
 		}
 		if r.HeightFromM >= r.HeightToM {
@@ -95,6 +104,11 @@ func (a Alarm) validate(add func(string, ...interface{})) {
 			if !hexRe.MatchString(NormalizeHex(h)) {
 				add("err.rule.hex", "rule", n, "hex", h)
 			}
+		}
+		switch r.Einsatz {
+		case "", EinsatzMil, EinsatzGov, EinsatzAny:
+		default:
+			add("err.rule.einsatz", "rule", n)
 		}
 		if len(r.Callsign) > 8 {
 			add("err.rule.callsign", "rule", n)

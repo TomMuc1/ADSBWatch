@@ -42,7 +42,7 @@ type Auto struct {
 	Logf  func(format string, args ...interface{})
 }
 
-// Run writes what is due. It stops without a message when ctx ends: the service is shutting
+// Run writes what is due; now is in the configured time zone. It stops without a message when ctx ends: the service is shutting
 // down, and the next night tries again.
 func (a *Auto) Run(ctx context.Context, now time.Time) {
 	if a == nil {
@@ -138,16 +138,8 @@ func Summary(dir string) (AutoSummary, error) {
 	return s, nil
 }
 
-func berlin() *time.Location {
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		return time.UTC
-	}
-	return loc
-}
-
 // runAuto writes what is due in dir and removes what is too much. build writes the ZIP and is
-// called at most once. written are the names of the new files and size that of one of them.
+// called at most once. The names carry the date of now in its zone. written are the names of the new files and size that of one of them.
 func runAuto(dir string, now time.Time, free func(string) (uint64, error), build func(io.Writer) error) (written []string, size int64, err error) {
 	writeErr := func(err error) error { return i18n.E("err.autobackup.write", "error", err.Error()) }
 	ents, err := os.ReadDir(dir)
@@ -165,12 +157,11 @@ func runAuto(dir string, now time.Time, free func(string) (uint64, error), build
 	if err != nil {
 		return nil, 0, writeErr(err)
 	}
-	local := now.In(berlin())
 	var due []string
 	if n := len(weekly); n == 0 || now.Sub(weekly[n-1].ModTime) > weeklyAge {
-		due = append(due, "adsbwatch-weekly-"+local.Format("2006-01-02")+".zip")
+		due = append(due, "adsbwatch-weekly-"+now.Format("2006-01-02")+".zip")
 	}
-	month := "adsbwatch-monthly-" + local.Format("2006-01") + ".zip"
+	month := "adsbwatch-monthly-" + now.Format("2006-01") + ".zip"
 	if n := len(monthly); n == 0 || monthly[n-1].Name < month {
 		due = append(due, month)
 	}

@@ -42,6 +42,10 @@ func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		c := s.Config.Get()
+		if s.locked(r) {
+			writeJSON(w, lockedConfig(s.configResp(c)))
+			return
+		}
 		writeJSON(w, s.configResp(c))
 	case http.MethodPut:
 		// Requiring JSON forces a CORS preflight, so other web pages cannot change settings.

@@ -66,10 +66,10 @@
   figcaption { font-size: 7.8pt; color: var(--mut); margin-top: 1.2mm; }
   .side { display: grid; grid-template-columns: 1fr 72mm; gap: 7mm; align-items: start; margin-bottom: 2mm; break-inside: avoid; }
   .side > div > :last-child { margin-bottom: 0; }
-  /* A picture too high for one page, shown in two parts: the upper 1007 and the lower 891 pixel rows */
+  /* A picture too high for one page, shown in two parts: the upper 1063 and the lower 1127 pixel rows */
   img.part { object-fit: cover; }
-  img.part.upper { aspect-ratio: 1000 / 1007; object-position: top; }
-  img.part.lower { aspect-ratio: 1000 / 891; object-position: bottom; }
+  img.part.upper { aspect-ratio: 1000 / 1063; object-position: top; }
+  img.part.lower { aspect-ratio: 1000 / 1127; object-position: bottom; }
   .shot { position: relative; }
   .shot .num { position: absolute; transform: translate(-50%, -50%); }
   .num { display: inline-block; width: 4.6mm; height: 4.6mm; line-height: 4.6mm; border-radius: 50%; background: var(--acc);
@@ -166,7 +166,7 @@
 <li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
 <li><span class="n">2</span><div><a class="t" href="#maintain">Update, uninstall, backup</a></div></li>
 <li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-reception">Reception</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
-<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-display">Display</a></li><li><a href="#settings-web-interface">Web interface</a></li></ol></div></li>
+<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-display">Display</a></li><li><a href="#settings-web-interface">Web interface</a></li><li><a href="#settings-password">Settings password</a></li></ol></div></li>
 </ol>
 </nav>
 
@@ -187,8 +187,9 @@ cd adsbwatch-installer
 sudo bash install.sh</pre>
 <p>At the end the installer prints the address of the web interface, for example <code>http://192.168.1.10:8090</code>.
 Open it in a browser on any computer, tablet or phone in your network. The unpacked folder can be deleted afterwards.</p>
-<div class="note"><b>Security:</b> there is no login. ADSBWatch only answers private network addresses. Never forward
-its port to the internet.</div>
+<div class="note"><b>Security:</b> there is no login; you can only protect the settings with a
+<a href="#settings-password">password</a>. ADSBWatch only answers private network addresses. Never forward its port to the
+internet.</div>
 
 <h3 id="install-first-steps">First steps</h3>
 <p>Open <b>Settings</b> (chapter 4), choose language and units, check the <a href="#settings-receiver">receiver
@@ -205,9 +206,9 @@ data are kept. The installer also puts this manual into <code>~/ADSBWatch/MANUAL
 logs are kept, and so are the automatic backups.</td></tr>
 <tr><td>Delete everything</td><td><code>sudo bash install.sh --purge</code> keeps only <code>~/ADSBWatch</code> and <code>~/.adsbwatch-backups</code>; it asks first.</td></tr>
 <tr><td>Download a backup</td><td><b>Settings</b> → <a href="#settings-databases">Databases</a> → <span class="btn">Download
-backup</span> saves all databases and the settings in one ZIP file on your computer. The mail password is never in it.</td></tr>
+backup</span> saves all databases and the settings in one ZIP file on your computer. Passwords are never in it.</td></tr>
 <tr><td>Restore a backup</td><td><span class="btn">Restore from backup …</span> puts databases and settings back. The path
-of the database and the mail password stay as they are on this Pi; on a new Pi, enter the password again under
+of the database, the mail password and the settings password stay as they are on this Pi; on a new Pi, enter the mail password again under
 <a href="#settings-mail-alert-mails">Mail</a>.</td></tr>
 <tr><td>Automatic backups</td><td>At night ADSBWatch writes the same ZIP by itself into the hidden folder
 <code>~/.adsbwatch-backups</code>: one a week (the newest 4 are kept) and one a month (all are kept; the oldest go when less
@@ -300,7 +301,7 @@ for <b>24 h</b> and <b>7 days</b>, ten minutes for <b>30 days</b> and <b>3 month
 <b>Max</b>. The top line shows when it was computed.</p>
 
 <h3 id="pages-alerts">Alerts</h3>
-<p>The log of all e-mails, including system alerts (receiver or database unreachable): time, rule, callsign,
+<p>The log of all e-mails, including system alerts (receiver or database unreachable) and the weekly summary: time, rule, callsign,
 registration, mission, lowest altitude and closest distance of the overflight (“–” without one), recipients, status,
 attempt, error and a link to the overflight. If neither callsign nor registration is known, the hex code is shown
 instead. Click a header to sort; the browser remembers the choice, and empty values are always at the end. The log
@@ -323,11 +324,16 @@ maximum and average at the same time of day over the last 7 days, so you see whe
 only once. These are often faulty receptions rather than real aircraft.</td></tr>
 <tr><td>Range</td><td>How far away the aircraft with a position were: the maximum and the median (half were closer).
 The dashed line marks the highest value of the period.</td></tr>
-<tr><td>Signal and noise</td><td>Strongest signal, mean signal and noise in dBFS. 0 is the strongest level the
-receiver can measure, so lower values are weaker.</td></tr>
+<tr><td>Range by direction</td><td>How far you receive towards each side, north at the top, in steps of 10°:
+<b>Maximum</b> is the farthest aircraft of the period, <b>Typical</b> the average of the farthest aircraft of each
+minute that had one in that direction. Dents often show where buildings, hills or the place of the antenna block the
+view. A direction without any aircraft stays empty. Move the mouse over the circle or tap it to read the values.
+The values are collected from version 1.9.0 on.</td></tr>
 </tbody></table>
 <figure><img class="part lower" src="manual/reception.png" alt="Reception page, lower half"></figure>
 <table class="list"><tbody>
+<tr><td>Signal and noise</td><td>Strongest signal, mean signal and noise in dBFS. 0 is the strongest level the
+receiver can measure, so lower values are weaker.</td></tr>
 <tr><td>Strong signals</td><td>Share of messages above −3 dBFS, and the gain of the receiver below it. If more than
 about 5 to 10 % of the messages stay that strong, the receiver is being overdriven: lower the gain on the receiver
 (ADSBWatch does not change it).</td></tr>
@@ -374,9 +380,17 @@ you choose. Buttons are shown <span class="btn">like this</span>; a few act at o
 
 <section class="keep">
 <h3 id="settings-language-and-units">Language and units</h3>
+<div class="side">
+<div>
+<p>The first box of the page. Its heading is written in all four languages, so you find it whichever is set. It also
+holds the time zone.</p>
+</div>
+<figure><img src="manual/settings-general.png" alt="Language box on the Settings page"><figcaption>The first box, here with the zone Europe/Berlin</figcaption></figure>
+</div>
 <table class="fields"><tbody>
 <tr data-field="language"><td>Language / Sprache / Langue / Idioma</td><td>English, German, French or Spanish, for the web interface and the mails. <span class="def">Default: English</span></td></tr>
 <tr data-field="units"><td>Units</td><td>Metric (km, m, km/h), Imperial (mi, ft, mph) or Aviation (NM, ft, kt). After saving a new language or unit system, the page reloads. <span class="def">Default: Metric</span></td></tr>
+<tr data-field="timezone"><td>Time zone</td><td>All times on the pages, in the mails and in exports, the days of the statistics, the names of backups and the nightly maintenance at 03:30 follow this zone. “System” is the zone of the computer ADSBWatch runs on. After saving, the page reloads. <span class="def">Default: System; installations from before version 1.9.0 keep Europe/Berlin</span></td></tr>
 </tbody></table>
 </section>
 
@@ -409,7 +423,7 @@ page and then the map. <span class="def">Default: empty</span></td></tr>
 last reception (at most 4 hours before it entered). A flight ends after 5 minutes without reception. Aircraft that
 never enter the zone are not stored.</p>
 <table class="fields"><tbody>
-<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 200 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 600 km. A large radius with a wide altitude range stores almost every flight: that takes a lot of space and writes a lot, above all on a Pi Zero, so limit how long tracks are kept. With altitudes up to 2000 m, more than about 200 km hardly adds anything (radio horizon). <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 </tbody></table>
 </section>
@@ -424,13 +438,14 @@ active, off or not saved yet.</td></tr>
 <tr data-field="rule.name"><td>Name</td><td>Required and unique; it appears in the mail and in the alert log. <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.enabled"><td>active</td><td>Only active rules send mails. <span class="def">Default: on</span></td></tr>
 <tr data-field="rule.delete"><td><span class="btn">Delete</span></td><td>Removes the rule when you save.</td></tr>
-<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 400 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 600 km. <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="rule.height_from_m rule.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder. “From” must be lower than “to”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 <tr data-field="rule.lockout_min"><td>Lockout (min)</td><td>Minimum time between two mails of this rule for the same aircraft: 0 to 1440. <span class="def">Default: 30</span></td></tr>
 <tr data-field="rule.category"><td>Category</td><td>One category as sent by the transponder: a letter A to D and a digit 0 to 7, for example A7 (helicopter). <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.callsign"><td>Callsign pattern</td><td>Up to 8 characters; <code>*</code> stands for any text, for example <code>DLH*</code>. Without <code>*</code>
 the callsign must match exactly. Case does not matter. <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.hex"><td>Hex codes</td><td>One or more ICAO hex addresses of 6 characters, separated by commas. <span class="def">Default: empty</span></td></tr>
+<tr data-field="rule.einsatz"><td>Mission</td><td>Any aircraft, Military, Government, or Military or government. Uncertain results of the mission detection count as well. <span class="def">Default: Any aircraft</span></td></tr>
 <tr data-field="rule.emergency_only"><td>emergency squawk only (7500 / 7600 / 7700)</td><td>Only aircraft with one of these squawks, or for which the receiver reports an emergency. <span class="def">Default: off</span></td></tr>
 <tr data-field="alarm.system_alarms"><td>Send system alerts</td><td>A mail when the receiver goes offline and comes back, and when the database has been unreachable for a
 minute and is reachable again. <span class="def">Default: on</span></td></tr>
@@ -443,6 +458,7 @@ The subject names the aircraft by callsign and registration. If the registration
 fires, the mail is sent without it.</p>
 <table class="fields"><tbody>
 <tr data-field="mail.send"><td>Send mails</td><td>Off: no alert, summary or system mail is sent; alerts are still recorded in the alert log as “Mails off”. The test mail still works. <span class="def">Default: on</span></td></tr>
+<tr data-field="mail.weekly"><td>Weekly summary (Mondays 8:00)</td><td>A mail with the figures of the previous week (Monday to Sunday): overflights, different aircraft, missions (military and government) and alerts, with a link to the Statistics page. If the device was off on Monday, it follows later in the same week; switched on during the week, it is sent right away. It does not count towards the mails per hour. <span class="def">Default: off</span></td></tr>
 <tr data-field="mail.preset"><td>Preset</td><td>web.de, GMX or Custom server. For web.de and GMX the next three fields are filled in and locked. <span class="def">Default: web.de</span></td></tr>
 <tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:
 usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in your own network. Certificates are checked. <span class="def">Default: smtp.web.de / 587 / STARTTLS</span></td></tr>
@@ -472,8 +488,8 @@ the <a href="#settings-aircraft-list">aircraft list</a>, is described below.</p>
 <figure><img src="manual/settings-databases.png" alt="Databases box on the Settings page"><figcaption>The Databases box, with an invented aircraft list loaded</figcaption></figure>
 </div>
 <table class="fields"><tbody>
-<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without the mail password. Store it on your computer.</td></tr>
-<tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases and the settings; the current data is lost. The path of the database and the mail password stay. A changed port applies after a restart. Backups made by older versions hold no settings, so yours stay. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
+<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without passwords. Store it on your computer.</td></tr>
+<tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases and the settings; the current data is lost. The path of the database, the mail password and the settings password stay. A changed port applies after a restart. Backups made by older versions hold no settings, so yours stay. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
 <tr data-field="ovclear"><td>Overflights: <span class="btn">Clear …</span></td><td>Deletes all overflights, tracks, alert log entries and the history of the measurements.</td></tr>
 <tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>
 <tr data-field="acclear"><td>Aircraft: <span class="btn">Clear …</span></td><td>Deletes what is stored about each aircraft (<code>aircraft.db</code>: type, description, country). Aircraft are added again when they are received.</td></tr>
@@ -579,11 +595,35 @@ shown without a link. An empty field means no link. Nothing is sent to these sit
 
 <section class="keep">
 <h3 id="settings-web-interface">Web interface</h3>
-<p>Port under which this web interface is reached in your home network. It is not reachable from the internet.</p>
+<div class="side">
+<div>
+<p>Port under which this web interface is reached in your home network. It is not reachable from the internet. The box
+also holds the optional settings password.</p>
+</div>
+<figure><img src="manual/settings-web.png" alt="Web interface box on the Settings page"><figcaption>The Web interface box without a password</figcaption></figure>
+</div>
 <table class="fields"><tbody>
 <tr data-field="web.port"><td>Port</td><td>1024 to 65535. Applies after <code>sudo systemctl restart adsbwatchd</code> on the Pi; then use the new port in the
 address. <span class="def">Default: 8090</span></td></tr>
+<tr data-field="pwset"><td><span class="btn">Set …</span> / <span class="btn">Change …</span></td><td>Sets or changes the
+<a href="#settings-password">settings password</a>: type it twice, at least 6 characters. It applies at once, without
+<b>Save</b>. <span class="def">Default: not set</span></td></tr>
+<tr data-field="pwremove"><td><span class="btn">Remove</span></td><td>Removes the password after a question.</td></tr>
 </tbody></table>
+</section>
+
+<section class="keep">
+<h3 id="settings-password">Settings password</h3>
+<p>Optional. Without it, every device in your home network can change the settings. With a password, other devices
+cannot change settings, send the test mail, load or remove the aircraft list, restore a backup or clear a database,
+and the Live page has no <b>Location</b> button for them. Looking at all other pages stays open to everyone, and so does
+downloading a backup (it contains the mail settings, but never a password).</p>
+<p>The Settings page then asks for the password. A device stays unlocked for 30 days; <b>Lock</b> at the top of the page
+locks it at once. Changing or removing the password locks all other devices. After five wrong attempts in a row, all
+attempts pause for 30 seconds. Browsers can save the password; the user name is <code>ADSBWatch</code>. The connection in
+your network is not encrypted, so do not use a password that you use elsewhere.</p>
+<p><b>Forgot the password?</b> Log in to the Pi and run this command; it removes the password:</p>
+<pre>touch ~/ADSBWatch/reset-settings-password && sudo systemctl restart adsbwatchd</pre>
 </section>
 </body>
 </html>

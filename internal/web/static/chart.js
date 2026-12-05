@@ -25,7 +25,7 @@
    It is drawn in real pixels and again when its width changes, so text keeps its size.
    Values are shown under the mouse, on tap and with the arrow keys. */
 (function() {
-  var NS = "http://www.w3.org/2000/svg", TZ = "Europe/Berlin";
+  var NS = "http://www.w3.org/2000/svg";
   var MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
   var charts = [], gradients = 0;
 
@@ -86,17 +86,18 @@
     el("text", { x: left ? high.x - 8 : high.x + 8, y: top - 1, "class": "peak", "text-anchor": left ? "end" : "start" }, svg, text);
   }
 
-  // ---- time axis, in Europe/Berlin ----
+  // ---- time axis, in the configured time zone (I18N.tz) ----
   var wallFmt;
-  // wall returns the clock reading in Berlin at ms, as if it were UTC.
+  // wall returns the clock reading of the zone at ms, as if it were UTC.
   function wall(ms) {
-    wallFmt = wallFmt || new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour12: false, year: "numeric", month: "numeric",
+    wallFmt = wallFmt || new Intl.DateTimeFormat("en-US", { timeZone: I18N.tz, hour12: false, year: "numeric", month: "numeric",
       day: "numeric", hour: "numeric", minute: "numeric" });
     var p = {};
     wallFmt.formatToParts(new Date(ms)).forEach(function(x) { p[x.type] = +x.value; });
     return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute);
   }
-  // fromWall is the reverse for midnights, which exist exactly once in Berlin.
+  // fromWall is the reverse for midnights. Where the clocks change at midnight, a
+  // label may be an hour off on that day.
   function fromWall(w) {
     var guess = w - (wall(w) - w);
     return w - (wall(guess) - guess);
@@ -104,7 +105,7 @@
   var formats = {};
   function stamp(ms, id, opts) {
     var f = formats[id];
-    if (!f) { opts.timeZone = TZ; f = formats[id] = new Intl.DateTimeFormat(I18N.locale, opts); }
+    if (!f) { opts.timeZone = I18N.tz; f = formats[id] = new Intl.DateTimeFormat(I18N.locale, opts); }
     return f.format(new Date(ms));
   }
   var CLOCK = [10, 15, 30, 60, 120, 180, 240, 360, 720], DAYS = [1, 2, 5, 7, 14], MONTHS = [1, 2, 3, 6, 12, 24, 60, 120];
@@ -116,7 +117,8 @@
     for (i = 0; span <= 2 * DAY && i < CLOCK.length; i++) {
       var every = CLOCK[i];
       if (span / (every * MIN) > max) continue;
-      // Berlin is a whole number of hours off UTC, so 5 minute steps hit every round clock time.
+      // All zones are a multiple of 5 minutes off UTC, also the half hour ones, so these
+      // steps hit every round clock time.
       for (var ms = Math.ceil(from / (5 * MIN)) * 5 * MIN; ms <= to; ms += 5 * MIN) {
         var w = wall(ms);
         if (Math.round(w % DAY / MIN) % every === 0) out.push({ t: ms, text: I18N.hourMinute(ms) });

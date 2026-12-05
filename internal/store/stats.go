@@ -165,7 +165,9 @@ func startOfDay(t time.Time, loc *time.Location) time.Time {
 func stepStart(t time.Time, loc *time.Location, step string) time.Time {
 	switch step {
 	case StepHour:
-		return t.Truncate(time.Hour).In(loc) // the zone offsets are whole hours
+		// On the grid of local time: some zones are not whole hours off UTC.
+		l := t.In(loc)
+		return l.Add(-time.Duration(l.Minute())*time.Minute - time.Duration(l.Second())*time.Second - time.Duration(l.Nanosecond()))
 	case StepWeek:
 		d := startOfDay(t, loc)
 		return d.AddDate(0, 0, -mondayFirst(d.Weekday()))
@@ -574,7 +576,7 @@ func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats
 		if h >= nightFrom || h < nightUntil {
 			s.Night++
 		}
-		hours[t.Truncate(time.Hour).UnixMilli()]++
+		hours[stepStart(t, loc, StepHour).UnixMilli()]++
 		if height.Valid {
 			alts = append(alts, height.Float64)
 			lowest.add(id, height.Float64)

@@ -42,6 +42,15 @@
   .dbs { overflow-wrap:anywhere; } .dbs p { margin:6px 0; }
   .dbs .hd { justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; }
   .dbs .hd .dot { margin:0; } .dbs .hd small { margin:0; font-weight:400; } .dbs .hd .size { font-weight:400; }
+  /* settings password: the lock window, the row in "Web interface" and the dialog */
+  #lockbox { width:320px; max-width:calc(100% - 28px); margin:15vh auto 0; }
+  #lockbox button { margin-top:10px; }
+  .vh { position:absolute; left:-9999px; width:1px; height:1px; }
+  .pwrow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; } #pwstate { margin-right:4px; }
+  #lock { float:right; margin-left:12px; }
+  #pwov { position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.45); z-index:10; display:flex; align-items:center; justify-content:center; padding:14px; }
+  #pwdlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:360px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
+  #pwdlg h3 { margin:0 0 8px; font-size:16px; } #pwdlg .btns { display:flex; justify-content:flex-end; gap:10px; margin-top:12px; }
   #ov { position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.45); z-index:10; display:flex; align-items:center; justify-content:center; padding:14px; }
   #ov[hidden] { display:none; }
   #dlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:520px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
@@ -51,7 +60,21 @@
 </head>
 <body>
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><span data-i18n="nav.settings">Settings</span></header>
-<main class="t12">
+<div id="lockbox" class="panel t12" hidden>
+  <div class="ph" data-i18n="settings.lock.title">Settings are locked</div>
+  <div class="pb">
+    <!-- its own form with a user name, so that password managers save and fill it -->
+    <form id="unlockf" method="post" action="settings.html">
+      <input type="text" class="vh" name="username" value="ADSBWatch" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+      <label for="unlockpw" data-i18n="settings.lock.password">Password</label>
+      <input type="password" id="unlockpw" name="password" autocomplete="current-password" required>
+      <button type="submit" class="primary" data-i18n="settings.lock.unlock">Unlock</button>
+    </form>
+    <p id="unlockerr" class="bad" role="alert" hidden></p>
+    <small id="forgothint"></small>
+  </div>
+</div>
+<main class="t12" hidden>
 <div class="panel"><div class="pb" id="manualhint"></div></div>
 <div id="msg"></div>
 <form id="f" autocomplete="off" novalidate>
@@ -59,6 +82,8 @@
   <select id="language" data-t="str" aria-label="Language / Sprache / Langue / Idioma" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
   <label for="units" data-i18n="settings.units">Units</label>
   <select id="units" data-t="str" style="max-width:220px"><option value="metric" data-i18n="settings.units.metric">Metric (km, m, km/h)</option><option value="imperial" data-i18n="settings.units.imperial">Imperial (mi, ft, mph)</option><option value="aviation" data-i18n="settings.units.aviation">Aviation (NM, ft, kt)</option></select>
+  <label for="timezone" data-i18n="settings.timezone">Time zone</label>
+  <select id="timezone" data-t="str" style="max-width:220px"></select>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.receiver">Receiver</div><div class="pb">
   <label for="receiver.url" data-i18n="settings.receiver_url">Address of aircraft.json</label>
@@ -95,6 +120,7 @@
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.mail">Mail (alert mails)</div><div class="pb">
   <div class="chk"><input type="checkbox" id="mail.send"><label for="mail.send" style="margin:0" data-i18n="settings.mail.send">Send mails</label></div>
+  <div class="chk"><input type="checkbox" id="mail.weekly"><label for="mail.weekly" style="margin:0" data-i18n="settings.mail.weekly">Weekly summary (Mondays 8:00)</label></div>
   <label for="mail.preset" data-i18n="settings.mail.preset">Preset</label>
   <select id="mail.preset" data-t="str"><option value="web.de">web.de</option><option value="gmx">GMX</option><option value="custom" data-i18n="settings.mail.custom">Custom server</option></select>
   <div class="row">
@@ -168,15 +194,59 @@
   <label for="web.port" data-i18n="settings.web.port">Port</label><input id="web.port" data-t="int" inputmode="numeric" style="max-width:140px">
   <small data-i18n="settings.web.reach">Port under which this web interface is reached in your home network. It is not reachable from the internet.</small>
   <small data-i18n="settings.web.hint">A change applies only after the service is restarted.</small>
+  <label data-i18n="settings.pw.label">Settings password</label>
+  <div class="pwrow"><span id="pwstate"></span><button type="button" id="pwset"></button><button type="button" id="pwremove" data-i18n="settings.pw.remove" hidden>Remove</button></div>
+  <small data-i18n="settings.pw.hint">Protects the settings from other devices in your home network. Takes effect at once.</small>
+  <p id="pwres" class="bad" role="alert" hidden></p>
 </div></fieldset>
 <button class="primary" type="submit" data-i18n="common.save">Save</button> <button type="button" id="reload" data-i18n="common.reset">Reset</button>
 </form>
 </main>
 <div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h3 id="dlgt"></h3><div id="dlgb"></div><div class="btns"><button type="button" id="dlgbackup" data-i18n="settings.dbs.backup_first">Download backup first</button><button type="button" id="dlgno" class="primary" data-i18n="common.cancel">Cancel</button><button type="button" id="dlgyes"></button></div></div></div>
+<div id="pwov" hidden><form id="pwdlg" method="post" action="settings.html" role="dialog" aria-modal="true" aria-labelledby="pwt" novalidate>
+  <h3 id="pwt"></h3>
+  <input type="text" class="vh" name="username" value="ADSBWatch" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+  <label for="pwnew" data-i18n="settings.pw.new">New password (at least 6 characters)</label>
+  <input type="password" id="pwnew" name="new-password" autocomplete="new-password">
+  <label for="pwrepeat" data-i18n="settings.pw.repeat">Repeat password</label>
+  <input type="password" id="pwrepeat" name="repeat-password" autocomplete="new-password">
+  <p id="pwerr" class="bad" role="alert" hidden></p>
+  <div class="btns"><button type="button" id="pwcancel" data-i18n="common.cancel">Cancel</button><button type="submit" class="primary" data-i18n="common.save">Save</button></div>
+</form></div>
 <script>
 "use strict";
+// "Each setting is explained in the {manual}.": the link goes where the placeholder is.
+function manualSentence(el, key) {
+  var parts = t(key).split("{manual}"), a = document.createElement("a");
+  a.href = key === "settings.lock.forgot" ? "manual.html#settings-password" : "manual.html"; a.target = "_blank"; a.rel = "noopener";
+  a.textContent = t("settings.manual_link") + " ↗";
+  el.append(parts[0], a, parts[1] || "");
+  I18N.apply(el); // keeps ?lang on the link
+}
+function postAuth(path, body) {
+  return fetch("/api/auth/" + path, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) });
+}
+// While the settings are locked, there is nothing but the window to unlock them.
+function showLock() {
+  var $ = function(id) { return document.getElementById(id); };
+  function fail(text) { $("unlockerr").textContent = "✘ " + text; $("unlockerr").hidden = false; $("unlockpw").select(); }
+  manualSentence($("forgothint"), "settings.lock.forgot");
+  $("unlockf").onsubmit = function(e) {
+    e.preventDefault();
+    $("unlockerr").hidden = true;
+    postAuth("unlock", { password:$("unlockpw").value })
+      .then(function(r) { if (r.ok) { location.reload(); return; } return r.json().then(function(j) { fail(j.error || t("common.unknown_error")); }); })
+      .catch(function() { fail(t("common.unreachable")); });
+  };
+  $("lockbox").hidden = false; $("unlockpw").focus();
+}
 I18N.ready.then(function() {
-var loadedLang = "", langChanged = false; // language or units: both need a reload
+  // Without an answer the page is shown as usual; it then says what cannot be loaded.
+  return fetch("/api/auth").then(function(r) { return r.json(); }).catch(function() { return {}; });
+}).then(function(auth) {
+if (auth.required && !auth.unlocked) { showLock(); return; }
+document.querySelector("main").hidden = false;
+var loadedLang = "", langChanged = false; // language, units or time zone: all need a reload
 var inputs = Array.prototype.slice.call(document.querySelectorAll("input[data-t],select[data-t],textarea[data-t]"));
 function $(id) { return document.getElementById(id); }
 function getPath(o, p) { return p.split(".").reduce(function(x, k) { return x == null ? x : x[k]; }, o); }
@@ -201,21 +271,75 @@ function loadDetected() {
 }
 loadDetected(); setInterval(loadDetected, 5000);
 function fmtSize(b) { return b >= 1073741824 ? I18N.num(b / 1073741824, 1) + " GB" : b >= 1048576 ? I18N.num(b / 1048576, 1) + " MB" : I18N.num(Math.max(1, Math.round(b / 1024))) + " KB"; }
-// ---- "Each setting is explained in the manual." with a link on the placeholder ----
+manualSentence($("manualhint"), "settings.manual_hint");
+// ---- settings password: acts at once, independent of "Save" ----
+var passwordSet = !!auth.required;
+// Locked in the meantime (another tab, another device, the password changed): show the lock window.
+function unlocked(r) {
+  if (r.status !== 401) return r;
+  location.reload();
+  return new Promise(function() {}); // nothing more happens on this page
+}
+// For requests that may fail without an answer to read (uploads).
+function checkLock() {
+  fetch("/api/auth").then(function(r) { return r.json(); }).then(function(a) { if (a.required && !a.unlocked) location.reload(); }).catch(function() {});
+}
+function showPassword() {
+  $("pwstate").textContent = t(passwordSet ? "settings.pw.is_set" : "settings.pw.unset");
+  $("pwset").textContent = t(passwordSet ? "settings.pw.change" : "settings.pw.set");
+  $("pwremove").hidden = !passwordSet;
+  if ($("lock")) $("lock").hidden = !passwordSet;
+}
 (function() {
-  var parts = t("settings.manual_hint").split("{manual}"), a = document.createElement("a");
-  a.href = "manual.html"; a.target = "_blank"; a.rel = "noopener";
-  a.textContent = t("settings.manual_link") + " ↗";
-  $("manualhint").append(parts[0], a, parts[1] || "");
-  I18N.apply($("manualhint")); // keeps ?lang on the link
+  var a = document.createElement("a");
+  a.href = "#"; a.id = "lock"; a.textContent = t("settings.lock.lock");
+  a.onclick = function(e) {
+    e.preventDefault();
+    postAuth("lock", {}).then(function() { location.reload(); }).catch(function() { msg("bad", t("common.unreachable")); });
+  };
+  $("manualhint").prepend(a);
 })();
+showPassword();
+// setPassword sends the new password ("" removes it); resolves true or an error text.
+function setPassword(p) {
+  return postAuth("password", { password:p }).then(unlocked).then(function(r) {
+    if (r.ok) { passwordSet = p !== ""; showPassword(); return true; }
+    return r.json().then(function(j) { return j.error || t("common.unknown_error"); }, function() { return t("settings.bad_response"); });
+  }).catch(function() { return t("common.unreachable"); });
+}
+function pwError(text) { $("pwerr").textContent = "✘ " + text; $("pwerr").hidden = false; }
+$("pwset").onclick = function() {
+  $("pwdlg").reset(); $("pwerr").hidden = true; setText("pwres", "");
+  $("pwt").textContent = t(passwordSet ? "settings.pw.title_change" : "settings.pw.title_set");
+  $("pwov").hidden = false; $("pwnew").focus();
+};
+$("pwcancel").onclick = function() { $("pwov").hidden = true; $("pwdlg").reset(); };
+$("pwov").onkeydown = function(e) { if (e.key === "Escape") $("pwcancel").click(); };
+$("pwdlg").onsubmit = function(e) {
+  e.preventDefault();
+  var p = $("pwnew").value;
+  $("pwerr").hidden = true;
+  if (Array.from(p).length < 6) { pwError(t("settings.pw.short")); return; }
+  if (p !== $("pwrepeat").value) { pwError(t("settings.pw.mismatch")); return; }
+  setPassword(p).then(function(res) {
+    if (res !== true) { pwError(res); return; }
+    $("pwov").hidden = true;
+    // A reload makes password managers offer to save; not if it would lose unsaved changes.
+    if (baseline !== null && formState() === baseline) location.reload();
+  });
+};
+$("pwremove").onclick = function() {
+  if (!confirm(t("settings.pw.remove_confirm"))) return;
+  setText("pwres", "");
+  setPassword("").then(function(res) { if (res !== true) setText("pwres", "✘ " + res); });
+};
 // ---- databases (SPEC 8) and aircraft list (SPEC 3a): their buttons act at once, independent of "Save" ----
 var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURL = "", rlSeq = 0;
 var dbBusy = false; // a clear or a restore is running
 function getJSON(url) { return fetch(url).then(function(r) { if (!r.ok) throw 0; return r.json(); }); }
 function setText(id, text) { $(id).textContent = text; $(id).hidden = !text; }
 function dot(id, cls) { $(id).className = "dot " + cls; }
-function shortTime(ms) { return new Date(ms).toLocaleString(I18N.locale, { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+function shortTime(ms) { return new Date(ms).toLocaleString(I18N.locale, { timeZone: I18N.tz, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
 // The backup hint names the folder of the databases; the brackets are left out while it is unknown.
 function backupHint(dir) { $("dbhint").textContent = dir ? t("settings.dbs.backup_hint", {dir:dir}) : t("settings.dbs.backup_hint", {dir:"\u0000"}).replace(" (\u0000)", ""); }
 backupHint("");
@@ -319,9 +443,10 @@ function readReply(r) { return r.json().catch(function() { return { error:t("set
 function listAction(url, options) {
   rlSending = true; rlRequestError = ""; showList();
   var sent = fetch(url, options)
+    .then(unlocked)
     .then(readReply)
     .then(function(j) { if (!j.ok) rlRequestError = j.error || t("common.unknown_error"); })
-    .catch(function() { rlRequestError = t("common.unreachable"); });
+    .catch(function() { rlRequestError = t("common.unreachable"); checkLock(); });
   rlTimer = setTimeout(loadList, 500); // progress while a file is still being sent
   return sent.then(function() { rlSending = false; rlWasRunning = true; return loadList(); });
 }
@@ -359,7 +484,7 @@ function clearDB(url, errorID, titleKey, textKey) {
   confirmDialog(t(titleKey), t(textKey), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (!yes) return;
     dbBusy = true; showList(); setText(errorID, "");
-    fetch(url, EMPTY_JSON).then(readReply)
+    fetch(url, EMPTY_JSON).then(unlocked).then(readReply)
       .then(function(j) { if (!j.ok) setText(errorID, "✘ " + (j.error || t("common.unknown_error"))); })
       .catch(function() { setText(errorID, "✘ " + t("common.unreachable")); })
       .then(function() { dbBusy = false; loadDBs(); loadList(); });
@@ -386,13 +511,14 @@ function restore(file) {
   };
   x.upload.onload = function() { restoreStatus("", t("settings.dbs.restoring")); };
   x.onload = function() {
+    if (x.status === 401) { location.reload(); return; }
     var j;
     try { j = JSON.parse(x.responseText); } catch (e) { j = { error:t("settings.bad_response") }; }
     if (!j.ok) { fail(j.error || t("common.unknown_error")); return; }
     sessionStorage.setItem("adsbw.msg", JSON.stringify(["ok", t("settings.dbs.restored")]));
     location.reload();
   };
-  x.onerror = function() { fail(t("common.unreachable")); };
+  x.onerror = function() { fail(t("common.unreachable")); checkLock(); };
   x.send(file);
 }
 $("dbrestore").addEventListener("click", function() { $("dbfile").click(); });
@@ -420,6 +546,7 @@ $("rlfile").addEventListener("change", function() {
 loadDBs(); loadList();
 function load() {
   return fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
+    addZone(c.timezone); // before its value is set
     inputs.forEach(function(i) {
       var v = getPath(c, i.id);
       if (i.dataset.kind) showUnit(i, i.dataset.kind, v);
@@ -427,7 +554,8 @@ function load() {
       i.classList.remove("err");
     });
     fillListURL((c.reflist && c.reflist.url) || "");
-    var shown = c.language + " " + c.units;
+    zoneTitle();
+    var shown = c.language + " " + c.units + " " + c.timezone;
     if (loadedLang && loadedLang !== shown) langChanged = true;
     loadedLang = shown;
     // a user without a password: for example after restoring a backup on a new device
@@ -438,11 +566,25 @@ function load() {
     renderRules(c.alarm && c.alarm.rules);
     $("alarm.system_alarms").checked = !!(c.alarm && c.alarm.system_alarms);
     $("mail.send").checked = !!(c.mail && c.mail.send);
+    $("mail.weekly").checked = !!(c.mail && c.mail.weekly);
     $("display.labels.extra." + c.display.labels.extra).checked = true;
     baseline = formState(); updateDirty();
     return c;
   }).catch(function() { msg("bad", t("settings.load_failed")); });
 }
+// ---- time zone: first the system's, then all the browser knows ----
+// The service may use a name the browser lists differently (Asia/Kolkata, Asia/Calcutta),
+// so the stored one is added if it is missing.
+function addZone(name) {
+  var s = $("timezone");
+  if (!name || Array.prototype.some.call(s.options, function(o) { return o.value === name; })) return;
+  s.add(new Option(name, name));
+}
+function zoneTitle() { var s = $("timezone"); s.title = s.value || I18N.tzSystem; }
+$("timezone").add(new Option(t("settings.timezone_system", {name:I18N.tzSystem}), ""));
+(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : []).forEach(addZone);
+addZone("UTC");
+$("timezone").addEventListener("change", zoneTitle);
 // ---- unsaved-changes tracking: the Save button is pale until the form differs from the loaded state ----
 var baseline = null;
 function formState() { return JSON.stringify(collect().cfg); }
@@ -456,7 +598,7 @@ function updateRuleHeads() {
     st.textContent = dirty ? t("settings.rule.dirty") : on ? t("settings.rule.on") : t("settings.rule.off");
   });
 }
-function updateDirty() { updateRuleHeads(); var b = document.querySelector("button.primary[type=submit]"); if (b && baseline !== null) b.disabled = formState() === baseline; }
+function updateDirty() { updateRuleHeads(); var b = document.querySelector("#f button.primary[type=submit]"); if (b && baseline !== null) b.disabled = formState() === baseline; }
 $("f").addEventListener("input", updateDirty);
 $("f").addEventListener("change", updateDirty);
 // ---- alarm rules editor ----
@@ -474,24 +616,27 @@ function ruleEl(r, saved) {
   RULE_FIELDS.slice(1, 5).forEach(function(f) { h += '<div><label>' + f[1] + '</label><input data-f="' + f[0] + '" inputmode="decimal"></div>'; });
   h += '</div><div class="row">';
   RULE_FIELDS.slice(5).forEach(function(f) { h += '<div><label>' + f[1] + '</label><input data-f="' + f[0] + '"></div>'; });
-  h += '</div><div class="chk"><input type="checkbox" data-f="emergency_only"><label style="margin:0">' + t("settings.rule.emergency_only") + '</label></div>';
+  h += '</div><div><label>' + t("settings.rule.einsatz") + '</label><select data-f="einsatz" style="max-width:220px">' +
+    [["", "any_aircraft"], ["mil", "mil"], ["gov", "gov"], ["any", "mil_gov"]].map(function(o) { return '<option value="' + o[0] + '">' + t("settings.rule.einsatz." + o[1]) + '</option>'; }).join("");
+  h += '</select></div><div class="chk"><input type="checkbox" data-f="emergency_only"><label style="margin:0">' + t("settings.rule.emergency_only") + '</label></div>';
   d.innerHTML = h;
   function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
   q("name").value = r.name || ""; q("enabled").checked = !!r.enabled; q("emergency_only").checked = !!r.emergency_only;
   RULE_FIELDS.slice(1, 5).forEach(function(f) { if (f[3]) showUnit(q(f[0]), f[3], r[f[0]]); else q(f[0]).value = show(r[f[0]]); });
   q("category").value = r.category || ""; q("callsign").value = r.callsign || ""; q("hex").value = (r.hex || []).join(", ");
+  q("einsatz").value = r.einsatz || "";
   d._base = saved ? ruleVal(d) : null;
   d.querySelector(".del").onclick = function() { d.remove(); updateDirty(); };
   return d;
 }
-function newRule() { return { name: "", enabled: true, radius_km: 3, height_from_m: 0, height_to_m: 2000, lockout_min: 30, category: "", callsign: "", hex: [], emergency_only: false }; }
+function newRule() { return { name: "", enabled: true, radius_km: 3, height_from_m: 0, height_to_m: 2000, lockout_min: 30, category: "", callsign: "", hex: [], einsatz: "", emergency_only: false }; }
 $("addrule").onclick = function() { $("rules").appendChild(ruleEl(newRule(), false)); updateDirty(); };
 function renderRules(rules) { $("rules").textContent = ""; (rules || []).forEach(function(r) { $("rules").appendChild(ruleEl(r, true)); }); }
 function collectRules(errors) {
   var out = [];
   Array.prototype.forEach.call($("rules").children, function(d, n) {
     function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
-    var r = { name: q("name").value.trim(), enabled: q("enabled").checked, emergency_only: q("emergency_only").checked,
+    var r = { name: q("name").value.trim(), enabled: q("enabled").checked, emergency_only: q("emergency_only").checked, einsatz: q("einsatz").value,
       category: q("category").value.trim().toUpperCase(), callsign: q("callsign").value.trim(),
       hex: q("hex").value.split(/[\s,;]+/).map(function(x) { return x.trim().toLowerCase(); }).filter(Boolean) };
     RULE_FIELDS.slice(1, 5).forEach(function(f) {
@@ -536,6 +681,7 @@ function collect() {
   });
   cfg.alarm = { rules: collectRules(errors), system_alarms: $("alarm.system_alarms").checked };
   setPath(cfg, "mail.send", $("mail.send").checked);
+  setPath(cfg, "mail.weekly", $("mail.weekly").checked);
   setPath(cfg, "display.labels.extra", document.querySelector('input[name="display.labels.extra"]:checked').value);
   return { cfg: cfg, errors: errors };
 }
@@ -544,6 +690,7 @@ function save(quiet) {
   var r = collect();
   if (r.errors.length) { msg("bad", t("settings.please_fix"), r.errors); return Promise.resolve(false); }
   return fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(r.cfg) })
+    .then(unlocked)
     .then(function(res) { return res.json().then(function(j) { return { ok:res.ok, j:j }; }); })
     .then(function(x) {
       if (!x.ok) { msg("bad", t("settings.not_saved"), x.j.errors || [t("common.unknown_error")]); return false; }
@@ -559,7 +706,7 @@ function save(quiet) {
       });
     }).catch(function() { msg("bad", t("settings.not_saved_unreachable")); return false; });
 }
-// A changed language or unit system applies to the whole page: reload it, keeping the message box.
+// A changed language, unit system or time zone applies to the whole page: reload it, keeping the message box.
 function reloadForLanguage() {
   if (!langChanged) return;
   var m = $("msg");
@@ -579,6 +726,7 @@ $("mailtest").onclick = function() {
     if (!ok) return;
     msg("ok", t("settings.mail.test_sending"));
     return fetch("/api/mail/test", { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" })
+      .then(unlocked)
       .then(function(res) { return res.json().then(function(j) { return { ok:res.ok, j:j }; }); })
       .then(function(x) {
         if (x.ok) msg("ok", t("settings.mail.test_sent", {recipients:x.j.recipients.join(", ")}));

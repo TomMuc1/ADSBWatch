@@ -96,7 +96,7 @@ func (c *Collector) Flush() *Record {
 		}
 		found = true
 		v := Value{float32(a.sum / float64(a.n)), float32(a.min), float32(a.max)}
-		if Key(k) == RangeMax { // the value of the minute is its maximum
+		if Key(k) == RangeMax || Key(k) >= RangeDir { // the value of the minute is its maximum
 			v.Avg, v.Min = v.Max, v.Max
 		}
 		r.Values[k] = v
@@ -127,6 +127,7 @@ func (c *Collector) reception(s Sample) {
 	heard, withPos, rssiN := 0, 0, 0
 	rssiSum := 0.0
 	var ranges []float64
+	var dirs [Sectors]float64 // largest range per direction, 0 = none
 	for i := range s.Aircraft {
 		a := &s.Aircraft[i]
 		if s.Now.Sub(a.LastSeen) > heardWithin {
@@ -146,6 +147,8 @@ func (c *Collector) reception(s Sample) {
 		}
 		if d := geo.Haversine(s.Lat, s.Lon, *a.Lat, *a.Lon); d <= maxRangeM {
 			ranges = append(ranges, d)
+			n := Sector(geo.Bearing(s.Lat, s.Lon, *a.Lat, *a.Lon))
+			dirs[n] = math.Max(dirs[n], d)
 		}
 	}
 	for hex, p := range c.last {
@@ -163,6 +166,11 @@ func (c *Collector) reception(s Sample) {
 		sort.Float64s(ranges)
 		c.put(RangeMax, ranges[n-1])
 		c.put(RangeMed, (ranges[(n-1)/2]+ranges[n/2])/2)
+	}
+	for i, d := range dirs {
+		if d > 0 {
+			c.put(RangeDir+Key(i), d)
+		}
 	}
 	c.statistics(s)
 	// Without stats.json the signal is the mean over the aircraft. Both are never

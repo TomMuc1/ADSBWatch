@@ -90,6 +90,11 @@ type Server struct {
 	mailTestMu   sync.Mutex
 	mailTestLast time.Time
 
+	// Wrong settings passwords in a row, and the pause they caused (auth.go).
+	authMu    sync.Mutex
+	authFails int
+	authPause time.Time
+
 	StreamInterval time.Duration // SSE push interval, default 1s
 }
 
@@ -108,26 +113,31 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/aircraft", s.aircraft)
 	mux.HandleFunc("/api/aircraft/", s.aircraftTrail)
 	mux.HandleFunc("/api/stream", s.stream)
-	mux.HandleFunc("/api/config", s.configAPI)
+	mux.HandleFunc("/api/config", s.guard(s.configAPI))
+	mux.HandleFunc("/api/auth", s.authState)
+	mux.HandleFunc("/api/auth/unlock", s.authUnlock)
+	mux.HandleFunc("/api/auth/lock", s.authLock)
+	mux.HandleFunc("/api/auth/password", s.authPassword)
 	mux.HandleFunc("/api/i18n", s.i18nAPI)
-	mux.HandleFunc("/api/mail/test", s.mailTest)
+	mux.HandleFunc("/api/mail/test", s.guard(s.mailTest))
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
 	mux.HandleFunc("/api/reflist", s.reflistInfo)
-	mux.HandleFunc("/api/reflist/load", s.reflistLoad)
-	mux.HandleFunc("/api/reflist/upload", s.reflistUpload)
-	mux.HandleFunc("/api/reflist/remove", s.reflistRemove)
+	mux.HandleFunc("/api/reflist/load", s.guard(s.reflistLoad))
+	mux.HandleFunc("/api/reflist/upload", s.guard(s.reflistUpload))
+	mux.HandleFunc("/api/reflist/remove", s.guard(s.reflistRemove))
 	mux.HandleFunc("/api/backup", s.backup)
-	mux.HandleFunc("/api/backup/restore", s.backupRestore)
+	mux.HandleFunc("/api/backup/restore", s.guard(s.backupRestore))
 	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
 	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
 	mux.HandleFunc("/api/db", s.dbInfo)
-	mux.HandleFunc("/api/db/clear", s.dbClear)
-	mux.HandleFunc("/api/acdb/clear", s.acdbClear)
+	mux.HandleFunc("/api/db/clear", s.guard(s.dbClear))
+	mux.HandleFunc("/api/acdb/clear", s.guard(s.acdbClear))
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
 	mux.HandleFunc("/api/stats", s.stats)
 	mux.HandleFunc("/api/system", s.system)
 	mux.HandleFunc("/api/metrics", s.metricsAPI)
+	mux.HandleFunc("/api/metrics/directions", s.directionsAPI)
 	mux.HandleFunc("/api/passes/", s.passItem)
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))

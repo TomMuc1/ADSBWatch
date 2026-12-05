@@ -27,7 +27,8 @@ func TestManualCoversSettings(t *testing.T) {
 	}
 
 	var want []string
-	form := page[strings.Index(page, `<form id="f"`):strings.Index(page, `</form>`)]
+	form := page[strings.Index(page, `<form id="f"`):] // the lock window has a form of its own
+	form = form[:strings.Index(form, `</form>`)]
 	// Controls with an id. "reload" is the "Reset" button next to "Save", explained in the text.
 	for _, tag := range regexp.MustCompile(`<(?:input|select|textarea|button|a)\b[^>]*>`).FindAllString(form, -1) {
 		if m := regexp.MustCompile(`\sid="([^"]+)"`).FindStringSubmatch(tag); m != nil && m[1] != "reload" {

@@ -84,3 +84,18 @@ func TestMaintainRetentionOptimizeVacuum(t *testing.T) {
 		t.Errorf("maintenance events: %d", n)
 	}
 }
+
+// 03:30 is that of the zone given: 22:00 UTC the day before in Kolkata.
+func TestMaintDueFollowsZone(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	if MaintDue(time.Date(2026, 11, 17, 21, 59, 0, 0, time.UTC), last, loc) {
+		t.Error("due before 03:30")
+	}
+	if !MaintDue(time.Date(2026, 11, 17, 22, 0, 0, 0, time.UTC), last, loc) {
+		t.Error("not due at 03:30")
+	}
+}

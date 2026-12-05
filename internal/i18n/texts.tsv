@@ -160,6 +160,8 @@ settings.units	Units	Einheiten	Unités	Unidades
 settings.units.metric	Metric (km, m, km/h)	Metrisch (km, m, km/h)	Métrique (km, m, km/h)	Métrico (km, m, km/h)
 settings.units.imperial	Imperial (mi, ft, mph)	Imperial (mi, ft, mph)	Impérial (mi, ft, mph)	Imperial (mi, ft, mph)
 settings.units.aviation	Aviation (NM, ft, kt)	Luftfahrt (NM, ft, kt)	Aéronautique (NM, ft, kt)	Aviación (NM, ft, kt)
+settings.timezone	Time zone	Zeitzone	Fuseau horaire	Zona horaria
+settings.timezone_system	System ({name})	System ({name})	Système ({name})	Sistema ({name})
 settings.receiver	Receiver	Empfänger	Récepteur	Receptor
 settings.receiver_url	Address of aircraft.json	Adresse der aircraft.json	Adresse de aircraft.json	Dirección de aircraft.json
 settings.receiver_detected	Detected: {source}	Erkannt: {source}	Détecté : {source}	Detectado: {source}
@@ -193,12 +195,18 @@ settings.rule.lockout	Lockout (min)	Sperrzeit (min)	Blocage (min)	Bloqueo (min)
 settings.rule.category	Category	Kategorie	Catégorie	Categoría
 settings.rule.callsign	Callsign pattern	Rufzeichen-Muster	Modèle d'indicatif	Patrón de indicativo
 settings.rule.hex	Hex codes	Hex-Codes	Codes hex	Códigos hex
+settings.rule.einsatz	Mission	Einsatz	Mission	Misión
+settings.rule.einsatz.any_aircraft	Any aircraft	Alle Flugzeuge	Tous les aéronefs	Todas las aeronaves
+settings.rule.einsatz.mil	Military	Militär	Militaire	Militar
+settings.rule.einsatz.gov	Government	Behörde	État	Gobierno
+settings.rule.einsatz.mil_gov	Military or government	Militär oder Behörde	Militaire ou État	Militar o gobierno
 settings.rule.emergency_only	emergency squawk only (7500 / 7600 / 7700)	nur Notfall-Squawk (7500 / 7600 / 7700)	squawk d'urgence seulement (7500 / 7600 / 7700)	solo squawk de emergencia (7500 / 7600 / 7700)
 settings.rule.bad_number	Rule {n}: “{field}” is not a valid number.	Regel {n}: „{field}“ ist keine gültige Zahl.	Règle {n} : « {field} » n'est pas un nombre valide.	Regla {n}: «{field}» no es un número válido.
 
 # Settings: mail
 settings.mail	Mail (alert mails)	Mail (Alarm-Mails)	E-mail (alertes)	Correo (alertas)
 settings.mail.send	Send mails	Mails senden	Envoyer des e-mails	Enviar correos
+settings.mail.weekly	Weekly summary (Mondays 8:00)	Wochenübersicht (montags 8:00)	Résumé hebdomadaire (lundi 8:00)	Resumen semanal (lunes 8:00)
 settings.mail.preset	Preset	Vorlage	Modèle	Plantilla
 settings.mail.custom	Custom server	Eigener Server	Serveur personnalisé	Servidor propio
 settings.mail.server	SMTP server	SMTP-Server	Serveur SMTP	Servidor SMTP
@@ -228,6 +236,25 @@ settings.acdb.last_added	last addition {time}	zuletzt ergänzt {time}	dernier aj
 settings.acdb.source_error	Receiver database unreachable: {error}	Datenbank des Empfängers nicht erreichbar: {error}	Base de données du récepteur inaccessible : {error}	Base de datos del receptor no accesible: {error}
 settings.manual_hint	Each setting is explained in the {manual}.	Jede Einstellung ist in der {manual} erklärt.	Chaque réglage est expliqué dans le {manual}.	Cada ajuste se explica en el {manual}.
 settings.manual_link	manual	Anleitung	manuel	manual
+settings.lock.forgot	Forgot the password? The {manual} explains how to reset it.	Passwort vergessen? Die {manual} erklärt das Zurücksetzen.	Mot de passe oublié ? Le {manual} explique comment le réinitialiser.	¿Olvidó la contraseña? El {manual} explica cómo restablecerla.
+settings.lock.lock	Lock	Sperren	Verrouiller	Bloquear
+settings.lock.password	Password	Passwort	Mot de passe	Contraseña
+settings.lock.title	Settings are locked	Einstellungen sind gesperrt	Les réglages sont verrouillés	Los ajustes están bloqueados
+settings.lock.unlock	Unlock	Entsperren	Déverrouiller	Desbloquear
+settings.pw.change	Change …	Ändern …	Modifier …	Cambiar …
+settings.pw.hint	Protects the settings from other devices in your home network. Takes effect at once.	Schützt die Einstellungen vor anderen Geräten in deinem Heimnetz. Wirkt sofort.	Protège les réglages contre les autres appareils de votre réseau domestique. Effet immédiat.	Protege los ajustes de otros dispositivos de tu red doméstica. Surte efecto al instante.
+settings.pw.is_set	● set	● gesetzt	● défini	● definida
+settings.pw.label	Settings password	Einstellungs-Passwort	Mot de passe des réglages	Contraseña de los ajustes
+settings.pw.mismatch	The two entries differ.	Die beiden Eingaben sind verschieden.	Les deux saisies sont différentes.	Las dos entradas no coinciden.
+settings.pw.new	New password (at least 6 characters)	Neues Passwort (mindestens 6 Zeichen)	Nouveau mot de passe (au moins 6 caractères)	Nueva contraseña (al menos 6 caracteres)
+settings.pw.remove	Remove	Entfernen	Supprimer	Quitar
+settings.pw.remove_confirm	Remove the settings password? Anyone in your network can then change the settings.	Einstellungs-Passwort entfernen? Dann kann jeder in deinem Netz die Einstellungen ändern.	Supprimer le mot de passe des réglages ? Toute personne de votre réseau pourra alors les modifier.	¿Quitar la contraseña de los ajustes? Entonces cualquiera en su red podrá cambiarlos.
+settings.pw.repeat	Repeat password	Passwort wiederholen	Répéter le mot de passe	Repetir la contraseña
+settings.pw.set	Set …	Setzen …	Définir …	Definir …
+settings.pw.short	At least 6 characters.	Mindestens 6 Zeichen.	Au moins 6 caractères.	Al menos 6 caracteres.
+settings.pw.title_change	Change settings password	Einstellungs-Passwort ändern	Modifier le mot de passe des réglages	Cambiar la contraseña de los ajustes
+settings.pw.title_set	Set settings password	Einstellungs-Passwort setzen	Définir le mot de passe des réglages	Definir la contraseña de los ajustes
+settings.pw.unset	not set	nicht gesetzt	non défini	no definida
 settings.reflist.url	Address of the aircraft list (CSV, may be gzip)	Adresse der Flugzeugliste (CSV, auch gzip)	Adresse de la liste d'aéronefs (CSV, gzip possible)	Dirección de la lista de aeronaves (CSV, puede ser gzip)
 settings.reflist.load	Load	Laden	Charger	Cargar
 settings.reflist.file	or from a file	oder aus einer Datei	ou depuis un fichier	o desde un archivo
@@ -243,7 +270,7 @@ settings.db.retention	Keep tracks (months, 0 = unlimited)	Spuren aufbewahren (Mo
 settings.dbs	Databases	Datenbanken	Bases de données	Bases de datos
 settings.dbs.download	Download backup	Sicherung herunterladen	Télécharger une sauvegarde	Descargar copia de seguridad
 settings.dbs.restore	Restore from backup …	Aus Sicherung zurückspielen …	Restaurer une sauvegarde …	Restaurar desde copia …
-settings.dbs.backup_hint	Contains all three databases ({dir}) and the settings, without the mail password. Keep it on your computer.	Enthält alle drei Datenbanken ({dir}) und die Einstellungen, ohne das Mail-Passwort. Bewahre sie auf deinem Computer auf.	Contient les trois bases ({dir}) et les réglages, sans le mot de passe e-mail. À conserver sur votre ordinateur.	Contiene las tres bases de datos ({dir}) y los ajustes, sin la contraseña del correo. Guárdala en tu ordenador.
+settings.dbs.backup_hint	Contains all three databases ({dir}) and the settings, without passwords. Keep it on your computer.	Enthält alle drei Datenbanken ({dir}) und die Einstellungen, ohne Passwörter. Bewahre sie auf deinem Computer auf.	Contient les trois bases ({dir}) et les réglages, sans les mots de passe. À conserver sur votre ordinateur.	Contiene las tres bases de datos ({dir}) y los ajustes, sin contraseñas. Guárdala en tu ordenador.
 settings.dbs.clear	Clear …	Leeren …	Vider …	Vaciar …
 settings.dbs.overflights	Overflights	Überflüge	Survols	Sobrevuelos
 settings.dbs.aircraft	Aircraft	Flugzeuge	Avions	Aviones
@@ -450,6 +477,8 @@ reception.single	Only one message	Nur eine Nachricht	Un seul message	Un solo men
 reception.distance	Range ({unit})	Reichweite ({unit})	Portée ({unit})	Alcance ({unit})
 reception.maximum	Maximum	Maximum	Maximum	Máximo
 reception.median	Median	Median	Médiane	Mediana
+reception.directions	Range by direction ({unit})	Reichweite nach Richtung ({unit})	Portée par direction ({unit})	Alcance por dirección ({unit})
+reception.typical	Typical	Typisch	Habituelle	Habitual
 reception.peak_dashed	Peak (dashed)	Spitze (gestrichelt)	Record (en tirets)	Pico (línea discontinua)
 reception.peak_all	Peak overall: {value}	Spitze gesamt: {value}	Record absolu : {value}	Pico total: {value}
 reception.peak_in	Peak {period}: {value}	Spitze {period}: {value}	Record {period} : {value}	Pico {period}: {value}
@@ -621,6 +650,7 @@ status.pi.power_now	Undervoltage now	Jetzt Unterspannung	Sous-tension en ce mome
 fmt.decimal	.	,	,	,
 fmt.datetime	02/01/2006 15:04:05	02.01.2006 15:04:05	02/01/2006 15:04:05	02/01/2006 15:04:05
 fmt.datetime_short	02/01 15:04:05	02.01. 15:04:05	02/01 15:04:05	02/01 15:04:05
+fmt.date	02/01/2006	02.01.2006	02/01/2006	02/01/2006
 
 # Alarm mails
 mail.subject	ADS-B alert: {name} – {alt}, {dist}	ADS-B Alarm: {name} – {alt}, {dist}	Alerte ADS-B : {name} – {alt}, {dist}	Alerta ADS-B: {name} – {alt}, {dist}
@@ -651,6 +681,9 @@ mail.summary.subject.other	ADS-B alert: {n} more alerts suppressed	ADS-B Alarm: 
 mail.summary.intro.one	Because of the limit of {max} mails per hour, {n} alert was not sent individually:	Wegen der Begrenzung auf {max} Mails pro Stunde wurde {n} Alarm nicht einzeln gesendet:	En raison de la limite de {max} e-mails par heure, {n} alerte n'a pas été envoyée séparément :	Debido al límite de {max} correos por hora, {n} alerta no se ha enviado por separado:
 mail.summary.intro.other	Because of the limit of {max} mails per hour, {n} alerts were not sent individually:	Wegen der Begrenzung auf {max} Mails pro Stunde wurden {n} Alarme nicht einzeln gesendet:	En raison de la limite de {max} e-mails par heure, {n} alertes n'ont pas été envoyées séparément :	Debido al límite de {max} correos por hora, {n} alertas no se han enviado por separado:
 mail.summary.line	{time}  {name}  (rule: {rule})	{time}  {name}  (Regel: {rule})	{time}  {name}  (règle : {rule})	{time}  {name}  (regla: {rule})
+mail.week.subject	ADSBWatch weekly summary {period}	ADSBWatch Wochenübersicht {period}	ADSBWatch – résumé hebdomadaire {period}	ADSBWatch – resumen semanal {period}
+mail.week.period	Week: {period}	Woche: {period}	Semaine : {period}	Semana: {period}
+mail.week.link	Statistics page: {url}	Statistikseite: {url}	Page des statistiques : {url}	Página de estadísticas: {url}
 
 # System mails
 mail.offline.subject	ADS-B system: receiver offline	ADS-B System: Empfänger offline	Système ADS-B : récepteur hors ligne	Sistema ADS-B: receptor sin conexión
@@ -672,6 +705,7 @@ mail.test.body	This is a test mail from ADSBWatch.\n\nIf you can read it, sendin
 # Alert log: rule column for entries without an alert rule (old German values are translated too)
 alarms.rule.digest	Digest mail	Sammelmail	E-mail récapitulatif	Correo resumen
 alarms.rule.system	System	System	Système	Sistema
+alarms.rule.summary	Weekly summary	Wochenübersicht	Résumé hebdomadaire	Resumen semanal
 
 # Mission reasons (codes stored with each overflight, value after ":")
 mission.reason.piaware_mil	Receiver database: military	Empfänger-Datenbank: militärisch	Base du récepteur : militaire	Base de datos del receptor: militar
@@ -686,6 +720,7 @@ mission.reason.helicopter	helicopter	Hubschrauber	hélicoptère	helicóptero
 # Server errors: settings check
 err.cfg.language	Language: allowed are en, de, fr and es.	Sprache: erlaubt sind en, de, fr und es.	Langue : valeurs autorisées en, de, fr et es.	Idioma: se admiten en, de, fr y es.
 err.cfg.units	Units: allowed are metric, imperial and aviation.	Einheiten: erlaubt sind metric, imperial und aviation.	Unités : valeurs autorisées metric, imperial et aviation.	Unidades: se admiten metric, imperial y aviation.
+err.timezone	Time zone: unknown name.	Zeitzone: unbekannter Name.	Fuseau horaire : nom inconnu.	Zona horaria: nombre desconocido.
 err.cfg.label_name	Map labels: the name must be call, reg or hex.	Kartenbeschriftung: als Name sind call, reg und hex erlaubt.	Étiquettes de la carte : le nom doit être call, reg ou hex.	Etiquetas del mapa: el nombre debe ser call, reg o hex.
 err.cfg.label_extra	Map labels: the addition must be none, fl or type.	Kartenbeschriftung: als Zusatz sind none, fl und type erlaubt.	Étiquettes de la carte : le complément doit être none, fl ou type.	Etiquetas del mapa: el complemento debe ser none, fl o type.
 err.cfg.link	Link for {field}: {reason}.	Link für {field}: {reason}.	Lien pour {field} : {reason}.	Enlace de {field}: {reason}.
@@ -701,7 +736,7 @@ err.cfg.house_both	Location: latitude and longitude must both be given.	Standort
 err.cfg.house_lat	Location: latitude must be between -90 and 90.	Standort: Breite muss zwischen -90 und 90 liegen.	Emplacement : la latitude doit être comprise entre -90 et 90.	Ubicación: la latitud debe estar entre -90 y 90.
 err.cfg.house_lon	Location: longitude must be between -180 and 180.	Standort: Länge muss zwischen -180 und 180 liegen.	Emplacement : la longitude doit être comprise entre -180 et 180.	Ubicación: la longitud debe estar entre -180 y 180.
 err.cfg.house_elevation	Location elevation: please enter a value between -500 and 9000 m.	Standorthöhe: bitte einen Wert zwischen -500 und 9000 m angeben.	Altitude de l'emplacement : indiquez une valeur entre -500 et 9000 m.	Altitud de la ubicación: indicar un valor entre -500 y 9000 m.
-err.cfg.zone_radius	Storage zone: radius must be between 0.1 and 200 km.	Speicherzone: Radius muss zwischen 0,1 und 200 km liegen.	Zone d'enregistrement : le rayon doit être compris entre 0,1 et 200 km.	Zona de registro: el radio debe estar entre 0,1 y 200 km.
+err.cfg.zone_radius	Storage zone: radius must be between 0.1 and 600 km.	Speicherzone: Radius muss zwischen 0,1 und 600 km liegen.	Zone d'enregistrement : le rayon doit être compris entre 0,1 et 600 km.	Zona de registro: el radio debe estar entre 0,1 y 600 km.
 err.cfg.zone_height	Storage zone: “Altitude from” must be lower than “Altitude to”.	Speicherzone: „Flughöhe von“ muss kleiner als „Flughöhe bis“ sein.	Zone d'enregistrement : « Altitude de » doit être inférieure à « Altitude à ».	Zona de registro: «Altitud desde» debe ser menor que «Altitud hasta».
 err.cfg.web_port	Web port: allowed are 1024 to 65535.	Web-Port: erlaubt sind 1024 bis 65535.	Port web : de 1024 à 65535.	Puerto web: de 1024 a 65535.
 err.cfg.db_abs	Database: the path must start with / (full path to the file, e.g. /Volumes/Data/adsbwatch.db or /mnt/data/adsbwatch.db).	Datenbank: Der Pfad muss mit / beginnen (vollständiger Pfad zur Datei, z. B. /Volumes/Daten/adsbwatch.db bzw. /mnt/daten/adsbwatch.db).	Base de données : le chemin doit commencer par / (chemin complet du fichier, p. ex. /Volumes/Donnees/adsbwatch.db ou /mnt/donnees/adsbwatch.db).	Base de datos: la ruta debe empezar por / (ruta completa del archivo, p. ej. /Volumes/Datos/adsbwatch.db o /mnt/datos/adsbwatch.db).
@@ -714,11 +749,12 @@ err.rule.number	Alert rule {n}	Alarmregel {n}	Règle d'alerte {n}	Regla de alert
 err.rule.named	Alert rule “{name}”	Alarmregel „{name}“	Règle d'alerte « {name} »	Regla de alerta «{name}»
 err.rule.name_missing	{rule}: please enter a name.	{rule}: bitte einen Namen angeben.	{rule} : indiquez un nom.	{rule}: falta el nombre.
 err.rule.name_twice	{rule}: the name is used more than once.	{rule}: der Name kommt mehrfach vor.	{rule} : ce nom est utilisé plusieurs fois.	{rule}: el nombre aparece más de una vez.
-err.rule.radius	{rule}: radius must be between 0.1 and 400 km.	{rule}: Radius muss zwischen 0,1 und 400 km liegen.	{rule} : le rayon doit être compris entre 0,1 et 400 km.	{rule}: el radio debe estar entre 0,1 y 400 km.
+err.rule.radius	{rule}: radius must be between 0.1 and 600 km.	{rule}: Radius muss zwischen 0,1 und 600 km liegen.	{rule} : le rayon doit être compris entre 0,1 et 600 km.	{rule}: el radio debe estar entre 0,1 y 600 km.
 err.rule.height	{rule}: “Altitude from” must be lower than “Altitude to”.	{rule}: „Flughöhe von“ muss kleiner als „Flughöhe bis“ sein.	{rule} : « Altitude de » doit être inférieure à « Altitude à ».	{rule}: «Altitud desde» debe ser menor que «Altitud hasta».
 err.rule.category	{rule}: category must look like A7 (letter A–D, digit 0–7).	{rule}: Kategorie muss wie A7 aussehen (Buchstabe A–D, Ziffer 0–7).	{rule} : la catégorie doit avoir la forme A7 (lettre A–D, chiffre 0–7).	{rule}: la categoría debe tener la forma A7 (letra A–D, cifra 0–7).
 err.rule.hex	{rule}: “{hex}” is not a valid hex code (6 characters, 0–9 and a–f).	{rule}: „{hex}“ ist kein gültiger Hex-Code (6 Zeichen, 0–9 und a–f).	{rule} : « {hex} » n'est pas un code hex valide (6 caractères, 0–9 et a–f).	{rule}: «{hex}» no es un código hex válido (6 caracteres, 0–9 y a–f).
 err.rule.callsign	{rule}: the callsign pattern may have at most 8 characters.	{rule}: Rufzeichen-Muster darf höchstens 8 Zeichen haben.	{rule} : le motif d'indicatif ne doit pas dépasser 8 caractères.	{rule}: el patrón de indicativo admite como máximo 8 caracteres.
+err.rule.einsatz	{rule}: unknown value for the mission filter.	{rule}: unbekannter Wert beim Einsatz-Filter.	{rule} : valeur inconnue pour le filtre de mission.	{rule}: valor desconocido en el filtro de misión.
 err.rule.lockout	{rule}: lockout time must be between 0 and 1440 minutes.	{rule}: Sperrzeit muss zwischen 0 und 1440 Minuten liegen.	{rule} : le délai de blocage doit être compris entre 0 et 1440 minutes.	{rule}: el tiempo de bloqueo debe estar entre 0 y 1440 minutos.
 
 # Server errors: mail settings
@@ -729,6 +765,10 @@ err.mail.security	Mail: security must be none, starttls or tls.	Mail: Sicherheit
 err.mail.from	Mail: the sender is not a valid address.	Mail: Absender ist keine gültige Adresse.	E-mail : l'expéditeur n'est pas une adresse valide.	Correo: el remitente no es una dirección válida.
 err.mail.recipient	Mail: recipient “{address}” is not a valid address.	Mail: Empfänger „{address}“ ist keine gültige Adresse.	E-mail : le destinataire « {address} » n'est pas une adresse valide.	Correo: el destinatario «{address}» no es una dirección válida.
 err.mail.max_per_hour	Mail: allowed are 1 to 1000 mails per hour.	Mail: erlaubt sind 1 bis 1000 Mails pro Stunde.	E-mail : de 1 à 1000 e-mails par heure.	Correo: de 1 a 1000 correos por hora.
+err.auth.length	Settings password: {min} to {max} characters.	Einstellungs-Passwort: {min} bis {max} Zeichen.	Mot de passe des réglages : de {min} à {max} caractères.	Contraseña de los ajustes: de {min} a {max} caracteres.
+err.auth.locked	Settings are locked.	Die Einstellungen sind gesperrt.	Les réglages sont verrouillés.	Los ajustes están bloqueados.
+err.auth.wait	Too many attempts. Please wait 30 seconds.	Zu viele Versuche. Bitte 30 Sekunden warten.	Trop de tentatives. Veuillez patienter 30 secondes.	Demasiados intentos. Espere 30 segundos.
+err.auth.wrong	Wrong password.	Falsches Passwort.	Mot de passe incorrect.	Contraseña incorrecta.
 err.mail.password	Mail: the password may have at most 200 characters and no line breaks.	Mail: Das Passwort darf höchstens 200 Zeichen und keine Zeilenumbrüche enthalten.	E-mail : le mot de passe ne doit pas dépasser 200 caractères ni contenir de saut de ligne.	Correo: la contraseña admite como máximo 200 caracteres y ningún salto de línea.
 err.mail.no_sender	no sender entered	kein Absender eingetragen	aucun expéditeur indiqué	no se ha indicado ningún remitente
 err.mailtest.no_recipient	Please enter at least one recipient and save.	Bitte mindestens einen Empfänger eintragen und speichern.	Indiquez au moins un destinataire et enregistrez.	Hay que indicar al menos un destinatario y guardar.
@@ -816,6 +856,7 @@ event.mission_reevaluated	Mission re-evaluated for {n} overflights ({changed} ch
 event.alarmlog_imported	Old alert log imported: {n} entries	Altes Alarmprotokoll übernommen: {n} Einträge	Ancien journal des alertes importé : {n} entrées	Registro de alertas antiguo importado: {n} entradas
 event.autobackup_done	Automatic backup: {name} ({mb} MB)	Automatische Sicherung: {name} ({mb} MB)	Sauvegarde automatique : {name} ({mb} Mo)	Copia de seguridad automática: {name} ({mb} MB)
 event.autobackup_failed	Automatic backup failed: {error}	Automatische Sicherung fehlgeschlagen: {error}	Échec de la sauvegarde automatique : {error}	Ha fallado la copia de seguridad automática: {error}
+event.settings_password_reset	Settings password removed by the reset file	Einstellungs-Passwort durch die Rücksetz-Datei entfernt	Mot de passe des réglages supprimé par le fichier de réinitialisation	Contraseña de los ajustes eliminada mediante el archivo de restablecimiento
 event.db_replaced	Overflight database replaced (cleared or restored)	Überflug-Datenbank ersetzt (geleert oder zurückgespielt)	Base de données des survols remplacée (vidée ou restaurée)	Base de datos de sobrevuelos sustituida (vaciada o restaurada)
 event.archive_started	New database started, the previous one is being archived: {name}	Neue Datenbank begonnen, bisherige wird archiviert: {name}	Nouvelle base de données commencée, la précédente est en cours d'archivage : {name}	Nueva base de datos iniciada, la anterior se está archivando: {name}
 event.archive_failed	Archiving failed, {name} is kept: {error}	Archivieren fehlgeschlagen, {name} bleibt erhalten: {error}	Échec de l'archivage, {name} est conservé : {error}	Error al archivar, se conserva {name}: {error}

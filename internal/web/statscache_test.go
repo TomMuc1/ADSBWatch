@@ -198,7 +198,7 @@ func TestStatsCacheOldDatabaseNotKept(t *testing.T) {
 func TestStatsCacheClearDuringComputationAndPanic(t *testing.T) {
 	var c statsCache
 	now := time.Unix(1000, 0)
-	key := statsKey{"30d", "metric"}
+	key := statsKey{"30d", "metric", "UTC"}
 	release := make(chan struct{})
 	n := 0
 	value := func(passes int, wait bool) func() (store.Stats, bool, error) {
@@ -219,9 +219,9 @@ func TestStatsCacheClearDuringComputationAndPanic(t *testing.T) {
 	if got := c.get("p", key, now, value(3, false)); old == fresh || got != fresh || got.reply.Total.Passes != 2 {
 		t.Errorf("the cleared computation came back: %+v", got.reply.Total)
 	}
-	boom := c.get("p", statsKey{"7d", "metric"}, now, func() (store.Stats, bool, error) { panic("boom") })
+	boom := c.get("p", statsKey{"7d", "metric", "UTC"}, now, func() (store.Stats, bool, error) { panic("boom") })
 	<-boom.done
-	again := c.get("p", statsKey{"7d", "metric"}, now, value(4, false))
+	again := c.get("p", statsKey{"7d", "metric", "UTC"}, now, value(4, false))
 	<-again.done
 	if boom.err == nil || again == boom || again.err != nil {
 		t.Errorf("panic: %v %v", boom.err, again.err)

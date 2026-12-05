@@ -204,7 +204,7 @@ chmod 0644 "$DROPIN"
 # No settings yet: start file with the database in the data folder. An existing
 # config.json (also a backup copied in by hand) stays unchanged.
 if [ ! -f "$NEWCFG" ]; then
-  printf '{"language":"en","database":{"path":"%s/adsbwatch.db"}}\n' "$DATADIR" > "$NEWCFG"
+  printf '{"language":"en","timezone":"","database":{"path":"%s/adsbwatch.db"}}\n' "$DATADIR" > "$NEWCFG"
   db_note="New: the database is $DATADIR/adsbwatch.db."
 else
   db_note="The database path is unchanged (see Settings -> Databases)."

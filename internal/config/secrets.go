@@ -14,10 +14,18 @@ import (
 const SecretsFileName = "secrets.json"
 
 // fileData is the on-disk format of config.json: all settings plus the mail
-// password. Config itself has no password field, so the API can never leak it.
+// password and the settings lock (lock.go). Config itself has no such fields, so the API
+// can never leak them.
 type fileData struct {
 	Config
-	MailPassword string `json:"mail_password,omitempty"`
+	MailPassword     string `json:"mail_password,omitempty"`
+	SettingsPassword string `json:"settings_password,omitempty"`
+	SettingsSecret   string `json:"settings_secret,omitempty"`
+}
+
+// data is what config.json holds for c. Callers hold s.mu (or own s exclusively).
+func (s *Store) data(c Config) fileData {
+	return fileData{Config: c, MailPassword: s.pw, SettingsPassword: s.lockHash, SettingsSecret: s.lockSecret}
 }
 
 type secrets struct {
@@ -38,7 +46,9 @@ func (s *Store) MailPasswordSet() bool { return s.MailPassword() != "" }
 func (s *Store) SetMailPassword(p string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := writeAtomic(s.path, fileData{Config: s.cur, MailPassword: p}); err != nil {
+	fd := s.data(s.cur)
+	fd.MailPassword = p
+	if err := writeAtomic(s.path, fd); err != nil {
 		return err
 	}
 	s.pw = p
@@ -72,7 +82,7 @@ func (s *Store) migrateSecrets() error {
 	if s.pw == "" {
 		s.pw = sec.MailPassword
 	}
-	if err := writeAtomic(s.path, fileData{Config: s.cur, MailPassword: s.pw}); err != nil {
+	if err := writeAtomic(s.path, s.data(s.cur)); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(dir, SecretsFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
