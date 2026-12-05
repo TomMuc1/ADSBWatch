@@ -4,19 +4,28 @@ import (
 	"net/http"
 	"net/url"
 
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/units"
 )
 
-// i18nAPI serves GET /api/i18n[?lang=xx&units=yy]: all texts of one language and
-// the unit system. Without a valid parameter the configured value is used.
+// i18nAPI serves GET /api/i18n[?lang=xx&units=yy]: all texts of one language, the
+// unit system and the display settings. Without a valid parameter the configured value is used.
 func (s *Server) i18nAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
 	lang := s.lang(r)
-	writeJSON(w, map[string]interface{}{"lang": lang, "locale": i18n.Locale(lang), "texts": i18n.Table(lang), "units": s.units(r)})
+	writeJSON(w, map[string]interface{}{"lang": lang, "locale": i18n.Locale(lang), "texts": i18n.Table(lang), "units": s.units(r), "display": s.display()})
+}
+
+// display returns the configured display settings.
+func (s *Server) display() config.Display {
+	if s.Config != nil {
+		return s.Config.Get().Display
+	}
+	return config.DefaultDisplay()
 }
 
 // units returns the unit system for a page: ?units= of the request, else the configured one.

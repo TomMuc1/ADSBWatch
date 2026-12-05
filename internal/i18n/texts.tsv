@@ -117,9 +117,7 @@ list.col.category	Category	Kategorie	Catégorie	Categoría
 list.col.mission	Mission	Einsatz	Mission	Misión
 
 # Main page: details of the selected aircraft
-ext.planespotters	Photos and data on planespotters.net	Fotos und Daten auf planespotters.net	Photos et données sur planespotters.net	Fotos y datos en planespotters.net
-ext.flightaware	Flight on FlightAware	Flug auf FlightAware	Vol sur FlightAware	Vuelo en FlightAware
-ext.adsbx	Live on ADS-B Exchange	Live auf ADS-B Exchange	En direct sur ADS-B Exchange	En directo en ADS-B Exchange
+ext.open	Open on {host}	Öffnen auf {host}	Ouvrir sur {host}	Abrir en {host}
 map.info.registration	Registration	Kennzeichen	Immatriculation	Matrícula
 map.info.type	Type	Typ	Type	Tipo
 map.info.country	Country	Land	Pays	País
@@ -281,6 +279,20 @@ settings.dbs.clear_aircraft	Delete all stored aircraft? They are added again whe
 settings.dbs.clear_list_title	Clear aircraft list	Flugzeugliste leeren	Vider la liste d'aéronefs	Vaciar la lista de aeronaves
 settings.dbs.clear_list	Remove the aircraft list? Data it filled in is removed; the address stays.	Die Flugzeugliste entfernen? Von ihr ergänzte Angaben werden gelöscht; die Adresse bleibt.	Supprimer la liste d'aéronefs ? Les données qu'elle a complétées sont supprimées ; l'adresse reste.	¿Quitar la lista de aeronaves? Se borran los datos que completó; la dirección se conserva.
 settings.reflist.intro	An aircraft list fills in data the receiver does not send, such as the registration.	Eine Flugzeugliste ergänzt Angaben, die der Empfänger nicht liefert, zum Beispiel das Kennzeichen.	Une liste d'aéronefs complète les données que le récepteur n'envoie pas, par exemple l'immatriculation.	Una lista de aeronaves completa los datos que el receptor no envía, por ejemplo la matrícula.
+settings.display	Display	Anzeige	Affichage	Visualización
+settings.display.labels	Map labels	Kartenbeschriftung	Étiquettes de la carte	Etiquetas del mapa
+settings.display.links	External links	Externe Links	Liens externes	Enlaces externos
+settings.display.link_default	Default	Standard	Par défaut	Predeterminado
+settings.display.links_hint	Placeholders: {call} callsign, {reg} registration, {hex} hex code in lower case, {HEX} in upper case. Empty = no link.	Platzhalter: {call} Rufzeichen, {reg} Kennzeichen, {hex} Hex-Code klein, {HEX} groß. Leer = kein Link.	Paramètres : {call} indicatif, {reg} immatriculation, {hex} code hex en minuscules, {HEX} en majuscules. Vide = pas de lien.	Marcadores: {call} indicativo, {reg} matrícula, {hex} código hex en minúsculas, {HEX} en mayúsculas. Vacío = sin enlace.
+settings.display.name	Name	Name	Nom	Nombre
+settings.display.name.call	Callsign	Rufzeichen	Indicatif	Indicativo
+settings.display.name.reg	Registration	Kennzeichen	Immatriculation	Matrícula
+settings.display.name.hex	Hex code	Hex-Code	Code hex	Código hex
+settings.display.also	Also show	Zusätzlich anzeigen	Afficher aussi	Mostrar también
+settings.display.extra.none	None	Nichts	Rien	Nada
+settings.display.extra.fl	Flight level	Flugfläche	Niveau de vol	Nivel de vuelo
+settings.display.extra.type	Type	Typ	Type	Tipo
+settings.display.fallback	If the chosen name is missing, the label shows the callsign, then the registration, then the hex code.	Fehlt der gewählte Name, zeigt die Beschriftung das Rufzeichen, sonst das Kennzeichen, sonst den Hex-Code.	Si le nom choisi manque, l'étiquette affiche l'indicatif, sinon l'immatriculation, sinon le code hex.	Si falta el nombre elegido, la etiqueta muestra el indicativo, si no la matrícula y si no el código hex.
 settings.web	Web interface	Weboberfläche	Interface web	Interfaz web
 settings.web.port	Port	Port	Port	Puerto
 settings.web.reach	Port under which this web interface is reached in your home network. It is not reachable from the internet.	Port, unter dem diese Weboberfläche in deinem Heimnetz erreichbar ist. Aus dem Internet ist sie nicht erreichbar.	Port sous lequel cette interface web est accessible sur votre réseau domestique. Elle n'est pas accessible depuis Internet.	Puerto en el que se accede a esta interfaz web en tu red doméstica. No es accesible desde Internet.
@@ -674,6 +686,14 @@ mission.reason.helicopter	helicopter	Hubschrauber	hélicoptère	helicóptero
 # Server errors: settings check
 err.cfg.language	Language: allowed are en, de, fr and es.	Sprache: erlaubt sind en, de, fr und es.	Langue : valeurs autorisées en, de, fr et es.	Idioma: se admiten en, de, fr y es.
 err.cfg.units	Units: allowed are metric, imperial and aviation.	Einheiten: erlaubt sind metric, imperial und aviation.	Unités : valeurs autorisées metric, imperial et aviation.	Unidades: se admiten metric, imperial y aviation.
+err.cfg.label_name	Map labels: the name must be call, reg or hex.	Kartenbeschriftung: als Name sind call, reg und hex erlaubt.	Étiquettes de la carte : le nom doit être call, reg ou hex.	Etiquetas del mapa: el nombre debe ser call, reg o hex.
+err.cfg.label_extra	Map labels: the addition must be none, fl or type.	Kartenbeschriftung: als Zusatz sind none, fl und type erlaubt.	Étiquettes de la carte : le complément doit être none, fl ou type.	Etiquetas del mapa: el complemento debe ser none, fl o type.
+err.cfg.link	Link for {field}: {reason}.	Link für {field}: {reason}.	Lien pour {field} : {reason}.	Enlace de {field}: {reason}.
+err.cfg.link.scheme	only http:// or https:// addresses are allowed	nur Adressen mit http:// oder https:// sind erlaubt	seules les adresses http:// ou https:// sont autorisées	solo se admiten direcciones http:// o https://
+err.cfg.link.host	the address needs a host name and must not contain a user name	die Adresse braucht einen Rechnernamen und darf keinen Benutzernamen enthalten	l'adresse doit contenir un nom d'hôte et aucun nom d'utilisateur	la dirección necesita un nombre de servidor y no puede llevar nombre de usuario
+err.cfg.link.placeholder	unknown placeholder, allowed are {call}, {reg}, {hex} and {HEX}	unbekannter Platzhalter, erlaubt sind {call}, {reg}, {hex} und {HEX}	paramètre inconnu, sont autorisés {call}, {reg}, {hex} et {HEX}	marcador desconocido, se admiten {call}, {reg}, {hex} y {HEX}
+err.cfg.link.long	the address is too long (at most 500 characters)	die Adresse ist zu lang (höchstens 500 Zeichen)	l'adresse est trop longue (500 caractères au plus)	la dirección es demasiado larga (500 caracteres como máximo)
+err.cfg.link.chars	the address must not contain spaces or control characters	die Adresse darf keine Leerzeichen oder Steuerzeichen enthalten	l'adresse ne doit contenir ni espaces ni caractères de contrôle	la dirección no puede contener espacios ni caracteres de control
 err.cfg.receiver_url	Receiver URL: please enter an address like http://192.168.1.10:8080/data/aircraft.json or http://192.168.1.10/tar1090/data/aircraft.json.	Empfänger-URL: bitte eine Adresse wie http://192.168.1.10:8080/data/aircraft.json oder http://192.168.1.10/tar1090/data/aircraft.json angeben.	URL du récepteur : indiquez une adresse comme http://192.168.1.10:8080/data/aircraft.json ou http://192.168.1.10/tar1090/data/aircraft.json.	URL del receptor: indicar una dirección como http://192.168.1.10:8080/data/aircraft.json o http://192.168.1.10/tar1090/data/aircraft.json.
 err.cfg.interval	Polling interval: allowed are 0.2 to 60 seconds.	Abfrageintervall: erlaubt sind 0,2 bis 60 Sekunden.	Intervalle d'interrogation : de 0,2 à 60 secondes.	Intervalo de consulta: de 0,2 a 60 segundos.
 err.cfg.offline	“Receiver offline after”: allowed are 1 to 1440 minutes.	„Empfänger offline nach“: erlaubt sind 1 bis 1440 Minuten.	« Récepteur hors ligne après » : de 1 à 1440 minutes.	«Receptor sin conexión tras»: de 1 a 1440 minutos.

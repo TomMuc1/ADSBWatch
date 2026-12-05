@@ -36,6 +36,8 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   receiver does not send, such as the registration.
 - **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
   heuristic and deliberately generous, so expect some false hits.
+- **Configurable display:** what the labels on the map show and which websites callsigns, registrations and hex codes
+  link to.
 - **Four languages** (English, German, French, Spanish) and **metric, imperial or aviation units**.
 - **One static binary**, no database server, no cloud account. Easy on SD cards: the Raspberry Pi version writes to disk
   once an hour.

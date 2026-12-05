@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"adsbwatch/internal/i18n"
 )
 
 func fp(v float64) *float64 { return &v }
@@ -429,5 +431,125 @@ func TestUnits(t *testing.T) {
 		if got := s.Get().Units; got != want {
 			t.Errorf("%s: %q, want %q", file, got, want)
 		}
+	}
+}
+
+func TestDisplayDefaultsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, FileName), `{"language":"en"}`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Display; got != DefaultDisplay() {
+		t.Errorf("old file: %+v", got)
+	}
+	writeFile(t, filepath.Join(dir, FileName), `{"display":{"labels":{"extra":"type"}}}`)
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Display.Labels; got != (Labels{Name: LabelCall, Extra: ExtraType}) {
+		t.Errorf("partial: %+v", got)
+	}
+	// the check boxes of an earlier test package are ignored
+	writeFile(t, filepath.Join(dir, FileName), `{"display":{"labels":{"altitude":false,"type":true}}}`)
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Display.Labels; got != DefaultDisplay().Labels {
+		t.Errorf("old fields: %+v", got)
+	}
+	c := s.Get()
+	c.Display.Labels.Extra = "xyz"
+	if err := s.Update(c); err == nil || !strings.Contains(err.Error(), "Map labels") {
+		t.Errorf("invalid extra: %v", err)
+	}
+	c.Display.Labels.Extra = ExtraNone
+	c.Display.Labels.Name = "xyz"
+	if err := s.Update(c); err == nil || !strings.Contains(err.Error(), "Map labels") {
+		t.Errorf("invalid name: %v", err)
+	}
+}
+
+// A backup made before the display settings existed restores their defaults.
+func TestImportWithoutDisplay(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.Get()
+	c.Display.Labels = Labels{Name: LabelHex, Extra: ExtraType}
+	if err := s.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	apply, err := s.PrepareImport([]byte(`{"language":"en"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Display; got != DefaultDisplay() {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestLinkValidation(t *testing.T) {
+	d := DefaultDisplay().Links
+	for _, ok := range []string{"", d.Call, d.Reg, d.Hex, "HTTPS://example.com/{hex}",
+		"http://192.168.1.10:8080/?r={reg}&c={call}&h={HEX}"} {
+		if r := linkProblem(ok); r != "" {
+			t.Errorf("%q rejected: %s", ok, r)
+		}
+	}
+	for bad, want := range map[string]string{
+		"javascript:alert(1)":                             "scheme",
+		"data:text/html,x":                                "scheme",
+		"ftp://x/{hex}":                                   "scheme",
+		"//example.com/{hex}":                             "scheme",
+		"https:///{hex}":                                  "host",
+		"https://:80/{hex}":                               "host",
+		"https://user@example.com/{hex}":                  "host",
+		"https://example.com/{foo}":                       "placeholder",
+		"https://example.com/{hex":                        "placeholder",
+		"https://example.com/}":                           "placeholder",
+		"https://example.com/" + strings.Repeat("a", 500): "long",
+		"https://example.com/a b":                         "chars",
+		"https://example.com/\n":                          "chars",
+	} {
+		if got := linkProblem(bad); got != want {
+			t.Errorf("%q: %q, want %q", bad, got, want)
+		}
+	}
+}
+
+// The message names the field and the reason, in the user's language; the
+// placeholders listed in the text stay as they are.
+func TestLinkMessage(t *testing.T) {
+	c := Default()
+	c.Display.Links.Reg = "https://example.com/{foo}"
+	p := c.Validate()
+	if len(p) != 1 {
+		t.Fatalf("%v", p)
+	}
+	if got, want := p[0].Error(), "Link for Registration: unknown placeholder, allowed are {call}, {reg}, {hex} and {HEX}."; got != want {
+		t.Errorf("en: %q", got)
+	}
+	if got := i18n.Msg("de", p[0]); !strings.HasPrefix(got, "Link für Kennzeichen: unbekannter Platzhalter") {
+		t.Errorf("de: %q", got)
+	}
+}
+
+// A backup with a script link is rejected as a whole.
+func TestImportRejectsScriptLink(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PrepareImport([]byte(`{"language":"de","display":{"links":{"call":"javascript:alert(1)"}}}`)); err == nil {
+		t.Fatal("accepted")
+	}
+	if got := s.Get(); got.Display != DefaultDisplay() || got.Language != Default().Language {
+		t.Errorf("changed: %+v", got.Display)
 	}
 }

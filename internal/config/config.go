@@ -75,6 +75,7 @@ type Config struct {
 	Alarm    Alarm    `json:"alarm"`
 	Mail     Mail     `json:"mail"`
 	Reflist  Reflist  `json:"reflist"`
+	Display  Display  `json:"display"`
 }
 
 // Default returns the built-in defaults.
@@ -88,6 +89,7 @@ func Default() Config {
 		Web:      Web{Port: 8090},
 		Database: Database{RetentionMonths: 0},
 		Reflist:  Reflist{URL: DefaultReflistURL},
+		Display:  DefaultDisplay(),
 		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
 		Mail:     Mail{Send: true, Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
 	}
@@ -154,6 +156,7 @@ func (c Config) Validate() []error {
 	}
 	c.Alarm.validate(add)
 	c.Mail.validate(add)
+	c.Display.validate(add)
 	return e
 }
 

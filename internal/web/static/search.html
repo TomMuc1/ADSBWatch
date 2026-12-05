@@ -118,9 +118,10 @@ function load() {
     d.passes.forEach(function(p) {
       var tr = document.createElement("tr");
       cell(tr, I18N.dateTime(p.first_ts));
-      cell(tr, ExtLink.call(p.callsign));
+      var ids = { call:p.callsign, reg:p.registration, hex:p.hex };
+      cell(tr, ExtLink.call(ids));
       cell(tr, p.hex.toUpperCase());
-      cell(tr, ExtLink.reg(p.hex, p.registration));
+      cell(tr, ExtLink.reg(ids));
       cell(tr, p.type_code || "–");
       var en = einsatzNode(p.einsatz, p.einsatz_grund);
       if (en) { var etd = document.createElement("td"); etd.appendChild(en); tr.appendChild(etd); } else cell(tr, "–");

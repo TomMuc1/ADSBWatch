@@ -192,3 +192,47 @@ func TestErrorLanguage(t *testing.T) {
 		t.Errorf("events: %s", b)
 	}
 }
+
+func TestConfigPutDisplay(t *testing.T) {
+	s := cfgServer(t)
+	i18nDisplay := func() config.Display {
+		w := get(s.Handler(), "/api/i18n", "127.0.0.1:1")
+		var got struct {
+			Display config.Display `json:"display"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return got.Display
+	}
+	if got := i18nDisplay(); got != config.DefaultDisplay() {
+		t.Errorf("default: %+v", got)
+	}
+	if w := put(s, `{"display":{"labels":{"extra":"type"}}}`, "application/json"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	want := config.DefaultDisplay()
+	want.Labels.Extra = config.ExtraType
+	if got := s.Config.Get().Display; got != want {
+		t.Errorf("stored: %+v", got)
+	}
+	if got := i18nDisplay(); got != want {
+		t.Errorf("i18n: %+v", got)
+	}
+	if w := put(s, `{"display":{"labels":{"name":"xyz"}}}`, "application/json"); w.Code != 422 {
+		t.Errorf("invalid name: %d %s", w.Code, w.Body)
+	}
+	if w := put(s, `{"display":{"links":{"call":""}}}`, "application/json"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	want.Links.Call = ""
+	if got := s.Config.Get().Display; got != want {
+		t.Errorf("empty link: %+v", got)
+	}
+	if w := put(s, `{"display":{"links":{"hex":"javascript:alert(1)"}}}`, "application/json"); w.Code != 422 {
+		t.Errorf("script link: %d %s", w.Code, w.Body)
+	}
+	if got := s.Config.Get().Display; got != want {
+		t.Errorf("changed by invalid link: %+v", got)
+	}
+}

@@ -96,8 +96,9 @@ function render() {
     cell(tr, I18N.dateTime(Date.parse(e.time)));
     cell(tr, I18N.alarmRule(e.rule));
     // The hex code only stands in when neither is known; system entries have no aircraft.
-    cell(tr, !e.callsign && !e.registration && e.hex ? ExtLink.hex(e.hex) : ExtLink.call(e.callsign));
-    cell(tr, ExtLink.reg(e.hex, e.registration));
+    var ids = { call:e.callsign, reg:e.registration, hex:e.hex };
+    cell(tr, !e.callsign && !e.registration && e.hex ? ExtLink.hex(ids) : ExtLink.call(ids));
+    cell(tr, ExtLink.reg(ids));
     var mc = document.createElement("td"), mn = einsatzNode(e.einsatz, e.einsatz_grund);
     if (mn) mc.appendChild(mn); else mc.textContent = "–";
     tr.appendChild(mc);

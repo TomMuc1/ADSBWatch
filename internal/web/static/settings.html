@@ -12,6 +12,7 @@
 <script src="i18n.js"></script>
 <script src="backuphint.js"></script>
 <script src="units.js"></script>
+<script src="extlinks.js"></script>
 <script src="theme.js"></script>
 <style>
   main { max-width:680px; margin:0 auto; padding:14px; }
@@ -139,6 +140,28 @@
     <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
     <input type="file" id="rlfile" disabled>
     <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration.</small>
+  </div>
+</div></fieldset>
+<fieldset class="panel"><div class="ph" data-i18n="settings.display">Display</div><div class="pb">
+  <div class="rule">
+    <div class="hd"><span data-i18n="settings.display.labels">Map labels</span></div>
+    <label for="display.labels.name" data-i18n="settings.display.name">Name</label>
+    <select id="display.labels.name" data-t="str" style="max-width:220px"><option value="call" data-i18n="settings.display.name.call">Callsign</option><option value="reg" data-i18n="settings.display.name.reg">Registration</option><option value="hex" data-i18n="settings.display.name.hex">Hex code</option></select>
+    <label data-i18n="settings.display.also">Also show</label>
+    <div class="chk"><input type="radio" name="display.labels.extra" id="display.labels.extra.none" value="none"><label for="display.labels.extra.none" style="margin:0" data-i18n="settings.display.extra.none">None</label></div>
+    <div class="chk"><input type="radio" name="display.labels.extra" id="display.labels.extra.fl" value="fl"><label for="display.labels.extra.fl" style="margin:0" data-i18n="settings.display.extra.fl">Flight level</label></div>
+    <div class="chk"><input type="radio" name="display.labels.extra" id="display.labels.extra.type" value="type"><label for="display.labels.extra.type" style="margin:0" data-i18n="settings.display.extra.type">Type</label></div>
+    <small data-i18n="settings.display.fallback">If the chosen name is missing, the label shows the callsign, then the registration, then the hex code.</small>
+  </div>
+  <div class="rule">
+    <div class="hd"><span data-i18n="settings.display.links">External links</span></div>
+    <label for="display.links.call" data-i18n="settings.display.name.call">Callsign</label>
+    <div class="inl"><input id="display.links.call" data-t="str" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off"><button type="button" id="linkdefault.call" data-link="call" data-i18n="settings.display.link_default">Default</button></div>
+    <label for="display.links.reg" data-i18n="settings.display.name.reg">Registration</label>
+    <div class="inl"><input id="display.links.reg" data-t="str" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off"><button type="button" id="linkdefault.reg" data-link="reg" data-i18n="settings.display.link_default">Default</button></div>
+    <label for="display.links.hex" data-i18n="settings.display.name.hex">Hex code</label>
+    <div class="inl"><input id="display.links.hex" data-t="str" inputmode="url" spellcheck="false" autocapitalize="off" autocomplete="off"><button type="button" id="linkdefault.hex" data-link="hex" data-i18n="settings.display.link_default">Default</button></div>
+    <small data-i18n="settings.display.links_hint">Placeholders: {call} callsign, {reg} registration, {hex} hex code in lower case, {HEX} in upper case. Empty = no link.</small>
   </div>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.web">Web interface</div><div class="pb">
@@ -415,6 +438,7 @@ function load() {
     renderRules(c.alarm && c.alarm.rules);
     $("alarm.system_alarms").checked = !!(c.alarm && c.alarm.system_alarms);
     $("mail.send").checked = !!(c.mail && c.mail.send);
+    $("display.labels.extra." + c.display.labels.extra).checked = true;
     baseline = formState(); updateDirty();
     return c;
   }).catch(function() { msg("bad", t("settings.load_failed")); });
@@ -488,6 +512,10 @@ function applyPreset(fill) {
   $("mail.server").readOnly = $("mail.port").readOnly = !custom;
   $("mail.security").disabled = !custom;
 }
+// "Default" puts the built-in link template back into its field; "Save" applies it.
+Array.prototype.forEach.call(document.querySelectorAll("button[data-link]"), function(b) {
+  b.onclick = function() { $("display.links." + b.dataset.link).value = ExtLink.DEFAULTS[b.dataset.link]; updateDirty(); };
+});
 $("mail.preset").onchange = function() { applyPreset(true); };
 // Parse the form; returns {cfg, errors}. Accepts decimal commas.
 function collect() {
@@ -508,6 +536,7 @@ function collect() {
   });
   cfg.alarm = { rules: collectRules(errors), system_alarms: $("alarm.system_alarms").checked };
   setPath(cfg, "mail.send", $("mail.send").checked);
+  setPath(cfg, "display.labels.extra", document.querySelector('input[name="display.labels.extra"]:checked').value);
   return { cfg: cfg, errors: errors };
 }
 // Saves the form; resolves true on success, false after showing the error.

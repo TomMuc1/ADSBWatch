@@ -166,7 +166,7 @@
 <li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
 <li><span class="n">2</span><div><a class="t" href="#maintain">Update, uninstall, backup</a></div></li>
 <li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-reception">Reception</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
-<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-web-interface">Web interface</a></li></ol></div></li>
+<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-display">Display</a></li><li><a href="#settings-web-interface">Web interface</a></li></ol></div></li>
 </ol>
 </nav>
 
@@ -243,7 +243,7 @@ simulated data.</p>
 <ol class="legend">
 <li><span class="num">1</span><span>Zoom, <b>Centre</b>, <b>Zone</b> (zoom to the storage zone), <b>Location</b> (set your
 location: click it, then the map, and confirm), light or dark map, <b>Labels</b> (off; one = the selected aircraft;
-all), distance <b>Rings</b>. Move the mouse over <b>Zone</b> or <b>Location</b> to see the full name.</span></li>
+all; what they show is set under <a href="#settings-display">Display</a>), distance <b>Rings</b>. Move the mouse over <b>Zone</b> or <b>Location</b> to see the full name.</span></li>
 <li><span class="num">2</span><span>Your location (red crosshair) and the storage zone (blue).</span></li>
 <li><span class="num">3</span><span>The zone of an alert rule (red).</span></li>
 <li><span class="num">4</span><span>The selected aircraft with its track since first reception (up to 4 hours), coloured
@@ -257,8 +257,9 @@ dot: green = OK, red = problem; the database has a grey dot if there is none.</s
 <b>Reg.</b> and <b>Alt.</b> stand for registration and altitude (the full name appears when you move the mouse over
 them). <b>Columns</b> chooses and orders them, <b>Filter</b> limits to the storage zone or one alert rule, radius and
 altitude, <b>?</b> explains the colours. Orange background = inside an alert zone. Here and on the other pages a click
-on a registration opens planespotters.net, on a callsign FlightAware (on a hex code shown instead of both, ADS-B
-Exchange), in a new tab; nothing is sent there before the click.</span></li>
+on a registration, a callsign or a hex code shown instead of both opens a website in a new tab (by default
+planespotters.net, FlightAware and ADS-B Exchange; see <a href="#settings-display">Display</a>); nothing is sent there
+before the click.</span></li>
 <li><span class="num">9</span><span>Shows or hides the list; drag the divider to change its width. These choices are
 remembered in each browser.</span></li>
 </ol>
@@ -543,6 +544,38 @@ F00201,XX-CAA,Demo Air Force,Airbus A400M Atlas,A400,yes,no</pre>
 <tr><td>Only http and https; could not be downloaded; download stopped; too many redirects</td><td>Check the address and the Pi's internet connection.</td></tr>
 <tr><td>Not enough free space</td><td>Free at least 1 GB.</td></tr>
 </tbody></table>
+
+<section class="keep">
+<h3 id="settings-display">Display</h3>
+<div class="side">
+<div>
+<p>What the labels of the aircraft on the live map show, and with a mouse also their tooltips. Whether labels appear at all is chosen
+with the <b>Labels</b> button on the map. If the chosen name is missing, the label shows the callsign, then the
+registration, then the hex code. With PiAware and no <a href="#settings-aircraft-list">aircraft list</a> the
+registration is often missing, so the callsign appears instead. With <b>Labels: all</b> and much traffic the map gets crowded.</p>
+</div>
+<figure><img src="manual/settings-display.png" alt="Display box on the Settings page"><figcaption>The Display box with the built-in values</figcaption></figure>
+</div>
+<table class="fields"><tbody>
+<tr data-field="display.labels.name"><td>Name</td><td>Callsign, registration or hex code. <span class="def">Default: Callsign</span></td></tr>
+<tr data-field="display.labels.extra.none display.labels.extra.fl display.labels.extra.type"><td>Also show</td><td>One addition behind the name: <b>None</b>, the <b>Flight level</b> (for example FL350, whatever the units; “ground” for aircraft on the ground) or the <b>Type</b> code, if known. <span class="def">Default: Flight level</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
+<h4>External links</h4>
+<p>Where a click on a callsign, a registration or a hex code leads, on all pages. Each field is an address starting
+with <code>http://</code> or <code>https://</code> with placeholders: <code>{call}</code> callsign, <code>{reg}</code>
+registration, <code>{hex}</code> hex code in lower case, <code>{HEX}</code> in upper case. For example
+<code>https://www.flightradar24.com/data/flights/{call}</code>. If a value used in the address is missing, the text is
+shown without a link. An empty field means no link. Nothing is sent to these sites before the click.</p>
+<table class="fields"><tbody>
+<tr data-field="display.links.call"><td>Callsign</td><td>Link behind a callsign. <span class="def">Default: FlightAware</span></td></tr>
+<tr data-field="display.links.reg"><td>Registration</td><td>Link behind a registration. <span class="def">Default: planespotters.net</span></td></tr>
+<tr data-field="display.links.hex"><td>Hex code</td><td>Link behind a hex code shown instead of callsign and registration. <span class="def">Default: ADS-B Exchange</span></td></tr>
+<tr data-field="linkdefault.call linkdefault.reg linkdefault.hex"><td>Default</td><td>Puts the built-in address back into the field; <b>Save</b> applies it.</td></tr>
+</tbody></table>
+</section>
 
 <section class="keep">
 <h3 id="settings-web-interface">Web interface</h3>

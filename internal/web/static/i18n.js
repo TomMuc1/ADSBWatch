@@ -111,11 +111,12 @@
   });
   var loaded = fetch(url("/api/i18n"))
     .then(function(r) { if (!r.ok) throw new Error("i18n " + r.status); return r.json(); })
-    .then(function(j) { texts = j.texts; lang = I18N.lang = j.lang; I18N.locale = j.locale; root.lang = j.lang; I18N.units = j.units; })
+    .then(function(j) { texts = j.texts; lang = I18N.lang = j.lang; I18N.locale = j.locale; root.lang = j.lang; I18N.units = j.units; if (j.display) I18N.display = j.display; })
     .catch(function(e) { console.error(e); });
 
   window.I18N = {
     lang: lang, locale: "en-GB", units: "metric",
+    display: { labels: { name: "call", extra: "fl" } }, // replaced by the configured settings
     t: t, tn: tn, num: num, short: short, dateTime: dateTime, time: time, hourMinute: hourMinute, date: date, apply: apply, url: url, alarmStatus: alarmStatus, alarmRule: alarmRule
   };
   window.t = t;

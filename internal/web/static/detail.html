@@ -109,7 +109,7 @@ function show(id, detail, track) {
   document.title = "ADSBWatch – " + (P.callsign || P.registration || P.hex.toUpperCase());
   var title = document.getElementById("title");
   title.textContent = "";
-  title.append(ExtLink.call(P.callsign), " · ", P.registration ? ExtLink.reg(P.hex, P.registration) : ExtLink.hex(P.hex));
+  title.append(ExtLink.call(ids()), " · ", P.registration ? ExtLink.reg(ids()) : ExtLink.hex(ids()));
   document.getElementById("gpx").href = "/api/passes/" + id + "/track?format=gpx";
   document.getElementById("csv").href = "/api/passes/" + id + "/track?format=csv";
   kv();
@@ -120,11 +120,12 @@ function show(id, detail, track) {
   initMap(); profile(); render();
 }
 
+function ids() { return { call:P.callsign, reg:P.registration, hex:P.hex }; } // for ExtLink
 function kv() {
   var table = document.getElementById("kv"); table.textContent = "";
   var ms = function(v) { return v ? I18N.dateTime(v) : "–"; };
   var rows = [
-    [t("detail.callsign"), ExtLink.call(P.callsign)], [t("detail.hex"), ExtLink.hex(P.hex)], [t("detail.registration"), ExtLink.reg(P.hex, P.registration)], [t("detail.type"), dash(P.type_desc || P.type_code)],
+    [t("detail.callsign"), ExtLink.call(ids())], [t("detail.hex"), ExtLink.hex(ids())], [t("detail.registration"), ExtLink.reg(ids())], [t("detail.type"), dash(P.type_desc || P.type_code)],
     [t("detail.operator"), dash(P.operator)], [t("detail.category"), dash(P.category)], [t("detail.source"), dash(P.sources)],
     [t("detail.first_seen"), ms(P.first_ts)], [t("detail.last_seen"), ms(P.last_ts)],
     [t("detail.in_zone"), P.zone_enter_ts ? I18N.time(P.zone_enter_ts) + " – " + (P.zone_leave_ts ? I18N.time(P.zone_leave_ts) : t("detail.still_open")) : "–"],
@@ -163,8 +164,12 @@ function initMap() {
     all.push([pts[i].lat, pts[i].lon]);
     if (i) L.polyline([[pts[i - 1].lat, pts[i - 1].lon], [pts[i].lat, pts[i].lon]], { color:colorOf(heightOf(pts[i])), weight:4, opacity:.95 }).addTo(map);
   }
-  L.circleMarker(all[0], { radius:5, color:"#111", weight:2, fillColor:"#fff", fillOpacity:1 }).bindTooltip(t("detail.track_start")).addTo(map);
-  L.circleMarker(all[all.length - 1], { radius:5, color:"#111", weight:2, fillColor:"#111", fillOpacity:1 }).bindTooltip(t("detail.track_end")).addTo(map);
+  var ends = [
+    L.circleMarker(all[0], { radius:5, color:"#111", weight:2, fillColor:"#fff", fillOpacity:1 }),
+    L.circleMarker(all[all.length - 1], { radius:5, color:"#111", weight:2, fillColor:"#111", fillOpacity:1 }) ];
+  if (!window.matchMedia("(pointer:coarse)").matches) {   // no mouse-over on touch devices
+    ends[0].bindTooltip(t("detail.track_start")); ends[1].bindTooltip(t("detail.track_end"));
+  }
   marker = L.circleMarker(all[0], { radius:8, color:"#000", weight:3, fillColor:"#fff", fillOpacity:1 }).addTo(map);
   var bounds = L.latLngBounds(all);
   fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {

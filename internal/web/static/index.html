@@ -21,8 +21,17 @@
   #banner { display:none; padding:8px 14px; background:var(--bad); color:#fff; }
   main { flex:1; min-height:0; display:flex; }
   #map { flex:1; min-width:0; position:relative; }
-  #split { width:6px; cursor:col-resize; background:var(--page); border-left:1px solid var(--line); flex:none; touch-action:none; }
-  #split:hover, #split.drag { background:var(--line); }
+  #split { width:6px; cursor:col-resize; background:var(--page); border-left:1px solid var(--line); flex:none; touch-action:none; position:relative; }
+  #split.drag { background:var(--line); }
+  @media (hover:hover) { #split:hover { background:var(--line); } } /* no stuck highlight on touch */
+  /* touch devices: a tab on the divider so that it can be grabbed with a finger */
+  #grip { display:none; }
+  html.coarse #grip { display:flex; align-items:center; justify-content:center; position:absolute; right:100%; top:50%; transform:translateY(-50%); width:11px; height:50px; box-sizing:border-box; border:1px solid var(--line); border-right:0; border-radius:6px 0 0 6px; background:var(--hd); color:var(--mut); font-size:16px; user-select:none; -webkit-user-select:none; touch-action:none; cursor:col-resize; z-index:1001; }
+  html.coarse #grip::before { content:""; position:absolute; top:-1px; bottom:-1px; right:0; left:-12px; } /* wider invisible touch area */
+  /* small concave corners (3px) where the tab meets the divider line, above and below */
+  html.coarse #grip::after { content:""; position:absolute; top:-4px; bottom:-4px; right:0; width:4px; pointer-events:none;
+    background:radial-gradient(circle at 0 0, transparent 2.6px, var(--line) 3.1px, var(--line) 3.8px, var(--hd) 4.3px) top / 4px 4px no-repeat,
+               radial-gradient(circle at 0 100%, transparent 2.6px, var(--line) 3.1px, var(--line) 3.8px, var(--hd) 4.3px) bottom / 4px 4px no-repeat; }
   .side { width:var(--sidew,420px); flex:none; display:flex; flex-direction:column; min-width:0; min-height:0; padding:8px; gap:8px; background:var(--page); }
   .side .panel { margin:0; }
   /* smaller type in the side column (K5-5) */
@@ -52,7 +61,7 @@
   /* + / − look like the other map buttons (K6-4) */
   .leaflet-left .leaflet-control-zoom { display:flex; gap:3px; margin-right:10px; border:0; box-shadow:none; background:none; }
   .leaflet-left .leaflet-control-zoom a { box-sizing:border-box; width:28px; height:28px; line-height:25px; font-size:18px; text-indent:0; border:1px solid var(--line) !important; border-radius:5px !important; background-color:var(--hd) !important; }
-  .leaflet-left .leaflet-control-zoom a:hover { background-color:var(--line) !important; }
+  @media (hover:hover) { .leaflet-left .leaflet-control-zoom a:hover { background-color:var(--line) !important; } }
   /* Leaflet sets cursor:auto on every control; our own map buttons show the hand like + / − */
   .leaflet-left button.leaflet-control, .leaflet-left .leaflet-control button { cursor:pointer; }
   .leaflet-left button.leaflet-control:disabled, .leaflet-left .leaflet-control button:disabled { cursor:default; }
@@ -112,7 +121,7 @@
 <div id="banner"></div>
 <main>
 <div id="map"><div id="info"></div><button id="sideTog" type="button" title="Show/hide side column" data-i18n-title="map.side_toggle">◂ ▸</button></div>
-<div id="split" title="Drag to change the width" data-i18n-title="map.split"></div>
+<div id="split" title="Drag to change the width" data-i18n-title="map.split"><div id="grip" aria-hidden="true">⋮</div></div>
 <aside class="side">
   <div class="top panel">
     <h1><a href="./">ADSBWatch</a></h1>
@@ -176,9 +185,9 @@ function flag(cc) {
 function vArrow(a) { return a.vrate_ms == null ? "" : a.vrate_ms > 1.524 ? " ▲" : a.vrate_ms < -1.524 ? " ▼" : ""; }   // 300 ft/min
 var COLS = [
   { k:"country", title:t("list.col.country"), v:function(a){return a.country||"";}, f:function(a){return flag(a.country);} },
-  { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";}, node:function(a){return a.flight ? ExtLink.call(a.flight) : null;} },
+  { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";}, node:function(a){return a.flight ? ExtLink.call(ids(a)) : null;} },
   { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
-  { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(a.hex, a.reg) : null;} },
+  { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(ids(a)) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
   { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), full:t("list.col.altitude_full", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
@@ -270,6 +279,7 @@ try { var sv = JSON.parse(localStorage.getItem("adsbw.sort")); if (sv && COLS.so
 if (sortKey === "gskt" && !offered(colByKey("gskt"))) sortKey = "gs";
 function saveSort() { localStorage.setItem("adsbw.sort", JSON.stringify({ k:sortKey, d:sortDir })); }
 
+function ids(a) { return { call:a.flight, reg:a.reg, hex:a.hex }; } // for ExtLink
 function fmt(n, d) { return n==null ? "–" : I18N.num(Number(n), d); }
 var DIRS = t("map.compass").split(",");
 document.querySelectorAll("[data-unit]").forEach(function(e) { e.textContent = U.sym(e.getAttribute("data-unit")); });
@@ -415,6 +425,7 @@ zoneCtl.addTo(map);
 /* a click/tap next to an aircraft selects the nearest one within a tolerance (small icons are hard to hit with a finger);
    only an empty spot clears the selection */
 var COARSE = !!(window.matchMedia && window.matchMedia("(pointer:coarse)").matches), HIT_PX = COARSE ? 24 : 8;
+document.documentElement.classList.toggle("coarse", COARSE);
 map.on("click", function(e) {
   var best = null, bestD = HIT_PX;
   if (!setHouseMode) Object.keys(markers).forEach(function(h) {
@@ -458,8 +469,9 @@ function drawHouse() {
   }
   zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
   activeRules().forEach(function(r) {
-    ruleCircles.push(L.circle(ll, { radius:r.radius_km * 1000, color:"#e53935", weight:2, fill:false, interactive:false })
-      .bindTooltip(escapeHtml(r.name) + " (" + U.num("alt", r.height_from_m) + "–" + U.alt(r.height_to_m) + ")", { sticky:true }).addTo(map));
+    var rc = L.circle(ll, { radius:r.radius_km * 1000, color:"#e53935", weight:2, fill:false, interactive:false }).addTo(map);
+    if (!COARSE) rc.bindTooltip(escapeHtml(r.name) + " (" + U.num("alt", r.height_from_m) + "–" + U.alt(r.height_to_m) + ")", { sticky:true });
+    ruleCircles.push(rc);
   });
 }
 function escapeHtml(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
@@ -471,8 +483,14 @@ function fillRules() {
   if (rules.some(function(r){ return r.name === old; })) sel.value = old;
 }
 function loadConfig() {
-  return fetch("/api/config").then(function(r){ return r.json(); }).then(function(c){ var first = !cfg; cfg = c; drawHouse(); if (first) startView(); }).catch(function(){});
+  return fetch("/api/config").then(function(r){ return r.json(); }).then(function(c){ var first = !cfg; cfg = c; useDisplay(c); drawHouse(); if (first) startView(); }).catch(function(){});
 }
+function useDisplay(c) { if (c.display) { I18N.display = c.display; updateMap(); } }
+// Back from another tab (e.g. the settings): take over changed display settings without a reload.
+document.addEventListener("visibilitychange", function() {
+  if (document.visibilityState === "hidden") return;
+  fetch("/api/config").then(function(r){ return r.json(); }).then(useDisplay).catch(function(){});
+});
 var houseCtl = L.control({ position:"topleft" });
 houseCtl.onAdd = function() {
   var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.set_home"); b.title = t("map.set_home_title"); b.id = "houseBtn";
@@ -517,13 +535,17 @@ map.on("click", function(e) {
       return loadConfig();
     });
 });
+// One-line label as configured (display.labels): name with fallbacks, then the flight level or the type.
 function labelFor(a) {
-  var h = a.ground ? t("map.ground") : (a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "");
-  return (a.flight || a.reg || a.hex) + (h ? " " + h : "");
+  var o = I18N.display.labels, flight = (a.flight || "").trim(), hex = a.hex.toUpperCase(), extra = "";
+  var name = o.name === "hex" ? hex : o.name === "reg" ? a.reg || flight || hex : flight || a.reg || hex;
+  if (o.extra === "fl") extra = a.ground ? t("map.ground") : a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "";
+  if (o.extra === "type") extra = a.type || "";
+  return name + (extra ? " " + extra : "");
 }
 function makeMarker(a) {
   var m = L.marker([a.lat, a.lon], { icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ac"><svg viewBox="0 0 32 32"></svg><span class="lbl"></span></div>' }), keyboard:false });
-  m.bindTooltip("", { direction:"top", offset:[0,-14] });
+  if (!COARSE) m.bindTooltip("", { direction:"top", offset:[0,-14] });   // no mouse-over on touch devices
   m.on("click", function(e) { L.DomEvent.stopPropagation(e); selectAc(a.hex); });
   m.addTo(map); return m;
 }
@@ -540,12 +562,10 @@ function updateMap() {
     ADSBIcons.apply(svg, info);
     svg.style.transform = info.noRotate ? "" : "rotate(" + (a.track || 0) + "deg)";
     ADSBIcons.setColor(svg, a.emergency ? "#ff1744" : colorFor(a));
-    ac.lastChild.textContent = labelFor(a); m.setTooltipContent(labelFor(a));
+    var label = labelFor(a);
+    ac.lastChild.textContent = label; m.setTooltipContent(escapeHtml(label));
     ac.className = "ac" + (a.hex === selected ? " sel" : "") + (inAlarmZone(a) ? " inalarm" : "");
     el.style.zIndex = a.hex === selected ? 100000 : Math.round(a.alt_baro_ft || 0);
-    if (COARSE) {   // touch devices (no hover): the selected aircraft always shows its tooltip, the others none
-      if (a.hex === selected) { if (!m.isTooltipOpen()) m.openTooltip(); } else if (m.isTooltipOpen()) m.closeTooltip();
-    }
   });
   Object.keys(markers).forEach(function(h) {   // aircraft gone or lost position
     if (seen[h]) return;
@@ -620,10 +640,10 @@ function showInfo() {
   if (!a) { box.style.display = "none"; if (selected) selected = null; return; }
   box.textContent = "";
   var x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; x.onclick = function() { selectAc(null); };
-  var h = document.createElement("h2"); h.append(ExtLink.call(a.flight), " · ", a.reg ? ExtLink.reg(a.hex, a.reg) : ExtLink.hex(a.hex));
+  var h = document.createElement("h2"); h.append(ExtLink.call(ids(a)), " · ", a.reg ? ExtLink.reg(ids(a)) : ExtLink.hex(ids(a)));
   box.appendChild(x); box.appendChild(h);
   var rows = [
-    [t("map.info.registration"), ExtLink.reg(a.hex, a.reg)], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
+    [t("map.info.registration"), ExtLink.reg(ids(a))], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
     [t("map.info.altitude"), a.ground ? t("map.ground") : a.alt_m == null ? "–" : altText(a)],
     [t("map.info.distance"), a.dist_km == null ? "–" : t("map.info.dist_slant", {dist:U.dist(a.dist_km, 2), slant:U.dist(a.slant_km, 2)})],
     [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + fmt(a.bearing,0) + "°)"],

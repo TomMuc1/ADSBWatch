@@ -379,8 +379,9 @@ function notable() {
   passes.forEach(function(p) {
     var tr = node("tr", null, null, body);
     node("td", null, dayTime(p.first_ts), tr);
-    node("td", null, null, tr).append(!p.callsign && !p.registration ? ExtLink.hex(p.hex) : ExtLink.call(p.callsign));
-    node("td", null, null, tr).append(ExtLink.reg(p.hex, p.registration));
+    var ids = { call:p.callsign, reg:p.registration, hex:p.hex };
+    node("td", null, null, tr).append(!p.callsign && !p.registration ? ExtLink.hex(ids) : ExtLink.call(ids));
+    node("td", null, null, tr).append(ExtLink.reg(ids));
     cut(p.type_desc || p.type_code, node("td", null, null, tr));
     cut(p.operator, node("td", null, null, tr));
     if (missions) {
@@ -421,7 +422,8 @@ function regulars() {
     var tr = node("tr", null, null, body);
     var name = cut(r.registration || r.hex.toUpperCase(), node("td", null, null, tr));
     name.textContent = "";
-    name.append(r.registration ? ExtLink.reg(r.hex, r.registration) : ExtLink.hex(r.hex));
+    var ids = { reg:r.registration, hex:r.hex };
+    name.append(r.registration ? ExtLink.reg(ids) : ExtLink.hex(ids));
     cut(r.type, node("td", null, null, tr));
     cut(r.operator, node("td", null, null, tr));
     cut(t("stats.last_seen", { time: dayTime(r.last_ts) }), node("td", "mut", null, tr));

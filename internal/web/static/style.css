@@ -15,7 +15,7 @@ html[data-theme="light"] {
 [hidden] { display:none !important; }
 body { margin:0; font:14px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; background:var(--page); color:var(--fg); }
 a { color:var(--fg); }
-a:hover { color:var(--acc); }
+@media (hover:hover) { a:hover { color:var(--acc); } }
 /* links to external services (extlinks.js): look like the text around them */
 a.ext, a.ext:hover, .leaflet-container a.ext { color:inherit; text-decoration:underline dotted; cursor:pointer; }
 
@@ -26,7 +26,7 @@ header.nav, .top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16p
 header.nav { padding:8px 14px; background:var(--bg); border-bottom:1px solid var(--line); box-shadow:var(--shadow); }
 header.nav h1, .top h1 { font-size:16px; margin:0 6px 0 0; letter-spacing:.3px; }
 header.nav a, .top a { text-decoration:none; font-size:13px; color:var(--mut); }
-header.nav a:hover, .top a:hover { color:var(--fg); }
+@media (hover:hover) { header.nav a:hover, .top a:hover { color:var(--fg); } }
 header.nav h1 a, .top h1 a { color:inherit; font-size:inherit; text-decoration:none; }
 header.nav > span:not(.sp) { font-size:13px; font-weight:600; border-bottom:2px solid var(--acc); padding-bottom:1px; }
 #themeBtn { padding:2px 8px; font-size:13px; line-height:1.2; }
@@ -40,10 +40,10 @@ header.nav > span:not(.sp) { font-size:13px; font-weight:600; border-bottom:2px 
 /* form controls */
 button, select, input, textarea { font:inherit; color:var(--fg); }
 button { padding:4px 12px; border:1px solid var(--line); border-radius:5px; background:var(--hd); cursor:pointer; }
-button:hover { border-color:var(--mut); }
+@media (hover:hover) { button:hover { border-color:var(--mut); } }
 button:disabled { opacity:.5; cursor:default; }
 button.primary { background:var(--acc); border-color:var(--acc); color:var(--accfg); }
-button.primary:hover { filter:brightness(1.1); }
+@media (hover:hover) { button.primary:hover { filter:brightness(1.1); } }
 input[type=text], input[type=date], input[type=password], input[type=number], input:not([type]), select, textarea {
   padding:4px 8px; border:1px solid var(--line); border-radius:5px; background:var(--inp); color:var(--fg); }
 input[type=checkbox], input[type=radio] { accent-color:var(--acc); }
@@ -55,7 +55,7 @@ input[readonly] { opacity:.65; }
 table { border-collapse:collapse; }
 th { background:var(--hd); font-weight:600; }
 th, td { border-bottom:1px solid var(--line); }
-tbody tr:hover td { background:rgba(128,128,128,.10); }
+@media (hover:hover) { tbody tr:hover td { background:rgba(128,128,128,.10); } }
 
 /* small helpers shared by the pages */
 .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .mut { color:var(--mut); }
@@ -74,7 +74,7 @@ html[data-map="dark"] .leaflet-container { background:#1a1a1a; }
 html[data-map="dark"] .ac .lbl { color:#f0f0f0 !important; text-shadow:0 0 3px #000,0 0 3px #000,0 0 3px #000 !important; }
 .leaflet-container { font-family:inherit; }
 .leaflet-bar a, .leaflet-bar button, .leaflet-control-layers { background-color:var(--bg) !important; color:var(--fg) !important; border-color:var(--line) !important; }
-.leaflet-bar a:hover { background-color:var(--hd) !important; }
+@media (hover:hover) { .leaflet-bar a:hover { background-color:var(--hd) !important; } }
 .leaflet-bar button { padding:3px 8px; border:0; border-radius:0; display:block; width:100%; text-align:left; }
 .leaflet-control-attribution { background:var(--bg) !important; color:var(--mut) !important; }
 .leaflet-control-attribution a { color:var(--mut) !important; }
