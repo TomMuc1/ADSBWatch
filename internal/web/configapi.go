@@ -144,8 +144,10 @@ func (s *Server) mailTest(w http.ResponseWriter, r *http.Request) {
 	err := send(mailer.Settings{
 		Server: c.Mail.Server, Port: c.Mail.Port, Security: c.Mail.Security,
 		User: c.Mail.User, Password: s.Config.MailPassword(), From: from, Timeout: 30 * time.Second,
-	}, c.Mail.Recipients, i18n.T(c.Language, "mail.test.subject"),
-		i18n.T(c.Language, "mail.test.body", "time", now.Format(i18n.T(c.Language, "fmt.datetime")))+"\n")
+	}, c.Mail.Recipients, mailer.Message{
+		Subject: i18n.T(c.Language, "mail.test.subject"),
+		Text:    i18n.T(c.Language, "mail.test.body", "time", now.Format(i18n.T(c.Language, "fmt.datetime"))) + "\n",
+	})
 	if err != nil {
 		fail(http.StatusBadGateway, s.msg(r, err))
 		return

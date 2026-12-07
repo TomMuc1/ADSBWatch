@@ -204,6 +204,9 @@ func cmdServe(args []string) error {
 				return b.Write(w, now)
 			}}
 	}
+	// Values for the reception page: stats.json and receiver.json next to aircraft.json,
+	// status.json at the root of the same server.
+	recvStats := metrics.NewReceiver(func() string { return p.Status().URL })
 	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
@@ -231,9 +234,10 @@ func cmdServe(args []string) error {
 					List:        list, Settings: cs.PrepareImport, Free: store.FreeBytes, Logf: log.Printf,
 				})
 			},
-			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
 			AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
 			InZone: func() int { return int(inZone.Load()) },
+			ReceiverHost: recvStats.HostInfo,
 			DBStatus: func() web.DBStatusDTO {
 				st := wr.Status()
 				return web.DBStatusDTO{OK: st.OK, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush)}
@@ -243,9 +247,6 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	safe.Go("poller", func() { p.Run(ctx) })
-	// Values for the reception page: stats.json and receiver.json next to aircraft.json,
-	// status.json at the root of the same server.
-	recvStats := metrics.NewReceiver(func() string { return p.Status().URL })
 	safe.Go("receiver statistics", func() { recvStats.Run(ctx) })
 	collector := metrics.NewCollector()
 	eng := alarm.NewEngine(cs)
@@ -264,6 +265,8 @@ func cmdServe(args []string) error {
 		in := ac.Get(hex)
 		return in.Registration, in.TypeCode, in.Operator, in.MissionFlags()
 	}
+	eng.Event = wr.SystemEvent
+	eng.OutageOpen = func() (bool, error) { return alarm.OutageOpen(wr, time.Now()) }
 	eng.Log = func(e alarm.Entry) {
 		proto.Add(e)
 		wr.AddAlarm(store.AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time, Trigger: e.Trigger,
@@ -277,6 +280,7 @@ func cmdServe(args []string) error {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		var sampled time.Time
+		undervoltage := false // as last read
 		for {
 			select {
 			case <-ctx.Done():
@@ -292,7 +296,9 @@ func cmdServe(args []string) error {
 						sampled = now
 						sm := sample(now, all, p.Status(), recvStats, cs.Get())
 						temp, load := recvStats.Host(now)
-						sm.System = addHostValues(systemValues(sys.Read(now)), temp, load)
+						snap := sys.Read(now)
+						undervoltage = snap != nil && snap.Power != nil && snap.Power.Now
+						sm.System = addHostValues(systemValues(snap), temp, load)
 						wr.AddMetrics(collector.Add(sm))
 					}
 					eng.Tick(all, now)
@@ -313,6 +319,7 @@ func cmdServe(args []string) error {
 					eng.DBTick(dbs.Failing, dbs.Since, dbs.Error, now)
 					st := p.Status()
 					eng.SystemTick(st.Online, st.OfflineSince, st.LastError, now)
+					eng.EventTick(st.Online, st.OfflineSince, undervoltage, now)
 				})
 			}
 		}
@@ -450,6 +457,14 @@ func systemValues(s *sysinfo.Snapshot) map[metrics.Key]float64 {
 		if v != nil {
 			out[k] = *v
 		}
+	}
+	for i, v := range s.Cores {
+		if i < metrics.Cores {
+			out[metrics.SysCPU0+metrics.Key(i)] = v
+		}
+	}
+	if s.WLAN != nil {
+		out[metrics.WLAN] = *s.WLAN
 	}
 	return out
 }

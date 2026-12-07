@@ -41,9 +41,20 @@ const (
 	// RangeDir is the first of Sectors keys: the largest range of the minute
 	// per direction (m), sector 0 centred on north, then clockwise.
 	RangeDir
-
-	NumKeys = int(RangeDir) + Sectors
 )
+
+// Keys after the range by direction.
+const (
+	// SysCPU0 is the first of Cores keys: the load of one core of this computer
+	// (%), only on computers with more than one core.
+	SysCPU0 = RangeDir + Sectors
+	WLAN    = SysCPU0 + Cores // dBm, signal of the connected WLAN
+
+	NumKeys = int(WLAN) + 1
+)
+
+// Cores is the number of cores with their own key; further cores are left out.
+const Cores = 4
 
 const (
 	Sectors     = 36                       // directions of the range by direction
@@ -57,6 +68,10 @@ func init() {
 	for i := 0; i < Sectors; i++ {
 		keyNames[int(RangeDir)+i] = fmt.Sprintf("range_dir_%02d", i)
 	}
+	for i := 0; i < Cores; i++ {
+		keyNames[int(SysCPU0)+i] = fmt.Sprintf("sys_cpu%d", i)
+	}
+	keyNames[WLAN] = "wlan"
 }
 
 var keyNames = [NumKeys]string{

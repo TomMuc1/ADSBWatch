@@ -246,8 +246,9 @@ func TestEncodeDecode(t *testing.T) {
 
 func TestKeyNames(t *testing.T) {
 	// The order is part of the stored format.
-	if NumKeys != 61 || RangeDir != 25 || (RangeDir+35).String() != "range_dir_35" || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
-		RcvTemp != 23 || RcvTemp.String() != "rcv_temp" || RcvCPU.String() != "rcv_cpu" {
+	if NumKeys != 66 || RangeDir != 25 || (RangeDir+35).String() != "range_dir_35" || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
+		RcvTemp != 23 || RcvTemp.String() != "rcv_temp" || RcvCPU.String() != "rcv_cpu" ||
+		SysCPU0 != 61 || SysCPU0.String() != "sys_cpu0" || (SysCPU0+3).String() != "sys_cpu3" || WLAN != 65 || WLAN.String() != "wlan" {
 		t.Errorf("keys changed: %d", NumKeys)
 	}
 	for k := 0; k < NumKeys; k++ {
@@ -352,4 +353,29 @@ func TestDecodeShortRecordHasNoDirections(t *testing.T) {
 			t.Errorf("sector %d has a value", i)
 		}
 	}
+}
+
+// Records up to 1.9 end with the range by direction: they stay readable and have no
+// values per core or of the WLAN.
+func TestDecodeRecordWithoutCores(t *testing.T) {
+	v := NoValues()
+	for i := range v {
+		v[i] = Value{float32(i), float32(i), float32(i)}
+	}
+	got := Decode(v.Encode()[:int(SysCPU0)*valueSize])
+	if got[RangeDir+35] != v[RangeDir+35] || got[SysCPU0].OK() || got[SysCPU0+3].OK() || got[WLAN].OK() {
+		t.Errorf("decoded: %v %v %v", got[RangeDir+35], got[SysCPU0], got[WLAN])
+	}
+}
+
+// The cores and the WLAN are means over the minute, not maxima like the range by direction.
+func TestCollectorCoresAndWLAN(t *testing.T) {
+	c := NewCollector()
+	c.Add(Sample{Now: t0, System: map[Key]float64{SysCPU0: 10, SysCPU0 + 3: 50, WLAN: -60}})
+	c.Add(Sample{Now: t0.Add(SampleEvery), System: map[Key]float64{SysCPU0: 30, SysCPU0 + 3: 70, WLAN: -56}})
+	r := c.Flush()
+	want(t, r, SysCPU0, 20, 10, 30)
+	want(t, r, SysCPU0+3, 60, 50, 70)
+	want(t, r, WLAN, -58, -60, -56)
+	missing(t, r, SysCPU0+1, SysCPU0+2)
 }

@@ -1,11 +1,14 @@
 package sysinfo
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -228,5 +231,150 @@ func TestMissingAndBrokenFiles(t *testing.T) {
 func TestNoRoot(t *testing.T) {
 	if s := New("").Read(t0); s != nil {
 		t.Errorf("%+v", s)
+	}
+}
+
+func TestCores(t *testing.T) {
+	root := fake(t, "pi4")
+	r := New(root)
+	if s := r.Read(t0); s.Cores != nil {
+		t.Errorf("first reading: %v", s.Cores)
+	}
+	// 5 s later, per core 500 ticks: busy 50, 100, 0 and 500
+	edit(t, root, "proc/stat", "cpu0 2500 0 1250 20000", "cpu0 2550 0 1250 20450")
+	edit(t, root, "proc/stat", "cpu1 2600 0 1250 19900", "cpu1 2700 0 1250 20300")
+	edit(t, root, "proc/stat", "cpu2 2400 0 1250 20100", "cpu2 2400 0 1250 20600")
+	edit(t, root, "proc/stat", "cpu3 2500 0 1250 20000", "cpu3 3000 0 1250 20000")
+	s := r.Read(t0.Add(5 * time.Second))
+	want := []float64{10, 20, 0, 100}
+	if len(s.Cores) != 4 {
+		t.Fatalf("cores: %v", s.Cores)
+	}
+	for i, w := range want {
+		check(t, fmt.Sprintf("core %d", i), &s.Cores[i], w)
+	}
+	// a core that is switched off: the cores no longer match the reading before
+	edit(t, root, "proc/stat", "cpu3 3000 0 1250 20000 1000 0 250 0 0 0\n", "")
+	if s := r.Read(t0.Add(10 * time.Second)); s.Cores != nil {
+		t.Errorf("core gone: %v", s.Cores)
+	}
+	// a gap in the numbering gives no cores at all
+	edit(t, root, "proc/stat", "cpu2 ", "cpu5 ")
+	r.Read(t0.Add(15 * time.Second))
+	if s := r.Read(t0.Add(20 * time.Second)); s.Cores != nil {
+		t.Errorf("gap: %v", s.Cores)
+	}
+}
+
+func TestSingleCore(t *testing.T) {
+	root := fake(t, "pizero")
+	r := New(root)
+	r.Read(t0)
+	edit(t, root, "proc/stat", "cpu0 3000", "cpu0 3100")
+	edit(t, root, "proc/stat", "cpu  3000", "cpu  3100")
+	s := r.Read(t0.Add(5 * time.Second))
+	check(t, "CPU", s.CPU, 100)
+	if s.Cores != nil {
+		t.Errorf("one core: %v", s.Cores)
+	}
+}
+
+func TestWLAN(t *testing.T) {
+	root := fake(t, "pi4")
+	r := New(root)
+	check(t, "WLAN", r.Read(t0).WLAN, -58)
+	const name = "proc/net/wireless"
+	head := "Inter-| sta-|   Quality        |\n face | tus | link level noise |\n"
+	for text, want := range map[string]*float64{
+		head + "  wlp1s0: 0000   45.  -65.  -256  0\n wlan1: 0000   45.  -65.  -256  0\n": number(-65),
+		head + " wlan0: 0000   45  -71  -256  0\n":                                        number(-71), // without the dot
+		head: nil, // not connected
+		head + " wlan0: 0000   45.  0.  -256  0\n":    nil,
+		head + " wlan0: 0000   45.  -121.  -256  0\n": nil,
+		head + " wlan0: 0000   45.  x.  -256  0\n":    nil,
+		head + " wlan0: 0000   45.\n":                 nil,
+	} {
+		write(t, root, name, text)
+		got := r.Read(t0).WLAN
+		if want == nil {
+			absent(t, text, got)
+		} else {
+			check(t, text, got, *want)
+		}
+	}
+	os.Remove(filepath.Join(root, filepath.FromSlash(name)))
+	absent(t, "no file", r.Read(t0).WLAN)
+	if s := New(fake(t, "pizero")).Read(t0); s.WLAN != nil {
+		t.Errorf("pizero: %v", *s.WLAN)
+	}
+}
+
+func TestInfo(t *testing.T) {
+	root := fake(t, "pi4")
+	r := New(root)
+	r.ifaces = func() []Iface {
+		ip := func(s string) net.IP { return net.ParseIP(s) }
+		return []Iface{
+			{Name: "lo", Addrs: []net.IP{ip("127.0.0.1"), ip("::1")}},
+			{Name: "wlan0", Addrs: []net.IP{ip("192.168.1.21"), ip("fe80::1"), ip("169.254.3.4")}},
+			{Name: "docker0", Addrs: []net.IP{ip("172.17.0.1")}},
+			{Name: "eth0", Addrs: []net.IP{ip("192.168.1.10"), ip("2001:db8::10")}},
+			{Name: "tun0", Addrs: []net.IP{ip("10.8.0.2")}},
+		}
+	}
+	in := r.Read(t0).Info
+	if in == nil {
+		t.Fatal("no info")
+	}
+	if in.Model != "Raspberry Pi 4 Model B Rev 1.4" || in.OS != "Debian GNU/Linux 12 (bookworm)" ||
+		in.Kernel != "6.6.51+rpt-rpi-v8" || in.Hostname != "adsbwatch-pi" || in.Bits != bits(runtime.GOARCH) || in.Bits == 0 {
+		t.Errorf("info: %+v", in)
+	}
+	if in.Uptime == nil || *in.Uptime != 93784 {
+		t.Errorf("uptime: %v", in.Uptime)
+	}
+	check(t, "memory", in.MemTotal, 1945600*1024)
+	want := []IP{{"lan", "192.168.1.10"}, {"wlan", "192.168.1.21"}}
+	if fmt.Sprint(in.IPs) != fmt.Sprint(want) {
+		t.Errorf("addresses: %v", in.IPs)
+	}
+
+	// the fixed values are read once, uptime and addresses each time
+	write(t, root, "proc/sys/kernel/hostname", "other\n")
+	write(t, root, "proc/uptime", "93789.1 0\n")
+	r.ifaces = func() []Iface { return nil }
+	in = r.Read(t0.Add(5 * time.Second)).Info
+	if in.Hostname != "adsbwatch-pi" || *in.Uptime != 93789 || in.IPs != nil {
+		t.Errorf("second reading: %+v", in)
+	}
+
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"model":`, `"mem_total_bytes":`, `"os":`, `"bits":`, `"kernel":`, `"hostname":`, `"uptime_s":93789`} {
+		if !strings.Contains(string(b), k) {
+			t.Errorf("JSON without %s: %s", k, b)
+		}
+	}
+	if strings.Contains(string(b), `"ips"`) {
+		t.Errorf("JSON with empty addresses: %s", b)
+	}
+}
+
+func TestInfoMissingAndBroken(t *testing.T) {
+	root := fake(t, "pizero") // none of the files
+	if in := New(root).Read(t0).Info; in != nil {
+		t.Errorf("pizero: %+v", in)
+	}
+	write(t, root, "etc/os-release", "NAME=x\nPRETTY_NAME='Raspbian\tGNU/Linux 11'\n")
+	write(t, root, "proc/uptime", "-5 0\n")
+	write(t, root, "proc/sys/kernel/hostname", strings.Repeat("h", 150)+"\n")
+	in := New(root).Read(t0).Info
+	if in == nil || in.OS != "Raspbian GNU/Linux 11" || in.Uptime != nil || len(in.Hostname) != maxText || in.Model != "" {
+		t.Errorf("broken: %+v", in)
+	}
+	if bits("arm") != 32 || bits("arm64") != 64 || bits("wasm") != 0 {
+		t.Error("bits")
 	}
 }

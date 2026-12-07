@@ -85,12 +85,20 @@ type Engine struct {
 	// not block, so a registration that is not known yet stays missing in the mail. nil = none.
 	Lookup func(hex string) (reg, typ, operator, flags string)
 	// Send delivers one mail; nil means mailer.Send (injectable for tests).
-	Send func(s mailer.Settings, to []string, subject, body string) error
+	Send func(s mailer.Settings, to []string, m mailer.Message) error
 	// Log receives protocol entries; may be called from several goroutines.
 	Log   func(Entry)
 	Retry []time.Duration // nil = DefaultRetry
 	// Sleep waits for d or returns false when ctx ends; nil = real time (injectable for tests).
 	Sleep func(ctx context.Context, d time.Duration) bool
+	// Event records a system event (level, packed message); nil = none. Used by EventTick.
+	Event func(now time.Time, level, msg string)
+	// OutageOpen reports whether the newest recorded receiver event is "offline" (see the
+	// function OutageOpen); EventTick then records "online" once the receiver is reachable.
+	// nil = never.
+	OutageOpen func() (bool, error)
+	// Version is shown in the footer of the weekly mail; "" = "dev".
+	Version string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -102,6 +110,10 @@ type Engine struct {
 
 	offlineAlerted bool // "receiver offline" mail was sent and "online again" is pending
 	dbAlerted      bool // "database unreachable" mail was sent and "reachable again" is pending
+
+	offlineEvent     bool      // "receiver offline" event recorded, "online" pending
+	outageChecked    bool      // OutageOpen answered (or this process recorded "offline")
+	lastUndervoltage time.Time // last undervoltage event
 
 	weekDone time.Time // Monday of the week whose summary is handled; only used by WeekTick
 }
@@ -292,7 +304,7 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 		return
 	}
 	e.sent = append(e.sent, now)
-	e.deliver(ent, Subject(cfg.Language, cfg.Units, info), Body(cfg.Language, cfg.Units, info))
+	e.deliver(ent, mailer.Message{Subject: Subject(cfg.Language, cfg.Units, info), Text: Body(cfg.Language, cfg.Units, info)})
 }
 
 // flushSuppressed sends one summary mail once the hourly limit has room again.
@@ -314,7 +326,7 @@ func (e *Engine) flushSuppressed(cfg config.Config, now time.Time) {
 	subj := i18n.N(lang, "mail.summary.subject", len(e.suppressed))
 	e.suppressed = nil
 	e.sent = append(e.sent, now)
-	e.deliver(Entry{Time: now, Rule: RuleDigest, Aircraft: "-", Recipients: cfg.Mail.Recipients}, subj, b.String())
+	e.deliver(Entry{Time: now, Rule: RuleDigest, Aircraft: "-", Recipients: cfg.Mail.Recipients}, mailer.Message{Subject: subj, Text: b.String()})
 }
 
 type classified struct {
@@ -396,7 +408,7 @@ func (e *Engine) log(en Entry) {
 }
 
 // deliver sends asynchronously with retries (30 s, 2 min, 10 min), logging each attempt.
-func (e *Engine) deliver(ent Entry, subject, body string) {
+func (e *Engine) deliver(ent Entry, msg mailer.Message) {
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -415,7 +427,7 @@ func (e *Engine) deliver(ent Entry, subject, body string) {
 				e.log(ent)
 				return
 			}
-			err := e.sendOnce(ent.Recipients, subject, body)
+			err := e.sendOnce(ent.Recipients, msg)
 			ent.Time, ent.Attempt = time.Now(), attempt
 			if err == nil {
 				ent.Status, ent.Error = StatusSent, ""
@@ -452,7 +464,7 @@ func (e *Engine) sleep(d time.Duration) bool {
 }
 
 // sendOnce reads the current mail settings (so a corrected password helps retries).
-func (e *Engine) sendOnce(to []string, subject, body string) error {
+func (e *Engine) sendOnce(to []string, msg mailer.Message) error {
 	c := e.Store.Get()
 	from := c.Mail.Sender()
 	if from == "" {
@@ -465,7 +477,7 @@ func (e *Engine) sendOnce(to []string, subject, body string) error {
 	return send(mailer.Settings{
 		Server: c.Mail.Server, Port: c.Mail.Port, Security: c.Mail.Security,
 		User: c.Mail.User, Password: e.Store.MailPassword(), From: from, Timeout: 30 * time.Second,
-	}, to, subject, body)
+	}, to, msg)
 }
 
 // SystemTick sends the system alarms "receiver offline" (after Receiver.OfflineMinutes without
@@ -487,28 +499,33 @@ func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string,
 		if lastErr != "" {
 			body += i18n.T(lang, "mail.offline.last_error", "error", lastErr) + "\n"
 		}
-		e.system(ent, cfg, i18n.T(lang, "mail.offline.subject"), body)
+		e.systemText(ent, cfg, i18n.T(lang, "mail.offline.subject"), body)
 	case online && e.offlineAlerted:
 		e.offlineAlerted = false
-		e.system(ent, cfg, i18n.T(lang, "mail.online.subject"),
+		e.systemText(ent, cfg, i18n.T(lang, "mail.online.subject"),
 			i18n.T(lang, "mail.online.body", "url", cfg.Receiver.URL, "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
 }
 
-func (e *Engine) system(ent Entry, cfg config.Config, subject, body string) {
+// systemText sends a plain text system mail (see system).
+func (e *Engine) systemText(ent Entry, cfg config.Config, subject, body string) {
+	e.system(ent, cfg, mailer.Message{Subject: subject, Text: body})
+}
+
+func (e *Engine) system(ent Entry, cfg config.Config, msg mailer.Message) {
 	if !cfg.Mail.Send {
 		ent.Status = StatusMailOff
-		ent.Error = subject
+		ent.Error = msg.Subject
 		e.log(ent)
 		return
 	}
 	if len(cfg.Mail.Recipients) == 0 {
 		ent.Status = StatusNoRecipient
-		ent.Error = subject
+		ent.Error = msg.Subject
 		e.log(ent)
 		return
 	}
-	e.deliver(ent, subject, body)
+	e.deliver(ent, msg)
 }
 
 // DBGrace is how long the database must be unreachable before the system alarm is sent
@@ -533,10 +550,10 @@ func (e *Engine) DBTick(failing bool, since time.Time, lastErr string, now time.
 			body += i18n.T(lang, "mail.db_down.error", "error", i18n.Unpack(lang, lastErr)) + "\n"
 		}
 		body += i18n.T(lang, "mail.db_down.buffer", "max", store.MaxBuffered) + "\n"
-		e.system(ent, cfg, i18n.T(lang, "mail.db_down.subject"), body)
+		e.systemText(ent, cfg, i18n.T(lang, "mail.db_down.subject"), body)
 	case !failing && e.dbAlerted:
 		e.dbAlerted = false
-		e.system(ent, cfg, i18n.T(lang, "mail.db_up.subject"),
+		e.systemText(ent, cfg, i18n.T(lang, "mail.db_up.subject"),
 			i18n.T(lang, "mail.db_up.body", "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
 }

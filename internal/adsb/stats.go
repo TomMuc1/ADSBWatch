@@ -3,6 +3,9 @@ package adsb
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"strings"
+	"unicode"
 )
 
 // Stats holds the values ADSBWatch uses from stats.json (dump1090-fa and
@@ -115,15 +118,54 @@ func ParseStats(data []byte) (*Stats, error) {
 }
 
 // Host holds the values ADSBWatch uses from the status.json of PiAware. They
-// describe the whole device of the receiver. Nothing else is read from the file.
+// describe the whole device of the receiver. Nothing else is read from the file
+// (never site_url, for example).
 type Host struct {
 	Temp *float64 // CPU temperature, °C
 	CPU  *float64 // CPU load, percent
 	Time *float64 // when the file was written, by the receiver's clock
+
+	Services        []Service // in the order of HostServices, only those with a valid status
+	PiAwareVersion  string
+	Dump1090Version string
+	Uptime          *float64 // seconds since the device booted
+}
+
+// Service is one of the status lights of PiAware.
+type Service struct {
+	Name    string `json:"name"`    // one of HostServices
+	Status  string `json:"status"`  // green, amber or red
+	Message string `json:"message"` // without control characters, at most maxMessage characters
+}
+
+// HostServices are the status lights read from status.json, in this order.
+var HostServices = []string{"piaware", "adept", "mlat", "radio"}
+
+const (
+	maxMessage = 200
+	maxVersion = 40
+)
+
+// cleanText removes control characters and cuts s to at most max characters.
+func cleanText(s string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		if n == max {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // ParseHost decodes a status.json document. Only a document that is not a
-// JSON object is an error; missing, unexpected or implausible values are nil.
+// JSON object is an error; missing, unexpected or implausible values are nil
+// or empty.
 func ParseHost(data []byte) (*Host, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -138,11 +180,23 @@ func ParseHost(data []byte) (*Host, error) {
 		}
 		return nil
 	}
-	return &Host{
-		Temp: within("cpu_temp_celcius", -40, 150), // spelled like this by PiAware
-		CPU:  within("cpu_load_percent", 0, 100),
-		Time: num(doc, "time"),
-	}, nil
+	h := &Host{
+		Temp:            within("cpu_temp_celcius", -40, 150), // spelled like this by PiAware
+		CPU:             within("cpu_load_percent", 0, 100),
+		Time:            num(doc, "time"),
+		PiAwareVersion:  cleanText(str(doc, "piaware_version"), maxVersion),
+		Dump1090Version: cleanText(str(doc, "dump1090_version"), maxVersion),
+		Uptime:          within("system_uptime", 0, math.MaxFloat64),
+	}
+	for _, name := range HostServices {
+		o := obj(doc, name)
+		switch st := str(o, "status"); st {
+		case "green", "amber", "red":
+			h.Services = append(h.Services, Service{Name: name, Status: st,
+				Message: cleanText(str(o, "message"), maxMessage)})
+		}
+	}
+	return h, nil
 }
 
 // Receiver holds the values ADSBWatch uses from receiver.json.

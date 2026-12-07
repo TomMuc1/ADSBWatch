@@ -1,4 +1,12 @@
 {
+  "site_url": "https://example.com/adsb/stats/site/00000",
+  "piaware": {"status": "green", "message": "PiAware 11.1 is running"},
+  "adept": {"status": "green", "message": "Connected to FlightAware and logged in"},
+  "mlat": {"status": "amber", "message": "Multilateration synchronized\u0007 with 3 nearby receivers"},
+  "radio": {"status": "green", "message": "Received Mode S data recently"},
+  "piaware_version": "11.1",
+  "dump1090_version": "10.2",
+  "system_uptime": 86461,
   "cpu_temp_celcius": 52.5,
   "cpu_load_percent": 17,
   "time": 1700000000000,

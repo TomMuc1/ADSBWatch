@@ -22,6 +22,15 @@
   .ok, .bad { font-weight:600; }
   table.kv { border-collapse:collapse; width:100%; } table.kv td { overflow-wrap:anywhere; white-space:pre-line; padding:3px 8px 3px 0; vertical-align:top; border-bottom:1px solid var(--line); } table.kv td:first-child { color:var(--mut); width:42%; }
   table.ev { border-collapse:collapse; width:100%; } table.ev th, table.ev td { text-align:left; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); vertical-align:top; } table.ev td:first-child { white-space:nowrap; }
+  .evhead { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px; }
+  #evfilter { display:flex; flex-wrap:wrap; gap:6px; }
+  #evsum.none { color:var(--mut); } #evsum b { font-weight:600; }
+  .evbox { max-height:290px; overflow:auto; border:1px solid var(--line); border-radius:4px; }
+  .evbox table.ev th { position:sticky; top:0; background:var(--bg); z-index:1; box-shadow:0 1px 0 var(--line); }
+  .evbox table.ev th, .evbox table.ev td { padding-left:8px; } .evbox table.ev tr:last-child td { border-bottom:none; }
+  #rcv-host { margin-top:12px; }
+  #rcv-lights { list-style:none; margin:0 0 8px; padding:0; } #rcv-lights li { display:flex; align-items:baseline; gap:0 8px; padding:3px 0; border-bottom:1px solid var(--line); }
+  #rcv-lights .dot { flex:none; margin-right:0; } #rcv-lights b { flex:none; min-width:6.5em; font-weight:600; } #rcv-lights span:last-child { color:var(--mut); overflow-wrap:anywhere; }
   #err, #pi-err { color:var(--bad); }
   #pi-err:empty { display:none; }
   /* the card "This Raspberry Pi" (pi.js) */
@@ -32,7 +41,7 @@
   .tile[aria-pressed="true"] { border-color:var(--acc); box-shadow:0 0 0 1px var(--acc); }
   .tile .head { display:flex; justify-content:space-between; align-items:baseline; gap:6px; }
   .tile .name, .tile .subline, .tile .period { color:var(--mut); } .tile .period { font-size:11px; white-space:nowrap; } .tile .value { font-size:20px; font-weight:700; line-height:1.3; }
-  .tile .subline { min-height:2.8em; }
+  .tile .subline { min-height:2.8em; white-space:pre-line; }
   .tile svg { display:block; width:100%; height:40px; margin-top:auto; }
   .tile svg path { vector-effect:non-scaling-stroke; }
   .tile svg .line { fill:none; stroke:var(--c1); stroke-width:1.25; } .tile svg .fill { fill:var(--c1); opacity:.14; }
@@ -43,7 +52,14 @@
   #pi-charts .second { margin-top:10px; }
   #pi-summary { margin-top:6px; } #pi-summary div { display:flex; flex-wrap:wrap; gap:2px 22px; } #pi-summary span { color:var(--mut); } #pi-summary b { color:var(--fg); }
   #pi-spread { margin:4px 0 0; }
-  #pi-power { margin-top:10px; width:100%; }
+  #pi-cores h4 { margin:12px 0 4px; font-size:13px; }
+  #pi-cores-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px 12px; }
+  @media (max-width:600px) { #pi-cores-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  #pi-cores .name, #pi-cores .high { color:var(--mut); font-size:12px; } #pi-cores .high b { color:var(--fg); }
+  #pi-info { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0 16px; margin-top:10px; }
+  #pi-info.one { grid-template-columns:minmax(0, 1fr); }
+  @media (max-width:600px) { #pi-info { grid-template-columns:minmax(0, 1fr); } }
+  #pi-info .small { display:block; color:var(--mut); font-size:12px; }
 </style>
 </head>
 <body>
@@ -51,9 +67,10 @@
 <main class="t12">
 <p id="err"></p>
 <div class="cols">
+  <section><div class="panel"><h2 data-i18n="settings.receiver">Receiver</h2><div class="pb"><table class="kv" id="rcv"></table>
+    <div id="rcv-host" hidden><ul id="rcv-lights"></ul><table class="kv" id="rcv-dev"></table></div></div></div></section>
   <section><div class="panel"><h2 data-i18n="status.service">Service</h2><div class="pb"><table class="kv" id="svc"></table></div></div>
-    <div class="panel"><h2 data-i18n="settings.receiver">Receiver</h2><div class="pb"><table class="kv" id="rcv"></table></div></div></section>
-  <section><div class="panel"><h2 data-i18n="settings.db">Database</h2><div class="pb"><table class="kv" id="db"></table></div></div>
+    <div class="panel"><h2 data-i18n="settings.db">Database</h2><div class="pb"><table class="kv" id="db"></table></div></div>
     <div class="panel"><h2 data-i18n="status.files">Database files</h2><div class="pb"><table class="kv" id="files"></table></div></div></section>
 </div>
 <div class="panel" id="pi" hidden><h2 data-i18n="status.pi.title">This Raspberry Pi (ADSBWatch)</h2><div class="pb">
@@ -64,12 +81,14 @@
     <div id="pi-charts"></div>
     <div id="pi-summary"></div>
     <p class="mut" id="pi-spread" data-i18n="reception.spread_hint" hidden>The shaded area shows minimum and maximum.</p>
+    <div id="pi-cores" hidden><h4 data-i18n="status.pi.per_core">Per core</h4><div id="pi-cores-grid"></div></div>
   </div>
-  <table class="kv" id="pi-power" hidden><tr><td data-i18n="status.pi.power">Power supply</td><td id="pi-power-text"></td></tr></table>
+  <div id="pi-info" hidden><table class="kv" id="pi-info-l"></table><table class="kv" id="pi-info-r"></table></div>
 </div></div>
-<div class="panel"><h2 data-i18n="status.events">Recent system events</h2><div class="pb" style="overflow-x:auto">
-<p id="noev" style="color:var(--mut)" hidden data-i18n="status.no_events">No events stored.</p>
-<table class="ev" id="ev" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="status.level">Level</th><th data-i18n="status.event">Event</th></tr></thead><tbody></tbody></table>
+<div class="panel"><h2 data-i18n="status.events">Recent system events</h2><div class="pb">
+<div class="evhead"><span id="evsum"></span><span class="sp"></span><div id="evfilter" role="group" data-i18n-aria="status.events"><button type="button" data-f="all" data-i18n="status.events_filter_all">All</button><button type="button" data-f="important" data-i18n="status.events_filter_important">Warnings and errors</button></div></div>
+<p id="noev" style="color:var(--mut)" hidden></p>
+<div class="evbox" id="evbox" hidden><table class="ev" id="ev"><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="status.level">Level</th><th data-i18n="status.event">Event</th></tr></thead><tbody></tbody></table></div>
 </div></div>
 </main>
 <script>
@@ -100,6 +119,26 @@ function fileRows(f, ac) {
     [t("status.reflist"), fileText(l, l.loaded ? t("status.reflist_loaded", {time:I18N.dateTime(l.time_ms), entries:I18N.num(l.entries)}) : t("status.reflist_none"))]
   ]);
 }
+// Status lights, versions and uptime of the receiver's device (PiAware status.json); hidden without them.
+var LIGHT = {green: ["ok", ""], amber: ["warn", "status.level.warn"], red: ["bad", "status.level.error"]};
+function hostRows(h) {
+  var box = $("rcv-host"), ul = $("rcv-lights"); box.hidden = !h; if (!h) return;
+  ul.textContent = "";
+  (h.services || []).forEach(function(sv) {
+    var li = document.createElement("li"), dot = document.createElement("span"), name = document.createElement("b"), msg = document.createElement("span");
+    var l = LIGHT[sv.status] || ["", ""];
+    dot.className = "dot " + l[0]; dot.setAttribute("role", "img"); dot.setAttribute("aria-label", l[1] ? t(l[1]) : "OK");
+    name.textContent = t("status.host." + sv.name); msg.textContent = sv.message || "";
+    li.appendChild(dot); li.appendChild(name); li.appendChild(msg); ul.appendChild(li);
+  });
+  ul.hidden = !ul.children.length;
+  var r = [], v = [];
+  if (h.piaware_version) v.push("PiAware " + h.piaware_version);
+  if (h.dump1090_version) v.push("dump1090 " + h.dump1090_version);
+  if (v.length) r.push([t("status.host.versions"), v.join(" · ")]);
+  if (h.uptime_s != null) r.push([t("status.host.uptime"), dur(h.uptime_s)]);
+  rows($("rcv-dev"), r);
+}
 function refresh() {
   Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
     var st = x[0], sy = x[1]; $("err").textContent = "";
@@ -111,6 +150,7 @@ function refresh() {
       [t("status.polls"), I18N.num(st.polls) + " / " + I18N.num(st.failures)], [t("status.last_error"), st.last_error || "–"],
       [t("status.clock_skew"), I18N.short(st.clock_skew_s) + " s"]
     ]);
+    hostRows(st.receiver_host);
     card.update(sy.pi);
     var db = st.db, dk = sy.disk, r = [];
     if (db) {
@@ -125,16 +165,47 @@ function refresh() {
     }
     rows($("db"), r);
     fileRows(sy.files, sy.acdb);
-    var tb = document.querySelector("#ev tbody"); tb.textContent = "";
-    sy.events.forEach(function(e) {
-      var tr = document.createElement("tr"), c = [I18N.dateTime(e.ts), e.level === "error" ? t("status.level.error") : e.level === "warn" ? t("status.level.warn") : t("status.level.info"), e.message];
-      c.forEach(function(text, i) { var td = document.createElement("td"); td.textContent = text; if (i === 1 && e.level !== "info") td.className = e.level === "error" ? "bad" : "warn"; tr.appendChild(td); });
-      tb.appendChild(tr);
-    });
-    $("ev").hidden = !sy.events.length; $("noev").hidden = sy.events.length > 0;
-    if (sy.events_error) { $("noev").hidden = false; $("noev").textContent = t("status.events_error", {error:sy.events_error}); }
+    events = sy; showEvents();
   }).catch(function() { $("err").textContent = t("common.unreachable"); });
 }
+// ---- system events: summary of 7 days, filter (kept in the browser), scrolling box ----
+var FILTER_KEY = "adsbwatch.status.events_filter", filter = "all", events = null, shown = null;
+try { if (localStorage.getItem(FILTER_KEY) === "important") filter = "important"; } catch (e) {}
+var fbuttons = Array.prototype.slice.call(document.querySelectorAll("#evfilter button"));
+fbuttons.forEach(function(b) {
+  b.onclick = function() { filter = b.dataset.f; try { localStorage.setItem(FILTER_KEY, filter); } catch (e) {} showEvents(); };
+});
+function summary(sm) {
+  var el = $("evsum"); el.textContent = ""; el.hidden = !sm; if (!sm) return;
+  var w = sm.warn.n, e = sm.error.n;
+  el.className = w || e ? "" : "none";
+  if (!w && !e) { el.textContent = t("status.events_none_7d"); return; }
+  var parts = {warn: [I18N.tn("status.events_n_warn", w), w ? "warn" : ""], error: [I18N.tn("status.events_n_error", e), e ? "bad" : ""]};
+  t("status.events_summary", {time: I18N.dateTime(Math.max(sm.warn.last_ts, sm.error.last_ts))}).split(/(\{warn\}|\{error\})/).forEach(function(piece) {
+    var m = /^\{(warn|error)\}$/.exec(piece);
+    if (m) { var b = document.createElement("b"); b.textContent = parts[m[1]][0]; b.className = parts[m[1]][1]; el.appendChild(b); }
+    else el.appendChild(document.createTextNode(piece));
+  });
+}
+function showEvents() {
+  fbuttons.forEach(function(b) { var on = b.dataset.f === filter; b.className = on ? "primary" : ""; b.setAttribute("aria-pressed", String(on)); });
+  if (!events) return;
+  summary(events.events_summary);
+  var list = events.events.filter(function(e) { return filter === "all" || e.level !== "info"; });
+  var key = filter + "\n" + JSON.stringify(list) + "\n" + (events.events_error || "");
+  if (key === shown) return; // unchanged: keep rows and scroll position
+  shown = key;
+  var box = $("evbox"), top = box.scrollTop, tb = document.querySelector("#ev tbody"); tb.textContent = "";
+  list.forEach(function(e) {
+    var tr = document.createElement("tr"), c = [I18N.dateTime(e.ts), e.level === "error" ? t("status.level.error") : e.level === "warn" ? t("status.level.warn") : t("status.level.info"), e.message];
+    c.forEach(function(text, i) { var td = document.createElement("td"); td.textContent = text; if (i === 1 && e.level !== "info") td.className = e.level === "error" ? "bad" : "warn"; tr.appendChild(td); });
+    tb.appendChild(tr);
+  });
+  box.hidden = !list.length; box.scrollTop = top;
+  var no = $("noev"); no.hidden = list.length > 0 && !events.events_error;
+  no.textContent = events.events_error ? t("status.events_error", {error:events.events_error}) : filter === "all" ? t("status.no_events") : t("status.events_none_important");
+}
+showEvents();
 refresh(); setInterval(refresh, 5000);
 });
 </script>

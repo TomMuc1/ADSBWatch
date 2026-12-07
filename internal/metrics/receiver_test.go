@@ -3,9 +3,11 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +73,7 @@ func testdata(t *testing.T, name string) string {
 
 func newTest(addr *string) (*Receiver, *[]string) {
 	r := NewReceiver(func() string { return *addr })
+	r.statusPath = "" // never this computer's file, unless a test sets it
 	var logged []string
 	r.Logf = func(format string, a ...interface{}) { logged = append(logged, fmt.Sprintf(format, a...)) }
 	return r, &logged
@@ -552,6 +555,118 @@ func TestSiblingURL(t *testing.T) {
 	} {
 		if got, err := siblingURL(in, statsFile); err != nil || got != want {
 			t.Errorf("%s: %q %v", in, got, err)
+		}
+	}
+}
+
+// writeStatus writes a local status.json changed at mod.
+func writeStatus(t *testing.T, path, body string, mod time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReceiverStatusFileFirst(t *testing.T) {
+	for name, c := range map[string]struct {
+		local    bool
+		age      time.Duration
+		fromFile bool
+	}{
+		"this computer, fresh":      {true, 0, true},
+		"this computer, 30 s old":   {true, hostMaxAge, true},
+		"this computer, 31 s old":   {true, hostMaxAge + time.Second, false},
+		"other computer, fresh":     {false, 0, false},
+		"this computer, future too": {true, -hostMaxAge - time.Second, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			addr := f.srv.URL + "/data/aircraft.json"
+			r, _ := newTest(&addr)
+			r.statusPath = filepath.Join(t.TempDir(), "status.json")
+			r.isLocal = func(string) bool { return c.local }
+			ctx := context.Background()
+			for i := 0; i < 2; i++ {
+				at := t0.Add(time.Duration(i) * checkEvery)
+				writeStatus(t, r.statusPath, fmt.Sprintf(`{"piaware_version":"file","time":%d}`, i), at.Add(-c.age))
+				f.set("/status.json", fmt.Sprintf(`{"piaware_version":"net","time":%d}`, i))
+				r.Update(ctx, at)
+			}
+			h := r.HostInfo(t0.Add(checkEvery))
+			want := "net"
+			if c.fromFile {
+				want = "file"
+			}
+			if h == nil || h.PiAwareVersion != want {
+				t.Fatalf("got %+v, want from %s", h, want)
+			}
+			if n := f.count("/status.json"); (n == 0) != c.fromFile {
+				t.Errorf("%d requests over the network", n)
+			}
+		})
+	}
+}
+
+func TestReceiverStatusFileMissing(t *testing.T) {
+	f := newFake(t)
+	addr := f.srv.URL + "/data/aircraft.json"
+	r, _ := newTest(&addr)
+	r.statusPath = filepath.Join(t.TempDir(), "status.json") // not there
+	r.isLocal = func(string) bool { return true }
+	for i := 0; i < 2; i++ {
+		r.Update(context.Background(), t0.Add(time.Duration(i)*time.Minute))
+	}
+	if r.HostInfo(t0.Add(time.Minute)) != nil {
+		t.Error("values without file and network")
+	}
+	if n := f.count("/status.json"); n != 2 {
+		t.Errorf("%d requests over the network, want 2", n)
+	}
+}
+
+func TestReceiverHostInfo(t *testing.T) {
+	f := newFake(t)
+	addr := f.srv.URL + "/data/aircraft.json"
+	r, _ := newTest(&addr)
+	ctx := context.Background()
+	f.set("/status.json", `{"cpu_temp_celcius":50,"time":1}`)
+	r.Update(ctx, t0)
+	f.set("/status.json", `{"cpu_temp_celcius":50,"time":2}`)
+	r.Update(ctx, t0.Add(checkEvery))
+	if h := r.HostInfo(t0.Add(checkEvery)); h != nil {
+		t.Errorf("file without lights, versions and uptime: %+v", h)
+	}
+	f.set("/status.json", testdata(t, "status-piaware.json"))
+	at := t0.Add(2 * checkEvery)
+	r.Update(ctx, at)
+	h := r.HostInfo(at)
+	if h == nil || len(h.Services) != 4 || h.Uptime == nil || *h.Uptime != 86461 || h.Temp != nil {
+		t.Fatalf("%+v", h)
+	}
+	h.Services[0].Message = "changed"
+	if r.HostInfo(at).Services[0].Message == "changed" {
+		t.Error("HostInfo shares its list")
+	}
+	if r.HostInfo(at.Add(hostMaxAge+time.Second)) != nil {
+		t.Error("values after the file stopped changing")
+	}
+}
+
+func TestLocalHost(t *testing.T) {
+	own := func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.168.1.10"), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)}}, nil
+	}
+	for host, want := range map[string]bool{
+		"localhost": true, "LocalHost": true, "127.0.0.1": true, "127.1.2.3": true, "::1": true,
+		"192.168.1.10": true, "fe80::1": true,
+		"192.168.1.11": false, "piaware": false, "example.com": false, "": false,
+	} {
+		if got := localHost(host, own); got != want {
+			t.Errorf("%q: %v", host, got)
 		}
 	}
 }

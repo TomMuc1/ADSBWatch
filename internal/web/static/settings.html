@@ -33,12 +33,19 @@
   .rule .st.off { color:var(--mut); background:rgba(128,128,128,.18); }
   .rule .st.dirty { color:var(--warn); background:rgba(245,124,0,.15); }
   .rule .top { display:flex; gap:10px; align-items:end; } .rule .top > div:first-child { flex:1; }
+  #rules .rule { background:none; }
+  fieldset > .ph { border-left:4px solid var(--acc); }
   .chk { display:flex; align-items:center; gap:6px; margin:8px 0 2px; } .chk input { width:auto; }
   #msg ul { margin:4px 0 0; padding-left:18px; }
   button.primary[type=submit] { transition:opacity .15s; }
   button.primary[type=submit]:disabled { opacity:.4; cursor:default; filter:none; }
   .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
-  .dbtop { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 0; }
+  .dbtop { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:6px 0 0; }
+  #dbjob { display:inline-flex; align-items:center; gap:6px; font-size:13px; } #dbjob[hidden] { display:none; }
+  #dbjob .spin { width:12px; height:12px; box-sizing:border-box; border:2px solid var(--mut); border-top-color:transparent; border-radius:50%; animation:spin 1.6s linear infinite; flex:none; }
+  #dbjob.bad .spin { display:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #dbjob .spin { animation:none; } }
   .dbs { overflow-wrap:anywhere; } .dbs p { margin:6px 0; }
   .dbs .hd { justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; }
   .dbs .hd .dot { margin:0; } .dbs .hd small { margin:0; font-weight:400; } .dbs .hd .size { font-weight:400; }
@@ -106,7 +113,7 @@
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.zone">Storage zone</div><div class="pb">
   <div class="row">
-    <div><label for="zone.radius_km" data-i18n="settings.radius" data-i18n-unit="dist">Radius (km)</label><input id="zone.radius_km" data-t="num" data-kind="dist" inputmode="decimal"></div>
+    <div><label for="zone.radius_km" data-i18n="settings.radius" data-i18n-unit="dist">Radius (km)</label><input id="zone.radius_km" data-t="num" data-kind="dist" inputmode="decimal"><small data-i18n="settings.zone_off_hint">0 = no storage</small></div>
     <div><label for="zone.height_from_m" data-i18n="settings.alt_from" data-i18n-unit="alt">Altitude from (m)</label><input id="zone.height_from_m" data-t="num" data-kind="alt" inputmode="decimal"></div>
     <div><label for="zone.height_to_m" data-i18n="settings.alt_to" data-i18n-unit="alt">Altitude to (m)</label><input id="zone.height_to_m" data-t="num" data-kind="alt" inputmode="decimal"></div>
   </div>
@@ -140,12 +147,11 @@
   <p><button type="button" id="mailtest" data-i18n="settings.mail.test">Save and send test mail</button></p>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.dbs">Databases</div><div class="pb">
-  <div class="dbtop"><button type="button" id="dbdownload" data-i18n="settings.dbs.download">Download backup</button><button type="button" id="dbrestore" disabled data-i18n="settings.dbs.restore">Restore from backup …</button></div>
+  <div class="dbtop"><button type="button" id="dbdownload" data-i18n="settings.dbs.download">Download backup</button><button type="button" id="dbrestore" disabled data-i18n="settings.dbs.restore">Restore from backup …</button><span id="dbjob" role="status" aria-live="polite" hidden><span class="spin"></span><span id="dbjobtext"></span></span></div>
   <input type="file" id="dbfile" accept=".zip" hidden>
   <small id="dbhint"></small>
   <small id="dblast"></small>
   <small id="dbauto"></small>
-  <p id="dbres" aria-live="polite" hidden></p>
   <div class="rule dbs">
     <div class="hd"><span class="dot" id="ovdot"></span><span data-i18n="settings.dbs.overflights"></span><small id="ovname"></small><span class="sp"></span><span class="size" id="ovsize"></span><button type="button" id="ovclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
     <p id="ovinfo" data-i18n="common.loading">Loading …</p>
@@ -336,6 +342,10 @@ $("pwremove").onclick = function() {
 // ---- databases (SPEC 8) and aircraft list (SPEC 3a): their buttons act at once, independent of "Save" ----
 var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURL = "", rlSeq = 0;
 var dbBusy = false; // a clear or a restore is running
+// The backup job (SPEC 8): one download or restore at a time on the server. bkJob is the one
+// this page shows, null if none: {kind:"download"|"restore"|"other", start:ms of this clock, token}.
+var bkJob = null, bkTicker = null, bkPoll = null, bkText = function() { return ""; };
+var restoreAsking = false; // the question before a restore is open: "Replace" waits for a running download
 function getJSON(url) { return fetch(url).then(function(r) { if (!r.ok) throw 0; return r.json(); }); }
 function setText(id, text) { $(id).textContent = text; $(id).hidden = !text; }
 function dot(id, cls) { $(id).className = "dot " + cls; }
@@ -416,7 +426,10 @@ function showList() {
   setText("rlerr", error ? "✘ " + error : "");
   if (s) dot("rldot", error ? "bad" : s.loaded ? "ok" : "");
   $("rlload").disabled = $("rlfile").disabled = busy;
-  $("dbrestore").disabled = $("ovclear").disabled = $("acclear").disabled = busy;
+  $("dbrestore").disabled = busy || !!bkJob;
+  $("ovclear").disabled = $("acclear").disabled = busy;
+  $("dbdownload").disabled = $("dlgbackup").disabled = !!bkJob;
+  $("dlgyes").disabled = restoreAsking && !!bkJob;
   // With an error there may be a damaged file, which must be removable too.
   $("rlclear").disabled = busy || !(s.loaded || s.job.error);
 }
@@ -451,14 +464,69 @@ function listAction(url, options) {
   return sent.then(function() { rlSending = false; rlWasRunning = true; return loadList(); });
 }
 var EMPTY_JSON = { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" };
-function downloadBackup() {
-  var a = document.createElement("a"); a.href = "/api/backup"; a.download = "";
-  document.body.appendChild(a); a.click(); a.remove();
-  refreshBackupInfo();
+// ---- backup job: buttons locked, spinner with text and elapsed time, or the error in red ----
+function minSec(ms) { var s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2); }
+// jobShow puts text (with the time if running) next to the buttons; cls "bad" shows an error without spinner.
+function jobShow(cls, text) {
+  $("dbjob").className = cls; $("dbjobtext").textContent = text; $("dbjob").hidden = !text;
 }
-// The server notes the download when it has sent the file; there is no event for that.
-function refreshBackupInfo() { [2000, 10000, 60000].forEach(function(ms) { setTimeout(loadBackupInfo, ms); }); }
-document.addEventListener("backupdownload", refreshBackupInfo); // from the reminder (backuphint.js)
+function jobTick() { if (bkJob) jobShow("", bkText(minSec(Date.now() - bkJob.start))); }
+// jobStart shows a job; text(time) gives its line.
+function jobStart(kind, start, token, text) {
+  jobStop();
+  bkJob = { kind:kind, start:start, token:token }; bkText = text;
+  jobTick(); bkTicker = setInterval(jobTick, 1000);
+  showList();
+}
+// jobEnd ends the shown job; with an error that stays in red until the next action.
+function jobStop() { clearInterval(bkTicker); clearTimeout(bkPoll); bkJob = null; }
+function jobEnd(error) {
+  jobStop();
+  jobShow(error ? "bad" : "", error ? "✘ " + error : "");
+  showList();
+}
+// jobState asks the server; the clock offset comes from the Date header (whole seconds are enough).
+function jobState(token) {
+  return fetch("/api/backup/job" + (token ? "?token=" + token : "")).then(function(r) {
+    if (!r.ok) throw 0;
+    var d = Date.parse(r.headers.get("Date") || ""), offset = isNaN(d) ? 0 : d - Date.now();
+    return r.json().then(function(j) { j.offset = offset; return j; });
+  });
+}
+// A download of this page (or of the hint above): asked every second until done or failed.
+// "unknown" means at first only that the request has not arrived yet; after 10 s it is an error.
+function watchDownload(token) {
+  var start = Date.now();
+  jobStart("download", start, token, function(time) { return t("settings.dbs.preparing", {time:time}); });
+  function ask() {
+    jobState(token).then(function(j) {
+      if (!bkJob || bkJob.token !== token) return;
+      if (j.token === "done") { jobEnd(""); loadBackupInfo(); return; }
+      if (j.token === "failed") { jobEnd(j.error || t("common.unknown_error")); watchOther(); return; } // maybe refused: another runs
+      if (j.token === "unknown" && Date.now() - start > 10000) { jobEnd(t("common.unknown_error")); return; }
+      bkPoll = setTimeout(ask, 1000);
+    }).catch(function() { if (bkJob && bkJob.token === token) bkPoll = setTimeout(ask, 1000); });
+  }
+  bkPoll = setTimeout(ask, 1000);
+}
+// A job started elsewhere (another tab or device) when the page is loaded: locked until it ends.
+function watchOther() {
+  jobState("").then(function(j) {
+    if (!j.running || bkJob) return;
+    jobStart("other", j.started_ms - j.offset, "", function(time) { return t("settings.dbs.busy_other", {time:time}); });
+    function ask() {
+      jobState("").then(function(j) {
+        if (!bkJob || bkJob.kind !== "other") return;
+        if (!j.running) { jobEnd(""); loadDBs(); loadList(); return; } // a restore changes everything
+        bkPoll = setTimeout(ask, 1000);
+      }).catch(function() { if (bkJob && bkJob.kind === "other") bkPoll = setTimeout(ask, 1000); });
+    }
+    bkPoll = setTimeout(ask, 1000);
+  }).catch(function() {});
+}
+watchOther();
+document.addEventListener("backupdownload", function(e) { if (e.detail) watchDownload(e.detail); }); // also from the hint
+function downloadBackup() { if (!bkJob) window.backupDownload(); }
 $("dbdownload").addEventListener("click", downloadBackup);
 $("dlgbackup").addEventListener("click", downloadBackup); // the question stays open
 // confirmDialog asks twice before data is deleted or replaced; resolves true or false.
@@ -497,19 +565,19 @@ $("rlclear").addEventListener("click", function() {
     if (yes) listAction("/api/reflist/remove", EMPTY_JSON);
   });
 });
-function restoreStatus(cls, text) { var p = $("dbres"); p.className = cls; setText("dbres", text); }
 // XMLHttpRequest, because fetch cannot report the progress of an upload.
 function restore(file) {
-  var x = new XMLHttpRequest();
-  function fail(text) { dbBusy = false; restoreStatus("bad", "✘ " + text); loadDBs(); loadList(); }
-  dbBusy = true; showList();
-  restoreStatus("", t("settings.dbs.uploading", {percent:I18N.num(0)}));
+  var x = new XMLHttpRequest(), line = t("settings.dbs.uploading", {percent:I18N.num(0)});
+  function fail(text) { dbBusy = false; jobEnd(text); loadDBs(); loadList(); }
+  function set(text) { line = text; jobTick(); }
+  dbBusy = true;
+  jobStart("restore", Date.now(), "", function(time) { return line + " " + time; });
   x.open("POST", "/api/backup/restore");
   x.setRequestHeader("Content-Type", "application/octet-stream");
   x.upload.onprogress = function(e) {
-    if (e.lengthComputable) restoreStatus("", t("settings.dbs.uploading", {percent:I18N.num(Math.floor(e.loaded * 100 / e.total))}));
+    if (e.lengthComputable) set(t("settings.dbs.uploading", {percent:I18N.num(Math.floor(e.loaded * 100 / e.total))}));
   };
-  x.upload.onload = function() { restoreStatus("", t("settings.dbs.restoring")); };
+  x.upload.onload = function() { set(t("settings.dbs.restoring")); };
   x.onload = function() {
     if (x.status === 401) { location.reload(); return; }
     var j;
@@ -521,12 +589,16 @@ function restore(file) {
   x.onerror = function() { fail(t("common.unreachable")); checkLock(); };
   x.send(file);
 }
-$("dbrestore").addEventListener("click", function() { $("dbfile").click(); });
+$("dbrestore").addEventListener("click", function() { if (!bkJob) { jobShow("", ""); $("dbfile").click(); } });
 $("dbfile").addEventListener("change", function() {
   var f = this.files[0];
   this.value = ""; // the same file can be chosen again
   if (!f) return;
-  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace"), t("settings.dbs.replace_final")).then(function(yes) { if (yes) restore(f); });
+  restoreAsking = true; showList();
+  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace"), t("settings.dbs.replace_final")).then(function(yes) {
+    restoreAsking = false; showList();
+    if (yes && !bkJob) restore(f);
+  });
 });
 $("rlload").addEventListener("click", function() {
   var u = $("rlurl").value.trim(); $("rlurl").value = u;

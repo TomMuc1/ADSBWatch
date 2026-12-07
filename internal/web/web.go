@@ -3,6 +3,7 @@ package web
 
 import (
 	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/alarm"
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
@@ -44,7 +45,7 @@ type Server struct {
 	// database is unreachable and the in-memory log is served instead. Optional.
 	AlarmList func() ([]alarm.Entry, error)
 	// MailSender sends mails; nil means mailer.Send (injectable for tests).
-	MailSender func(s mailer.Settings, to []string, subject, body string) error
+	MailSender func(s mailer.Settings, to []string, m mailer.Message) error
 	// DB returns the open database for /api/passes; nil = history not available.
 	DB func() (*store.DB, error)
 	// Metrics serves /api/metrics; nil = not available.
@@ -68,6 +69,10 @@ type Server struct {
 	ClearAircraft func() error
 	// Events returns the newest system events (database + pending), newest first. Optional.
 	Events func(n int) ([]store.Event, error)
+	// ImportantEvents is Events for warnings and errors only; EventCounts counts them since a
+	// time. Both optional.
+	ImportantEvents func(n int) ([]store.Event, error)
+	EventCounts     func(since time.Time) (store.EventCounts, error)
 	// DBStatus reports the database state; nil = no database attached.
 	DBStatus func() DBStatusDTO
 	// Lookup returns aircraft database info for a hex address (never blocks); nil = none.
@@ -84,8 +89,12 @@ type Server struct {
 	System func() *sysinfo.Snapshot
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
 	InZone func() int
+	// ReceiverHost returns status lights, versions and uptime of the receiver's
+	// device (status.json), nil while there are none; nil = none.
+	ReceiverHost func(now time.Time) *adsb.Host
 
 	statsCache statsCache
+	jobs       backupJobs // one backup download or restore at a time
 
 	mailTestMu   sync.Mutex
 	mailTestLast time.Time
@@ -127,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/reflist/remove", s.guard(s.reflistRemove))
 	mux.HandleFunc("/api/backup", s.backup)
 	mux.HandleFunc("/api/backup/restore", s.guard(s.backupRestore))
+	mux.HandleFunc("/api/backup/job", s.backupJob)
 	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
 	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
 	mux.HandleFunc("/api/db", s.dbInfo)
@@ -215,6 +225,17 @@ type StatusDTO struct {
 	HouseSet     bool    `json:"house_set"` // without a house there is no zone
 	// DB is the database state; omitted when no database is attached.
 	DB *DBStatusDTO `json:"db,omitempty"`
+	// ReceiverHost describes the receiver's device from PiAware's status.json;
+	// omitted while there are no valid values.
+	ReceiverHost *ReceiverHostDTO `json:"receiver_host,omitempty"`
+}
+
+// ReceiverHostDTO holds status lights, versions and uptime of the receiver's device.
+type ReceiverHostDTO struct {
+	Services        []adsb.Service `json:"services"`
+	PiAwareVersion  string         `json:"piaware_version,omitempty"`
+	Dump1090Version string         `json:"dump1090_version,omitempty"`
+	UptimeS         *int64         `json:"uptime_s,omitempty"`
 }
 
 // DBStatusDTO describes the database writer for the UI.
@@ -247,7 +268,21 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 	if s.InZone != nil {
 		inZone = s.InZone()
 	}
-	return StatusDTO{DB: db, InZone: inZone, HouseSet: s.home() != nil,
+	var host *ReceiverHostDTO
+	if s.ReceiverHost != nil {
+		if h := s.ReceiverHost(now); h != nil {
+			host = &ReceiverHostDTO{Services: h.Services, PiAwareVersion: h.PiAwareVersion,
+				Dump1090Version: h.Dump1090Version}
+			if host.Services == nil {
+				host.Services = []adsb.Service{}
+			}
+			if h.Uptime != nil {
+				u := int64(*h.Uptime)
+				host.UptimeS = &u
+			}
+		}
+	}
+	return StatusDTO{DB: db, InZone: inZone, HouseSet: s.home() != nil, ReceiverHost: host,
 		Version: s.Version, Bits: strconv.IntSize, UptimeS: int64(now.Sub(s.Started).Seconds()),
 		Online: st.Online, LastError: st.LastError, URL: st.URL, Source: st.Source,
 		MsgPerSec: st.MsgPerSec, Aircraft: len(all), WithPosition: withPos,

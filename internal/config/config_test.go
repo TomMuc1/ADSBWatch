@@ -569,3 +569,19 @@ func TestRadiusLimit(t *testing.T) {
 		}
 	}
 }
+
+// The storage zone accepts radius 0 (= store nothing); alert rules still need at least 0.1 km.
+func TestZoneRadiusZero(t *testing.T) {
+	for km, ok := range map[float64]bool{0: true, -0.1: false, 600: true, 600.1: false} {
+		c := Default()
+		c.Zone.RadiusKm = km
+		if got := len(c.Validate()) == 0; got != ok {
+			t.Errorf("zone %v km: valid %v: %v", km, got, c.Validate())
+		}
+	}
+	c := Default()
+	c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: 0, HeightToM: 1000}}
+	if len(c.Validate()) == 0 {
+		t.Error("rule with radius 0 accepted")
+	}
+}

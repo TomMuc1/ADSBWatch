@@ -7,6 +7,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"adsbwatch/internal/metrics"
 	"adsbwatch/internal/store"
 )
 
@@ -28,10 +29,27 @@ func (f *fakeWeek) HasAlarm(rule string, since time.Time) (bool, error) {
 	return false, f.err
 }
 
+// Figures records the span of the reported week (the later of the two calls).
 func (f *fakeWeek) Figures(from, to time.Time) (store.Figures, error) {
-	f.from, f.to = from, to
+	if from.After(f.from) {
+		f.from, f.to = from, to
+	}
 	return store.Figures{Passes: 12, Aircraft: 9, Mil: 2, Gov: 1, Alarms: 4}, f.err
 }
+
+func (f *fakeWeek) PassCount(from, to time.Time) (int, error) { return 2, f.err }
+
+func (f *fakeWeek) WeekItems(from, to time.Time) ([]store.WeekItem, error) { return nil, f.err }
+
+func (f *fakeWeek) ReadMetrics(res, from, to int64, fn func(ts int64, v *metrics.Values)) (bool, error) {
+	return false, f.err
+}
+
+func (f *fakeWeek) KeyEvents(keys []string, from, to time.Time) ([]store.Event, *store.Event, error) {
+	return nil, nil, f.err
+}
+
+func (f *fakeWeek) Disk() store.DiskInfo { return store.DiskInfo{} }
 
 func weekRig(t *testing.T) (*rig, *fakeWeek, func(string)) {
 	t.Helper()
@@ -86,11 +104,15 @@ func TestWeekSummary(t *testing.T) {
 	if r.mails[0] != "ADSBWatch weekly summary 19/10/2026 – 25/10/2026" {
 		t.Errorf("subject %q", r.mails[0])
 	}
-	for _, want := range []string{"Overflights: 12\n", "Different aircraft: 9\n", "Missions: 3 (Military 2, Government 1)\n",
-		"Alerts: 4\n", "http://192.168.1.10:8090/stats.html"} {
+	for _, want := range []string{"19–25 October 2026\n", "Overflights: 12 (Week before 12)\n",
+		"Missions: 3 (Military 2 · Government 1 · Week before 3)\n", "Alerts: 4 (Week before 4)\n",
+		"Overflights per day: Mon 2 · Tue 2", "http://192.168.1.10:8090/stats.html"} {
 		if !strings.Contains(r.bodies[0], want) {
 			t.Errorf("body lacks %q:\n%s", want, r.bodies[0])
 		}
+	}
+	if h := r.htmls[0]; !strings.Contains(h, `src="cid:`) || !strings.Contains(h, "http://192.168.1.10:8090/stats.html") {
+		t.Errorf("HTML part without icon or link:\n%s", h)
 	}
 	if e := r.log[0]; e.Rule != RuleSummary || e.Status != StatusSent {
 		t.Errorf("entry %+v", e)

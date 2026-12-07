@@ -216,6 +216,30 @@ func PackKey(key string, args ...interface{}) string {
 	return string(b)
 }
 
+// PackedKey returns the key of a text made by Pack or PackKey, or "" for any other text.
+func PackedKey(s string) string {
+	if !strings.HasPrefix(s, packPrefix) {
+		return ""
+	}
+	var p packed
+	if json.Unmarshal([]byte(s), &p) != nil {
+		return ""
+	}
+	return p.K
+}
+
+// PackedArg returns the argument name of a text made by Pack or PackKey ("" if missing).
+func PackedArg(s, name string) string {
+	if !strings.HasPrefix(s, packPrefix) {
+		return ""
+	}
+	var p packed
+	if json.Unmarshal([]byte(s), &p) != nil {
+		return ""
+	}
+	return p.A[name]
+}
+
 // Unpack translates a text made by Pack into lang. Any other text (for example
 // old German entries) is returned unchanged.
 func Unpack(lang, s string) string {

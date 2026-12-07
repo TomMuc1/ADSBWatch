@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{{.Title}}</title>
+</head>
+<body style="margin:0;padding:0;background:#eceff1;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eceff1" style="background:#eceff1;">
+<tr><td align="center" style="padding:24px 12px;">
+
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;color:#1d1d1f;">
+
+<tr><td bgcolor="#272727" style="background:#272727;border-radius:8px 8px 0 0;padding:14px 22px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+    <td width="36" valign="middle"><img src="{{.Icon}}" width="32" height="32" alt="" style="display:block;border:0;border-radius:7px;"></td>
+    <td valign="middle" style="padding-left:10px;font-size:19px;font-weight:700;letter-spacing:.3px;color:#ffffff;">ADSBWatch</td>
+    <td valign="middle" align="right" style="font-size:14px;font-weight:600;color:#ffffff;"><span style="border-bottom:2px solid #d41216;padding-bottom:2px;">{{.Head}}</span></td>
+  </tr></table>
+</td></tr>
+
+<tr><td bgcolor="#ffffff" style="background:#ffffff;padding:26px 22px 8px;border-left:1px solid #d9dce1;border-right:1px solid #d9dce1;">
+
+  <div style="font-size:24px;font-weight:700;line-height:1.25;">{{.Period}}</div>
+  <div style="font-size:15px;color:#6e6e73;padding-top:6px;line-height:1.45;">{{.Intro}}</div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;">
+  {{- range $i, $row := .TileRows}}
+  <tr>
+    {{- range $j, $t := $row}}
+    <td width="50%" valign="top" style="{{if eq $i 0}}{{if eq $j 0}}padding:0 6px 12px 0;{{else}}padding:0 0 12px 6px;{{end}}{{else}}{{if eq $j 0}}padding:0 6px 0 0;{{else}}padding:0 0 0 6px;{{end}}{{end}}">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d9dce1;border-radius:6px;"><tr><td style="padding:14px 16px;">
+        <div style="font-size:13px;color:#6e6e73;">{{$t.Label}}</div>
+        <div style="font-size:32px;font-weight:700;line-height:1.2;padding-top:2px;">{{$t.Value}}</div>
+        <div style="font-size:13px;color:#6e6e73;">{{$t.Sub}}</div>
+      </td></tr></table>
+    </td>
+    {{- end}}
+  </tr>
+  {{- end}}
+  </table>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;border:1px solid #d9dce1;border-radius:6px;border-collapse:separate;">
+  <tr><td bgcolor="#f3f4f6" style="background:#f3f4f6;border-bottom:1px solid #d9dce1;border-left:4px solid #d41216;border-radius:6px 0 0 0;padding:9px 14px;font-size:15px;font-weight:600;">{{.PerDay}}</td></tr>
+  <tr><td style="padding:16px 14px 12px;">
+    {{template "bars" .PassBars}}
+  </td></tr>
+  </table>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;border:1px solid #d9dce1;border-radius:6px;border-collapse:separate;">
+  <tr><td colspan="3" bgcolor="#f3f4f6" style="background:#f3f4f6;border-bottom:1px solid #d9dce1;border-left:4px solid #d41216;border-radius:6px 0 0 0;padding:9px 14px;font-size:15px;font-weight:600;">{{.ItemsTitle}}</td></tr>
+  {{- range .Items}}
+  <tr>
+    <td style="padding:9px 14px;border-bottom:1px solid #eceff1;font-size:13px;color:#6e6e73;white-space:nowrap;">{{.When}}</td>
+    <td style="padding:9px 6px;border-bottom:1px solid #eceff1;font-size:14px;">{{.What}}</td>
+    <td style="padding:9px 14px;border-bottom:1px solid #eceff1;font-size:13px;color:#6e6e73;" align="right">{{.Kind}}</td>
+  </tr>
+  {{- end}}
+  {{- if .ItemsEnd}}
+  <tr><td colspan="3" style="padding:9px 14px;font-size:13px;color:#6e6e73;">{{.ItemsEnd}}</td></tr>
+  {{- end}}
+  </table>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;border:1px solid #d9dce1;border-radius:6px;border-collapse:separate;">
+  <tr><td bgcolor="#f3f4f6" style="background:#f3f4f6;border-bottom:1px solid #d9dce1;border-left:4px solid #d41216;border-radius:6px 0 0 0;padding:9px 14px;font-size:15px;font-weight:600;">{{.RecTitle}}</td></tr>
+  <tr><td style="padding:14px 14px 12px;">
+    {{- if .RecTiles}}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      {{- range $i, $t := .RecTiles}}
+      <td width="33%" valign="top" style="{{if eq $i 0}}padding:0 5px 0 0;{{else if eq $i 1}}padding:0 3px 0 3px;{{else}}padding:0 0 0 5px;{{end}}">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #d9dce1;border-radius:6px;"><tr><td style="padding:12px 14px;">
+          <div style="font-size:13px;color:#6e6e73;">{{$t.Label}}</div>
+          <div style="font-size:24px;font-weight:700;line-height:1.25;padding-top:2px;">{{$t.Value}}</div>
+          {{- if $t.Sub}}
+          <div style="font-size:13px;color:#6e6e73;">{{$t.Sub}}</div>
+          {{- end}}
+        </td></tr></table>
+      </td>
+      {{- end}}
+    </tr></table>
+    {{- end}}
+    <div style="font-size:14px;padding:14px 0 16px;"><span style="color:#6e6e73;">{{.ReachLabel}}</span>&nbsp;&nbsp;{{if .ReachRed}}<span style="color:#c62828;font-weight:600;">{{.ReachValue}}</span>{{else}}{{.ReachValue}}{{end}}</div>
+    {{- if .RangeBars}}
+    <div style="font-size:13px;color:#6e6e73;padding:4px 0 2px;">{{.RangeTitle}}</div>
+    {{template "bars" .RangeBars}}
+    {{- end}}
+  </td></tr>
+  </table>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;border:1px solid #d9dce1;border-radius:6px;border-collapse:separate;">
+  <tr><td colspan="2" bgcolor="#f3f4f6" style="background:#f3f4f6;border-bottom:1px solid #d9dce1;border-left:4px solid #d41216;border-radius:6px 0 0 0;padding:9px 14px;font-size:15px;font-weight:600;">{{.DevTitle}}</td></tr>
+  {{- range .Devices}}
+  <tr><td colspan="2" style="padding:12px 14px 4px;font-size:13px;font-weight:600;color:#1d1d1f;">{{.Title}}</td></tr>
+  {{- range .Rows}}
+  <tr>
+    <td width="36%" style="padding:8px 14px;{{if not .Last}}border-bottom:1px solid #eceff1;{{end}}font-size:14px;color:#6e6e73;">{{.Label}}</td>
+    <td style="padding:8px 14px;{{if not .Last}}border-bottom:1px solid #eceff1;{{end}}font-size:14px;{{if .Red}}color:#c62828;font-weight:600;{{end}}">{{.Value}}</td>
+  </tr>
+  {{- end}}
+  {{- end}}
+  </table>
+
+  {{- if .URL}}
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 22px;"><tr>
+    <td bgcolor="#d41216" style="background:#d41216;border:1px solid #d41216;border-radius:5px;"><a href="{{.URL}}" style="display:inline-block;padding:4px 12px;font-size:14px;line-height:1.4;font-weight:normal;color:#ffffff;text-decoration:none;">{{.Button}}</a></td>
+  </tr></table>
+  {{- else}}
+  <div style="height:22px;font-size:0;line-height:0;">&nbsp;</div>
+  {{- end}}
+
+</td></tr>
+
+<tr><td bgcolor="#f3f4f6" style="background:#f3f4f6;border:1px solid #d9dce1;border-radius:0 0 8px 8px;padding:16px 22px;font-size:12px;line-height:1.55;color:#6e6e73;">
+  {{- range $i, $l := .Footer}}{{if $i}}<br>{{end}}
+  {{$l}}
+  {{- end}}
+</td></tr>
+
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+{{define "bars"}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      {{- range .}}
+      <td width="14%" align="center" valign="bottom" height="140" style="font-size:12px;{{if .Top}}color:#1d1d1f;font-weight:600;{{else}}color:#6e6e73;{{end}}">{{.Value}}{{if .H}}<table role="presentation" width="34" cellpadding="0" cellspacing="0" border="0" align="center" style="margin-top:4px;"><tr><td height="{{.H}}" bgcolor="#1e88e5" style="background:#1e88e5;border-radius:3px 3px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr></table>{{end}}</td>
+      {{- end}}
+    </tr>
+    <tr><td colspan="7" height="1" bgcolor="#d9dce1" style="background:#d9dce1;font-size:0;line-height:0;">&nbsp;</td></tr>
+    <tr>
+      {{- range .}}
+      <td align="center" style="font-size:12px;color:#6e6e73;padding-top:6px;">{{.Day}}</td>
+      {{- end}}
+    </tr>
+    </table>{{end}}

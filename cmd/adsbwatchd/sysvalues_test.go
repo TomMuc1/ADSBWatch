@@ -24,6 +24,11 @@ func TestSystemValues(t *testing.T) {
 	if len(got) != 8 {
 		t.Errorf("%d values: %v", len(got), got)
 	}
+	// more than four cores: the first four are kept
+	got = systemValues(&sysinfo.Snapshot{Cores: []float64{1, 2, 3, 4, 5}, WLAN: n(-58)})
+	if len(got) != 5 || got[metrics.SysCPU0] != 1 || got[metrics.SysCPU0+3] != 4 || got[metrics.WLAN] != -58 {
+		t.Errorf("cores and WLAN: %v", got)
+	}
 	if got := systemValues(&sysinfo.Snapshot{Temp: n(40)}); len(got) != 1 {
 		t.Errorf("only temperature: %v", got)
 	}

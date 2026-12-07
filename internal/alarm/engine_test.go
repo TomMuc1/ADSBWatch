@@ -24,6 +24,7 @@ type rig struct {
 	mu     sync.Mutex
 	mails  []string // subjects
 	bodies []string
+	htmls  []string // HTML part, "" for plain text mails
 	log    []Entry
 	failN  int // number of sends that fail first
 	sleeps []time.Duration
@@ -48,7 +49,8 @@ func newRig(t *testing.T, rules ...config.AlarmRule) *rig {
 	}
 	r := &rig{t: t, store: st, now: time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)}
 	e := NewEngine(st)
-	e.Send = func(s mailer.Settings, to []string, subj, body string) error {
+	e.Send = func(s mailer.Settings, to []string, m mailer.Message) error {
+		subj, body := m.Subject, m.Text
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		if r.failN > 0 {
@@ -57,6 +59,10 @@ func newRig(t *testing.T, rules ...config.AlarmRule) *rig {
 		}
 		r.mails = append(r.mails, subj)
 		r.bodies = append(r.bodies, body)
+		r.htmls = append(r.htmls, m.HTML)
+		if m.HTML != "" && len(m.Images) != 1 {
+			r.t.Errorf("HTML mail %q with %d images", subj, len(m.Images))
+		}
 		return nil
 	}
 	e.Log = func(en Entry) { r.mu.Lock(); r.log = append(r.log, en); r.mu.Unlock() }
@@ -217,7 +223,7 @@ func TestEngineIgnoresDisabledRuleAndMissingHouse(t *testing.T) {
 	}
 	st, _ := config.Open(t.TempDir()) // house not set
 	e := NewEngine(st)
-	e.Send = func(mailer.Settings, []string, string, string) error { t.Error("sent without house"); return nil }
+	e.Send = func(mailer.Settings, []string, mailer.Message) error { t.Error("sent without house"); return nil }
 	tr := r.plane("aaaaaa", 0.01, 500)
 	e.Tick([]tracker.Track{tr}, r.now)
 }

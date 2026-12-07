@@ -17,12 +17,21 @@
     box.classList.add("alone"); // detail page: its main element is a two-column layout
     if (head) head.after(box);
   }
-  function download() {
+  // backupDownload starts a download of the backup under a new token and returns the token.
+  // The browser does not tell the page when the server is done preparing or has failed, so the
+  // settings page asks /api/backup/job for this token (SPEC 8). It hears of every download
+  // by the event "backupdownload" (detail: the token), also of one started by this hint.
+  window.backupDownload = function() {
+    var token = "", chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    var r = new Uint8Array(20);
+    (window.crypto || window.msCrypto).getRandomValues(r);
+    for (var i = 0; i < r.length; i++) token += chars.charAt(r[i] % chars.length);
     var a = el("a");
-    a.href = "/api/backup"; a.download = "";
+    a.href = "/api/backup?token=" + token; a.download = "";
     document.body.appendChild(a); a.click(); a.remove();
-    document.dispatchEvent(new Event("backupdownload")); // the settings page shows the date
-  }
+    document.dispatchEvent(new CustomEvent("backupdownload", { detail:token }));
+    return token;
+  };
   function dismiss() {
     fetch("/api/backup/reminder/dismiss", { method:"POST", headers:{ "Content-Type":"application/json" }, body:"{}" })
       .catch(function(e) { console.error(e); });
@@ -31,7 +40,7 @@
     var box = el("div", "panel bkhint"), text = el("div", "txt"), btns = el("div", "btns");
     var get = el("button", "primary", t("settings.dbs.download")), no = el("button", "", t("hint.backup.dismiss"));
     get.type = no.type = "button";
-    get.onclick = function() { box.remove(); download(); };
+    get.onclick = function() { box.remove(); window.backupDownload(); };
     no.onclick = function() { box.remove(); dismiss(); };
     text.append(el("b", "bad", r.days == null ? t("hint.backup.never") : t("hint.backup.days", { n:I18N.num(r.days) })),
       el("div", "mut", t("hint.backup.why")));

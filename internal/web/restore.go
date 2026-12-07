@@ -90,6 +90,13 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, i18n.E("err.web.not_available"))
 		return
 	}
+	// The backup job slot first: a running download answers "already running" rather
+	// than "the list is being worked on".
+	if err := s.jobs.start(jobRestore, "", s.now()); err != nil {
+		s.fail(w, r, http.StatusConflict, err)
+		return
+	}
+	defer func() { s.jobs.finish(s.now(), nil) }()
 	c, ok := s.claim(w, r)
 	if !ok {
 		return

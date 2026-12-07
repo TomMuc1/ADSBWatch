@@ -21,6 +21,7 @@ import (
 const FileName = "config.json"
 
 // MaxRadiusKm is the largest radius of the storage zone and of an alert rule.
+// A storage zone radius of 0 means: store nothing.
 const MaxRadiusKm = 600
 
 type Receiver struct {
@@ -141,7 +142,7 @@ func (c Config) Validate() []error {
 	if c.House.Lon != nil && (*c.House.Lon < -180 || *c.House.Lon > 180) {
 		add("err.cfg.house_lon")
 	}
-	if c.Zone.RadiusKm < 0.1 || c.Zone.RadiusKm > MaxRadiusKm {
+	if c.Zone.RadiusKm < 0 || c.Zone.RadiusKm > MaxRadiusKm {
 		add("err.cfg.zone_radius")
 	}
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {

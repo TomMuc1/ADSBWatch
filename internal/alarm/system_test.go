@@ -163,7 +163,8 @@ func TestSystemMailsLanguages(t *testing.T) {
 			t.Fatal(err)
 		}
 		var all []string
-		r.e.Send = func(_ mailer.Settings, _ []string, subj, body string) error {
+		r.e.Send = func(_ mailer.Settings, _ []string, m mailer.Message) error {
+			subj, body := m.Subject, m.Text
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			all = append(all, subj+"\n"+body)

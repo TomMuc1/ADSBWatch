@@ -1,15 +1,18 @@
-// Package mailer sends plain-text UTF-8 mails via net/smtp (SPEC 7):
-// STARTTLS and implicit TLS, certificates are always verified.
+// Package mailer sends UTF-8 mails via net/smtp (SPEC 7): plain text, or HTML with a text
+// alternative and inline images. STARTTLS and implicit TLS, certificates are always verified.
 package mailer
 
 import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
@@ -37,9 +40,25 @@ type Settings struct {
 	Timeout  time.Duration  // whole connection; 0 = 60 s
 }
 
+// Image is an inline picture of an HTML mail, referenced as src="cid:<CID>".
+type Image struct {
+	CID  string // without angle brackets
+	Type string // e.g. "image/png"
+	Data []byte
+}
+
+// Message is one mail. Without HTML it is sent as text/plain; with HTML as
+// multipart/alternative (Text, then multipart/related with HTML and Images).
+type Message struct {
+	Subject string
+	Text    string
+	HTML    string
+	Images  []Image
+}
+
 // Send delivers one mail to all recipients. Errors are *i18n.Error (English via Error(),
 // translated with i18n.Msg); secrets never appear in them.
-func Send(s Settings, to []string, subject, body string) error {
+func Send(s Settings, to []string, m Message) error {
 	if len(to) == 0 {
 		return i18n.E("err.smtp.no_recipient")
 	}
@@ -55,7 +74,7 @@ func Send(s Settings, to []string, subject, body string) error {
 		}
 		rcpt = append(rcpt, a.Address)
 	}
-	msg := buildMessage(from, rcpt, subject, body, time.Now())
+	msg := buildMessage(from, rcpt, m, time.Now())
 
 	timeout := s.Timeout
 	if timeout == 0 {
@@ -131,7 +150,7 @@ func shorten(err error) string {
 
 func clean(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
 
-func buildMessage(from *mail.Address, to []string, subject, body string, now time.Time) []byte {
+func buildMessage(from *mail.Address, to []string, m Message, now time.Time) []byte {
 	var id [8]byte
 	rand.Read(id[:])
 	domain := "adsbwatch.local"
@@ -142,16 +161,59 @@ func buildMessage(from *mail.Address, to []string, subject, body string, now tim
 	h := func(k, v string) { b.WriteString(k + ": " + clean(v) + "\r\n") }
 	h("From", from.String())
 	h("To", strings.Join(to, ", "))
-	h("Subject", mime.QEncoding.Encode("utf-8", clean(subject)))
+	h("Subject", mime.QEncoding.Encode("utf-8", clean(m.Subject)))
 	h("Date", now.Format(time.RFC1123Z))
 	h("Message-ID", "<"+hex.EncodeToString(id[:])+"@"+domain+">")
 	h("MIME-Version", "1.0")
-	h("Content-Type", `text/plain; charset="utf-8"`)
-	h("Content-Transfer-Encoding", "quoted-printable")
-	b.WriteString("\r\n")
-	qp := quotedprintable.NewWriter(&b)
-	qp.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")))
-	qp.Close()
-	b.WriteString("\r\n")
+	if m.HTML == "" {
+		h("Content-Type", `text/plain; charset="utf-8"`)
+		h("Content-Transfer-Encoding", "quoted-printable")
+		b.WriteString("\r\n")
+		qp := quotedprintable.NewWriter(&b)
+		qp.Write([]byte(crlf(m.Text)))
+		qp.Close()
+		b.WriteString("\r\n")
+		return []byte(b.String())
+	}
+
+	// multipart/alternative: text first, the preferred HTML (with its images) last (RFC 2046).
+	alt := multipart.NewWriter(&b) // random boundary
+	b.WriteString("Content-Type: multipart/alternative;\r\n boundary=\"" + alt.Boundary() + "\"\r\n\r\n")
+	writePart(alt, "text/plain; charset=\"utf-8\"", nil, []byte(crlf(m.Text)))
+
+	var rel strings.Builder
+	relW := multipart.NewWriter(&rel)
+	writePart(relW, "text/html; charset=\"utf-8\"", nil, []byte(crlf(m.HTML)))
+	for _, img := range m.Images {
+		writePart(relW, clean(img.Type), textproto.MIMEHeader{
+			"Content-Id":          {"<" + clean(img.CID) + ">"},
+			"Content-Disposition": {"inline"},
+		}, img.Data)
+	}
+	relW.Close()
+	pw, _ := alt.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {"multipart/related; type=\"text/html\";\r\n boundary=\"" + relW.Boundary() + "\""},
+	})
+	io.WriteString(pw, rel.String())
+	alt.Close()
 	return []byte(b.String())
+}
+
+// writePart adds one base64 part (lines of at most 76 characters).
+func writePart(w *multipart.Writer, ctype string, extra textproto.MIMEHeader, data []byte) {
+	hdr := textproto.MIMEHeader{"Content-Type": {ctype}, "Content-Transfer-Encoding": {"base64"}}
+	for k, v := range extra {
+		hdr[k] = v
+	}
+	pw, _ := w.CreatePart(hdr)
+	enc := base64.StdEncoding.EncodeToString(data)
+	for len(enc) > 76 {
+		io.WriteString(pw, enc[:76]+"\r\n")
+		enc = enc[76:]
+	}
+	io.WriteString(pw, enc+"\r\n")
+}
+
+func crlf(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
 }

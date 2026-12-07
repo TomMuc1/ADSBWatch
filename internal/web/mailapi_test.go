@@ -61,7 +61,7 @@ func TestMailTest(t *testing.T) {
 	var gotTo []string
 	var sendErr error
 	calls := 0
-	s.MailSender = func(m mailer.Settings, to []string, subj, body string) error {
+	s.MailSender = func(m mailer.Settings, to []string, _ mailer.Message) error {
 		calls++
 		gotSet, gotTo = m, to
 		return sendErr
@@ -100,7 +100,7 @@ func TestMailTest(t *testing.T) {
 
 func TestMailTestNeedsSender(t *testing.T) {
 	s := cfgServer(t)
-	s.MailSender = func(mailer.Settings, []string, string, string) error { return nil }
+	s.MailSender = func(mailer.Settings, []string, mailer.Message) error { return nil }
 	put(s, `{"mail":{"preset":"web.de","server":"smtp.web.de","port":587,"security":"starttls","user":"name","from":"","recipients":["a@b.de"],"max_per_hour":20}}`, "application/json")
 	if w := post(s, "/api/mail/test", "application/json"); w.Code != 422 || !strings.Contains(w.Body.String(), "sender") {
 		t.Errorf("%d %s", w.Code, w.Body)

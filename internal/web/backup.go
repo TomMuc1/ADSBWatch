@@ -16,16 +16,24 @@ import (
 // database, (only if one is loaded) the aircraft list and the settings in one ZIP. All copies are made
 // before the first byte is sent, so a failure never leaves half a file at the browser.
 // The temporary copies (*.dl.tmp in the data folder) are removed in every case.
+// A GET takes the backup job slot (backupjob.go) until the ZIP is written; ?token= names it.
 func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.DBCopy == nil || s.ACCopy == nil || s.ACDir == nil {
-		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
+	loc, now := s.location(), s.now()
+	token := r.URL.Query().Get("token")
+	if token != "" && !validToken(token) {
+		http.Error(w, "invalid token", http.StatusBadRequest)
 		return
 	}
-	loc, now := s.location(), s.now()
+	if s.DBCopy == nil || s.ACCopy == nil || s.ACDir == nil {
+		err := i18n.E("err.web.not_available")
+		s.jobs.failed(token, now, err)
+		http.Error(w, s.msg(r, err), http.StatusNotFound)
+		return
+	}
 	setHeaders := func() {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Disposition", `attachment; filename="adsbwatch-backup-`+now.In(loc).Format("2006-01-02-1504")+`.zip"`)
@@ -36,21 +44,32 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := s.jobs.start(jobDownload, token, now); err != nil {
+		http.Error(w, s.msg(r, err), http.StatusConflict)
+		return
+	}
+	// The outcome unless the handler gets to its end or to a known failure.
+	var jobErr error = i18n.E("err.backup.aborted")
+	defer func() { s.jobs.finish(s.now(), jobErr) }()
+
 	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Aircraft: s.ACCopy, List: s.RefCopy}
 	if s.Config != nil {
 		src.Settings = s.Config.Export
 	}
 	bundle, err := backup.Prepare(src)
 	if err != nil {
-		s.httpError(w, r, http.StatusConflict, "err.download.copy", "error", s.msg(r, err))
+		jobErr = i18n.E("err.download.copy", "error", err)
+		http.Error(w, s.msg(r, jobErr), http.StatusConflict)
 		return
 	}
-	defer bundle.Close()
+	defer bundle.Close() // runs before the slot is freed: the copies are gone by then
 
 	setHeaders()
 	if err := bundle.Write(w, now); err != nil {
+		jobErr = i18n.E("err.backup.aborted")
 		panic(http.ErrAbortHandler) // headers are out: cut the connection, no half file
 	}
+	jobErr = nil
 	if s.BackupState != nil {
 		if err := s.BackupState.Update(func(st *backup.State) { st.LastDownload = now.UnixMilli() }); err != nil {
 			log.Printf("backup: %v", err)

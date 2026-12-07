@@ -177,7 +177,7 @@ function initMap() {
       var ll = [c.house.lat, c.house.lon];
       house = L.latLng(ll); render();
       L.marker(ll, { interactive:false, keyboard:false, icon:locationIcon() }).addTo(map);
-      L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
+      if (c.zone.radius_km > 0) L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
       map.fitBounds(bounds.extend(ll), { padding:[30, 30] });
     }
   }).catch(function() {});

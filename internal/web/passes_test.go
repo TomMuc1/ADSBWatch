@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -275,5 +276,69 @@ func TestPassesFlightAltitude(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "min_altitude_m") || !strings.Contains(w.Body.String(), ",300,350,") ||
 		strings.Contains(w.Body.String(), "haus") {
 		t.Errorf("csv: %s", w.Body)
+	}
+}
+
+// Many infos after a warning must not push it out of the list, and the summary counts the
+// warnings and errors of the last 7 days (stored and still waiting ones).
+func TestSystemAPIImportantEvents(t *testing.T) {
+	s := passServer(t)
+	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	path := filepath.Join(t.TempDir(), "ev.db")
+	w := store.NewWriter(func() string { return path })
+	if err := w.Flush(now.Add(-10 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close(now) })
+	w.SystemEvent(now.Add(-8*24*time.Hour), "error", "too old for the summary")
+	w.SystemEvent(now.Add(-2*time.Hour), "warn", "the warning")
+	for i := 0; i < 300; i++ { // written in parts: at most 200 events wait in memory
+		w.SystemEvent(now.Add(-time.Hour+time.Duration(i)*time.Second), "info", fmt.Sprint("info ", i))
+		if i%100 == 99 {
+			if err := w.Flush(now.Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	w.SystemEvent(now.Add(-time.Second), "error", "waiting") // not written yet
+	s.Events, s.ImportantEvents, s.EventCounts = w.Events, w.ImportantEvents, w.EventCounts
+
+	var j struct {
+		Events  []store.Event `json:"events"`
+		Summary struct {
+			Warn, Error store.EventCount
+		} `json:"events_summary"`
+	}
+	if c := getJSON(t, s, "/api/system", &j); c != 200 {
+		t.Fatal(c)
+	}
+	seen := map[string]int{}
+	for i, e := range j.Events {
+		seen[e.Message]++
+		if i > 0 && e.TS > j.Events[i-1].TS {
+			t.Fatalf("not newest first at %d", i)
+		}
+	}
+	if seen["the warning"] != 1 || seen["too old for the summary"] != 1 || seen["waiting"] != 1 {
+		t.Errorf("important events missing or doubled: %v", seen)
+	}
+	if len(j.Events) != EventsAll+2 { // 200 newest (incl. "waiting") + the two older important ones
+		t.Errorf("len %d", len(j.Events))
+	}
+	if j.Summary.Warn != (store.EventCount{N: 1, LastTS: now.Add(-2 * time.Hour).UnixMilli()}) ||
+		j.Summary.Error != (store.EventCount{N: 1, LastTS: now.Add(-time.Second).UnixMilli()}) {
+		t.Errorf("summary %+v", j.Summary)
+	}
+}
+
+func TestMergeEvents(t *testing.T) {
+	e := func(ts int64, m string) store.Event { return store.Event{TS: ts, Level: "warn", Message: m} }
+	a := []store.Event{e(9, "x"), e(5, "same"), e(5, "same")}
+	b := []store.Event{e(5, "same"), e(5, "same"), e(5, "same"), e(1, "old")}
+	got := mergeEvents(a, b)
+	want := []store.Event{e(9, "x"), e(5, "same"), e(5, "same"), e(5, "same"), e(1, "old")}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("got %v", got)
 	}
 }

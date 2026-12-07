@@ -486,3 +486,39 @@ func TestInZoneCount(t *testing.T) {
 	r.step(LostAfter + time.Second)
 	want("lost", 0)
 }
+
+// Radius 0 switches the storage zone off: even an aircraft right above the house starts no pass.
+func TestRadiusZeroStoresNothing(t *testing.T) {
+	r := newRig(t)
+	r.p.RadiusM = 0
+	if ev := r.seconds(30, ac("a", 0, 500)); len(ev) != 0 || r.m.Open() != 0 || r.m.InZone() != 0 {
+		t.Fatalf("%v open %d", kinds(ev), r.m.Open())
+	}
+}
+
+// A pass that is running when the radius is set to 0 keeps storing and ends as usual
+// after 5 minutes without reception.
+func TestRadiusZeroEndsRunningPassNormally(t *testing.T) {
+	r := newRig(t)
+	st := r.seconds(10, ac("a", 1, 500))
+	r.p.RadiusM = 0
+	ev := r.seconds(60, ac("a", 1, 500))
+	if samples(ev) != 60 || r.m.Open() != 1 {
+		t.Fatalf("samples %d open %d", samples(ev), r.m.Open())
+	}
+	for _, e := range ev {
+		if e.Kind != Updated || e.Pass.Key != st[0].Pass.Key {
+			t.Fatalf("%v", e.Kind)
+		}
+	}
+	var closed []Event
+	for i := 0; i < 300; i++ {
+		closed = append(closed, r.step(time.Second)...)
+	}
+	if len(closed) != 1 || closed[0].Kind != Closed || r.m.Open() != 0 {
+		t.Fatalf("%v open %d", kinds(closed), r.m.Open())
+	}
+	if ev := r.seconds(10, ac("a", 0, 500)); len(ev) != 0 {
+		t.Fatalf("new pass: %v", kinds(ev))
+	}
+}

@@ -36,11 +36,11 @@
   .side .panel { margin:0; }
   /* smaller type in the side column (K5-5) */
   .side th, .side td { font-size:12px; padding:3px 8px; }
-  .side .ph, .side .pb, .side .tag, .side input, .side button, .side select, .side label { font-size:12px; }
+  .side .pb, .side .tag, .side input, .side button, .side select, .side label { font-size:12px; }
   .side .stat td { padding:4px 12px !important; }
   .top { padding:8px 12px; }
   .listp { flex:1; min-height:0; display:flex; flex-direction:column; }
-  .listp > .ph button { padding:2px 10px; }
+  .listp > .ph button { padding:2px 10px; font-size:12px; }
   body.sidehidden .side, body.sidehidden #split { display:none; }
   .stat { margin:0; font-size:12px; width:100%; } .stat td { padding:4px 12px !important; }
   .stat td { border:0; padding:1px 8px 1px 0; } .stat .dot.none { visibility:hidden; }
@@ -147,7 +147,7 @@
     <div id="colsP"></div>
     <div id="filter">
       <label><input type="radio" name="fmode" value="all" checked> <span data-i18n="list.filter_all">All</span></label>
-      <label><input type="radio" name="fmode" value="zone"> <span data-i18n="list.filter_zone">Storage zone only</span></label>
+      <label id="fZoneL"><input type="radio" name="fmode" value="zone"> <span data-i18n="list.filter_zone">Storage zone only</span></label>
       <label><input type="radio" name="fmode" value="rule"> <span data-i18n="list.filter_rule">Alert rule only:</span></label>
       <select id="fRule"><option value="" data-i18n="list.no_rules">(no rules)</option></select>
       <label><span data-i18n="list.filter_radius">Radius</span> <span data-unit="dist">km</span> <input id="fRad" type="text" inputmode="decimal" placeholder="any" data-i18n-placeholder="list.filter_radius_any"></label>
@@ -456,7 +456,11 @@ function drawHouse() {
   ruleCircles.forEach(function(c){ map.removeLayer(c); }); ruleCircles = [];
   ringLayer.clearLayers();
   fillRules();
-  var zb = $("zoneBtn"); if (zb) zb.disabled = !(cfg && cfg.house.lat != null && cfg.house.lon != null);
+  // radius 0 = storage zone off: no circle, no "Storage zone only" filter (falls back to "All")
+  var zoneOn = !!(cfg && cfg.zone.radius_km > 0), zr = document.querySelector('input[name="fmode"][value="zone"]');
+  $("fZoneL").style.display = zoneOn ? "" : "none";
+  if (!zoneOn && zr.checked) { document.querySelector('input[name="fmode"][value="all"]').checked = true; readFilter(); }
+  var zb = $("zoneBtn"); if (zb) zb.disabled = !(zoneOn && cfg.house.lat != null && cfg.house.lon != null);
   if (!cfg || cfg.house.lat == null || cfg.house.lon == null) return;
   var ll = [cfg.house.lat, cfg.house.lon];
   houseMarker = L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon:locationIcon() }).addTo(map);
@@ -467,7 +471,7 @@ function drawHouse() {
     L.circle(ll, { radius:km * 1000, color:ringColor(), weight:1, opacity:1, fill:false, interactive:false }).addTo(ringLayer);
     L.marker([ll[0] - km / 111.32, ll[1]], { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ringlbl" style="transform:translate(-50%,calc(-50% - 8px))">' + U.dist(km, 0) + '</div>' }) }).addTo(ringLayer);
   }
-  zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
+  if (zoneOn) zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
   activeRules().forEach(function(r) {
     var rc = L.circle(ll, { radius:r.radius_km * 1000, color:"#e53935", weight:2, fill:false, interactive:false }).addTo(map);
     if (!COARSE) rc.bindTooltip(escapeHtml(r.name) + " (" + U.num("alt", r.height_from_m) + "–" + U.alt(r.height_to_m) + ")", { sticky:true });

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -490,7 +491,14 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	}
 	events := []store.Event{}
 	if s.Events != nil {
-		if ev, err := s.Events(200); err == nil {
+		ev, err := s.Events(EventsAll)
+		if err == nil && s.ImportantEvents != nil {
+			var imp []store.Event
+			if imp, err = s.ImportantEvents(EventsImportant); err == nil {
+				ev = mergeEvents(ev, imp)
+			}
+		}
+		if err == nil {
 			for i := range ev {
 				ev[i].Message = s.tr(r, ev[i].Message)
 			}
@@ -500,6 +508,11 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["events"] = events
+	if s.EventCounts != nil {
+		if c, err := s.EventCounts(s.now().Add(-7 * 24 * time.Hour)); err == nil {
+			out["events_summary"] = c
+		}
+	}
 	if s.ACStats != nil {
 		st := s.ACStats()
 		st.Error = s.tr(r, st.Error)
@@ -511,4 +524,30 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, out)
+}
+
+// Lengths of the event list of /api/system: the newest of all levels plus the newest warnings
+// and errors, so that many infos cannot push those out.
+const (
+	EventsAll       = 200
+	EventsImportant = 50
+)
+
+// mergeEvents joins two lists that are each newest first, without the entries both contain:
+// an event that occurs k times in one list and m times in the other is kept max(k, m) times.
+func mergeEvents(a, b []store.Event) []store.Event {
+	count := map[store.Event]int{}
+	for _, e := range a {
+		count[e]++
+	}
+	out := append([]store.Event{}, a...)
+	for _, e := range b {
+		if count[e] > 0 {
+			count[e]--
+			continue
+		}
+		out = append(out, e)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
+	return out
 }

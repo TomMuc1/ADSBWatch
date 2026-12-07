@@ -178,6 +178,7 @@ settings.radius	Radius ({unit})	Radius ({unit})	Rayon ({unit})	Radio ({unit})
 settings.alt_from	Altitude from ({unit})	Flughöhe von ({unit})	Altitude de ({unit})	Altitud desde ({unit})
 settings.alt_to	Altitude to ({unit})	Flughöhe bis ({unit})	Altitude à ({unit})	Altitud hasta ({unit})
 settings.zone_hint	Once an aircraft has been in the zone, its whole flight is stored (from first to last reception). A flight ends after 5 minutes without reception.	War ein Flugzeug einmal in der Zone, wird sein ganzer Flug gespeichert (vom ersten bis zum letzten Empfang). Ein Flug endet nach 5 Minuten ohne Empfang.	Dès qu'un avion est passé dans la zone, tout son vol est enregistré (de la première à la dernière réception). Un vol se termine après 5 minutes sans réception.	Si un avión ha estado alguna vez en la zona, se guarda todo su vuelo (de la primera a la última recepción). Un vuelo termina tras 5 minutos sin recepción.
+settings.zone_off_hint	0 = no storage	0 = keine Speicherung	0 = aucun enregistrement	0 = sin registro
 
 # Settings: alert rules
 settings.rules	Alert rules	Alarmregeln	Règles d'alerte	Reglas de alerta
@@ -298,6 +299,8 @@ settings.dbs.restore_title	Restore from backup	Aus Sicherung zurückspielen	Rest
 settings.dbs.restore_confirm	Replace all three databases and the settings with this backup? The current data will be lost.	Alle drei Datenbanken und die Einstellungen durch diese Sicherung ersetzen? Die jetzigen Daten gehen verloren.	Remplacer les trois bases et les réglages par cette sauvegarde ? Les données actuelles seront perdues.	¿Sustituir las tres bases de datos y los ajustes por esta copia? Los datos actuales se perderán.
 settings.dbs.uploading	Uploading … {percent} %	Wird hochgeladen … {percent} %	Envoi … {percent} %	Subiendo … {percent} %
 settings.dbs.restoring	Restoring …	Wird zurückgespielt …	Restauration …	Restaurando …
+settings.dbs.preparing	Preparing backup … {time}	Sicherung wird vorbereitet … {time}	Préparation de la sauvegarde … {time}	Preparando la copia de seguridad … {time}
+settings.dbs.busy_other	Backup or restore running … {time}	Sicherung oder Zurückspielen läuft … {time}	Sauvegarde ou restauration en cours … {time}	Copia de seguridad o restauración en curso … {time}
 settings.dbs.restored	The backup has been restored.	Die Sicherung wurde zurückgespielt.	La sauvegarde a été restaurée.	La copia de seguridad se ha restaurado.
 settings.dbs.clear_overflights_title	Clear overflights	Überflüge leeren	Vider les survols	Vaciar sobrevuelos
 settings.dbs.clear_overflights	Delete all overflights, tracks, alert log entries and the history of the measurements?	Alle Überflüge, Spuren, Einträge der Alarmliste und den Verlauf der Messwerte löschen?	Supprimer tous les survols, les traces, le journal des alertes et l'historique des mesures ?	¿Borrar todos los sobrevuelos, las trazas, el registro de alertas y el historial de las mediciones?
@@ -578,6 +581,12 @@ status.state	State	Zustand	État	Estado
 status.online	Online	Online	En ligne	En línea
 status.offline	Offline	Offline	Hors ligne	Sin conexión
 status.address	Address	Adresse	Adresse	Dirección
+status.host.piaware	PiAware	PiAware	PiAware	PiAware
+status.host.adept	FlightAware	FlightAware	FlightAware	FlightAware
+status.host.mlat	MLAT	MLAT	MLAT	MLAT
+status.host.radio	Radio	Radio	Radio	Radio
+status.host.versions	Versions	Versionen	Versions	Versiones
+status.host.uptime	Device uptime	Laufzeit des Geräts	Durée de fonctionnement de l’appareil	Tiempo en marcha del equipo
 status.decoder	Decoder	Decoder	Décodeur	Decodificador
 status.decoder.fa_compatible	dump1090-fa (or compatible)	dump1090-fa (oder kompatibel)	dump1090-fa (ou compatible)	dump1090-fa (o compatible)
 status.msg_rate	Messages/s	Nachrichten/s	Messages/s	Mensajes/s
@@ -604,6 +613,15 @@ status.acdb_error_since	Receiver database unreachable since {time}: {error}	Date
 status.events	Recent system events	Letzte Systemereignisse	Derniers événements système	Últimos eventos del sistema
 status.no_events	No events stored.	Keine Ereignisse gespeichert.	Aucun événement enregistré.	No hay eventos guardados.
 status.events_error	Events cannot be read: {error}	Ereignisse nicht lesbar: {error}	Événements illisibles : {error}	No se pueden leer los eventos: {error}
+status.events_summary	Last 7 days: {warn}, {error}, latest {time}	Letzte 7 Tage: {warn}, {error}, zuletzt {time}	7 derniers jours : {warn}, {error}, dernier le {time}	Últimos 7 días: {warn}, {error}, último {time}
+status.events_n_warn.one	{n} warning	{n} Warnung	{n} avertissement	{n} aviso
+status.events_n_warn.other	{n} warnings	{n} Warnungen	{n} avertissements	{n} avisos
+status.events_n_error.one	{n} error	{n} Fehler	{n} erreur	{n} error
+status.events_n_error.other	{n} errors	{n} Fehler	{n} erreurs	{n} errores
+status.events_none_7d	Last 7 days: no warnings or errors	Letzte 7 Tage: keine Warnungen oder Fehler	7 derniers jours : aucun avertissement ni erreur	Últimos 7 días: sin avisos ni errores
+status.events_filter_all	All	Alle	Tous	Todos
+status.events_filter_important	Warnings and errors	Warnungen und Fehler	Avertissements et erreurs	Avisos y errores
+status.events_none_important	No warnings or errors stored.	Keine Warnungen oder Fehler gespeichert.	Aucun avertissement ni erreur enregistré.	No hay avisos ni errores guardados.
 status.level	Level	Stufe	Niveau	Nivel
 status.event	Event	Ereignis	Événement	Evento
 status.level.error	Error	Fehler	Erreur	Error
@@ -629,9 +647,21 @@ status.pi.series.rx	Received (KB/s)	Empfangen (KB/s)	Reçu (KB/s)	Recibido (KB/s
 status.pi.series.tx	Sent (KB/s)	Gesendet (KB/s)	Envoyé (KB/s)	Enviado (KB/s)
 status.pi.series.written	Written (KB/s)	Geschrieben (KB/s)	Écrit (KB/s)	Escrito (KB/s)
 status.pi.series.read	Read (KB/s)	Gelesen (KB/s)	Lu (KB/s)	Leído (KB/s)
+status.pi.series.wlan	WLAN signal (dBm)	WLAN-Signal (dBm)	Signal Wi-Fi (dBm)	Señal Wi-Fi (dBm)
+status.pi.net_wlan	WLAN {value}	WLAN {value}	Wi-Fi {value}	Wi-Fi {value}
+status.pi.info.model	Model	Modell	Modèle	Modelo
+status.pi.info.mem	Memory (total)	Arbeitsspeicher gesamt	Mémoire vive totale	Memoria RAM total
+status.pi.info.os	Operating system	Betriebssystem	Système d'exploitation	Sistema operativo
+status.pi.info.bits	{n}-bit	{n} Bit	{n} bits	{n} bits
+status.pi.info.kernel	Kernel {v}	Kernel {v}	Noyau {v}	Kernel {v}
+status.pi.info.hostname	Host name	Rechnername	Nom d'hôte	Nombre del equipo
+status.pi.info.ip	IP address	IP-Adresse	Adresse IP	Dirección IP
+status.pi.info.uptime	Uptime since boot	Laufzeit seit Hochfahren	Allumé depuis	Encendido desde hace
 status.pi.low	Lowest	Niedrigster	Minimum	Mínimo
 status.pi.avg	Average	Durchschnitt	Moyenne	Media
 status.pi.high	Highest	Höchster	Maximum	Máximo
+status.pi.per_core	Per core	Je Kern	Par cœur	Por núcleo
+status.pi.core	Core {n}	Kern {n}	Cœur {n}	Núcleo {n}
 status.pi.low_of	Lowest ({line})	Niedrigster ({line})	Minimum ({line})	Mínimo ({line})
 status.pi.avg_of	Average ({line})	Durchschnitt ({line})	Moyenne ({line})	Media ({line})
 status.pi.high_of	Highest ({line})	Höchster ({line})	Maximum ({line})	Máximo ({line})
@@ -640,6 +670,8 @@ status.pi.line.swap	swap	Auslagerung	échange	intercambio
 status.pi.line.rx	received	empfangen	reçu	recibido
 status.pi.line.tx	sent	gesendet	envoyé	enviado
 status.pi.line.written	written	geschrieben	écrit	escrito
+status.pi.line.wlan	WLAN	WLAN	Wi-Fi	Wi-Fi
+status.pi.line.lan	LAN	LAN	LAN	LAN
 status.pi.line.read	read	gelesen	lu	leído
 status.pi.power	Power supply	Stromversorgung	Alimentation	Alimentación
 status.pi.power_ok	no undervoltage since ADSBWatch started	keine Unterspannung seit dem Start von ADSBWatch	aucune sous-tension depuis le démarrage d'ADSBWatch	sin subtensión desde el inicio de ADSBWatch
@@ -651,6 +683,10 @@ fmt.decimal	.	,	,	,
 fmt.datetime	02/01/2006 15:04:05	02.01.2006 15:04:05	02/01/2006 15:04:05	02/01/2006 15:04:05
 fmt.datetime_short	02/01 15:04:05	02.01. 15:04:05	02/01 15:04:05	02/01 15:04:05
 fmt.date	02/01/2006	02.01.2006	02/01/2006	02/01/2006
+fmt.thousands	1,000	1.000	1 000	1.000
+fmt.daymonth	02/01	02.01.	02/01	02/01
+fmt.weekdays	Mon Tue Wed Thu Fri Sat Sun	Mo Di Mi Do Fr Sa So	lun. mar. mer. jeu. ven. sam. dim.	lun mar mié jue vie sáb dom
+fmt.months	January February March April May June July August September October November December	Januar Februar März April Mai Juni Juli August September Oktober November Dezember	janvier février mars avril mai juin juillet août septembre octobre novembre décembre	enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre
 
 # Alarm mails
 mail.subject	ADS-B alert: {name} – {alt}, {dist}	ADS-B Alarm: {name} – {alt}, {dist}	Alerte ADS-B : {name} – {alt}, {dist}	Alerta ADS-B: {name} – {alt}, {dist}
@@ -682,8 +718,42 @@ mail.summary.intro.one	Because of the limit of {max} mails per hour, {n} alert w
 mail.summary.intro.other	Because of the limit of {max} mails per hour, {n} alerts were not sent individually:	Wegen der Begrenzung auf {max} Mails pro Stunde wurden {n} Alarme nicht einzeln gesendet:	En raison de la limite de {max} e-mails par heure, {n} alertes n'ont pas été envoyées séparément :	Debido al límite de {max} correos por hora, {n} alertas no se han enviado por separado:
 mail.summary.line	{time}  {name}  (rule: {rule})	{time}  {name}  (Regel: {rule})	{time}  {name}  (règle : {rule})	{time}  {name}  (regla: {rule})
 mail.week.subject	ADSBWatch weekly summary {period}	ADSBWatch Wochenübersicht {period}	ADSBWatch – résumé hebdomadaire {period}	ADSBWatch – resumen semanal {period}
-mail.week.period	Week: {period}	Woche: {period}	Semaine : {period}	Semana: {period}
-mail.week.link	Statistics page: {url}	Statistikseite: {url}	Page des statistiques : {url}	Página de estadísticas: {url}
+mail.week.head	Weekly summary	Wochenübersicht	Résumé hebdomadaire	Resumen semanal
+mail.week.range_month	{d1}–{d2} {m2} {y2}	{d1}. – {d2}. {m2} {y2}	{d1} – {d2} {m2} {y2}	{d1} – {d2} de {m2} de {y2}
+mail.week.range_year	{d1} {m1} – {d2} {m2} {y2}	{d1}. {m1} – {d2}. {m2} {y2}	{d1} {m1} – {d2} {m2} {y2}	{d1} de {m1} – {d2} de {m2} de {y2}
+mail.week.range_years	{d1} {m1} {y1} – {d2} {m2} {y2}	{d1}. {m1} {y1} – {d2}. {m2} {y2}	{d1} {m1} {y1} – {d2} {m2} {y2}	{d1} de {m1} de {y1} – {d2} de {m2} de {y2}
+mail.week.intro	What your receiver saw last week.	Was dein Empfänger in der vergangenen Woche gesehen hat.	Ce que votre récepteur a vu la semaine dernière.	Lo que tu receptor vio la semana pasada.
+mail.week.prev	Week before {value}	Vorwoche {value}	Semaine précédente {value}	Semana anterior {value}
+mail.week.per_day	Overflights per day	Überflüge je Tag	Survols par jour	Sobrevuelos por día
+mail.week.items	Missions and alerts	Einsätze und Alarme	Missions et alertes	Misiones y alertas
+mail.week.items_none	No missions or alerts	Keine Einsätze und keine Alarme	Aucune mission ni alerte	Ninguna misión ni alerta
+mail.week.mission	Mission {name}	Einsatz {name}	Mission {name}	Misión {name}
+mail.week.more.one	and {n} more alert	und {n} weiterer Alarm	et {n} autre alerte	y {n} alerta más
+mail.week.more.other	and {n} more alerts	und {n} weitere Alarme	et {n} autres alertes	y {n} alertas más
+mail.week.reception	Reception	Empfang	Réception	Recepción
+mail.week.range_max	Largest range	Größte Reichweite	Portée maximale	Alcance máximo
+mail.week.range_typ	Typical range	Typische Reichweite	Portée typique	Alcance típico
+mail.week.msgs	Messages/s	Nachrichten/s	Messages/s	Mensajes/s
+mail.week.reach	Receiver reachable	Empfänger erreichbar	Récepteur joignable	Receptor accesible
+mail.week.outages.none	no outages	keine Ausfälle	aucune panne	sin cortes
+mail.week.outages.one	{n} outage, {dur}	{n} Ausfall, {dur}	{n} panne, {dur}	{n} corte, {dur}
+mail.week.outages.other	{n} outages, {dur} in total	{n} Ausfälle, zusammen {dur}	{n} pannes, {dur} au total	{n} cortes, {dur} en total
+mail.week.hm	{h} h {m} min	{h} Std {m} min	{h} h {m} min	{h} h {m} min
+mail.week.min	{m} min	{m} min	{m} min	{m} min
+mail.week.range_per_day	Largest range per day ({unit})	Größte Reichweite je Tag ({unit})	Portée maximale par jour ({unit})	Alcance máximo por día ({unit})
+mail.week.devices	Devices	Geräte	Appareils	Dispositivos
+mail.week.receiver	Receiver	Empfänger	Récepteur	Receptor
+mail.week.temp	highest {max} · average {avg}	höchstens {max} · Mittel {avg}	maximum {max} · moyenne {avg}	máximo {max} · media {avg}
+mail.week.cpu	average {avg} · highest {max}	Mittel {avg} · höchstens {max}	moyenne {avg} · maximum {max}	media {avg} · máximo {max}
+mail.week.mem	highest {max}	höchstens {max}	maximum {max}	máximo {max}
+mail.week.disk	{free} of {total} free	{free} von {total} frei	{free} libres sur {total}	{free} libres de {total}
+mail.week.power_ok	OK	OK	OK	OK
+mail.week.uv.one	Undervoltage, last {time}	Unterspannung, zuletzt {time}	Sous-tension, dernière le {time}	Subtensión, la última el {time}
+mail.week.uv.other	Undervoltage {n} times, last {time}	Unterspannung {n}-mal, zuletzt {time}	Sous-tension {n} fois, dernière le {time}	Subtensión {n} veces, la última el {time}
+mail.week.button	Open statistics	Statistik öffnen	Ouvrir les statistiques	Abrir estadísticas
+mail.week.footer_sent	This weekly summary is sent by ADSBWatch {version} every Monday at {time}.	Diese Wochenübersicht verschickt ADSBWatch {version} jeden Montag um {time}.	Ce résumé est envoyé par ADSBWatch {version} chaque lundi à {time}.	ADSBWatch {version} envía este resumen cada lunes a las {time}.
+mail.week.footer_change	To turn it off or change the recipients: Settings → Mail.	Abstellen oder Empfänger ändern: Einstellungen → Mail.	Pour le désactiver ou changer les destinataires : Réglages → E-mail.	Para desactivarlo o cambiar los destinatarios: Ajustes → Correo.
+mail.week.footer_noreply	Please do not reply to this mail.	Bitte nicht auf diese Mail antworten.	Merci de ne pas répondre à ce message.	Por favor, no respondas a este correo.
 
 # System mails
 mail.offline.subject	ADS-B system: receiver offline	ADS-B System: Empfänger offline	Système ADS-B : récepteur hors ligne	Sistema ADS-B: receptor sin conexión
@@ -736,7 +806,7 @@ err.cfg.house_both	Location: latitude and longitude must both be given.	Standort
 err.cfg.house_lat	Location: latitude must be between -90 and 90.	Standort: Breite muss zwischen -90 und 90 liegen.	Emplacement : la latitude doit être comprise entre -90 et 90.	Ubicación: la latitud debe estar entre -90 y 90.
 err.cfg.house_lon	Location: longitude must be between -180 and 180.	Standort: Länge muss zwischen -180 und 180 liegen.	Emplacement : la longitude doit être comprise entre -180 et 180.	Ubicación: la longitud debe estar entre -180 y 180.
 err.cfg.house_elevation	Location elevation: please enter a value between -500 and 9000 m.	Standorthöhe: bitte einen Wert zwischen -500 und 9000 m angeben.	Altitude de l'emplacement : indiquez une valeur entre -500 et 9000 m.	Altitud de la ubicación: indicar un valor entre -500 y 9000 m.
-err.cfg.zone_radius	Storage zone: radius must be between 0.1 and 600 km.	Speicherzone: Radius muss zwischen 0,1 und 600 km liegen.	Zone d'enregistrement : le rayon doit être compris entre 0,1 et 600 km.	Zona de registro: el radio debe estar entre 0,1 y 600 km.
+err.cfg.zone_radius	Storage zone: radius must be between 0 and 600 km.	Speicherzone: Radius muss zwischen 0 und 600 km liegen.	Zone d'enregistrement : le rayon doit être compris entre 0 et 600 km.	Zona de registro: el radio debe estar entre 0 y 600 km.
 err.cfg.zone_height	Storage zone: “Altitude from” must be lower than “Altitude to”.	Speicherzone: „Flughöhe von“ muss kleiner als „Flughöhe bis“ sein.	Zone d'enregistrement : « Altitude de » doit être inférieure à « Altitude à ».	Zona de registro: «Altitud desde» debe ser menor que «Altitud hasta».
 err.cfg.web_port	Web port: allowed are 1024 to 65535.	Web-Port: erlaubt sind 1024 bis 65535.	Port web : de 1024 à 65535.	Puerto web: de 1024 a 65535.
 err.cfg.db_abs	Database: the path must start with / (full path to the file, e.g. /Volumes/Data/adsbwatch.db or /mnt/data/adsbwatch.db).	Datenbank: Der Pfad muss mit / beginnen (vollständiger Pfad zur Datei, z. B. /Volumes/Daten/adsbwatch.db bzw. /mnt/daten/adsbwatch.db).	Base de données : le chemin doit commencer par / (chemin complet du fichier, p. ex. /Volumes/Donnees/adsbwatch.db ou /mnt/donnees/adsbwatch.db).	Base de datos: la ruta debe empezar por / (ruta completa del archivo, p. ej. /Volumes/Datos/adsbwatch.db o /mnt/datos/adsbwatch.db).
@@ -834,6 +904,8 @@ err.acdb.newer	Aircraft database {path} comes from a newer version	Flugzeugdaten
 err.acdb.not_ours	The file is not an ADSBWatch aircraft database.	Die Datei ist keine ADSBWatch-Flugzeugdatenbank.	Le fichier n'est pas une base de données d'avions ADSBWatch.	El archivo no es una base de datos de aviones de ADSBWatch.
 err.acdb.copy	Aircraft database could not be copied to {path}: {error}	Flugzeugdatenbank konnte nicht nach {path} kopiert werden: {error}	La base de données des avions n'a pas pu être copiée vers {path} : {error}	No se ha podido copiar la base de datos de aviones a {path}: {error}
 err.download.copy	Database could not be copied for download: {error}	Datenbank konnte für den Download nicht kopiert werden: {error}	La base de données n'a pas pu être copiée pour le téléchargement : {error}	No se ha podido copiar la base de datos para la descarga: {error}
+err.backup.busy	Already running: a backup is being downloaded or restored. Please wait until it is finished.	Läuft bereits: eine Sicherung wird gerade heruntergeladen oder zurückgespielt. Bitte warten, bis das fertig ist.	Déjà en cours : une sauvegarde est en cours de téléchargement ou de restauration. Veuillez patienter.	Ya en curso: se está descargando o restaurando una copia de seguridad. Espera a que termine.
+err.backup.aborted	The download was interrupted.	Der Download wurde abgebrochen.	Le téléchargement a été interrompu.	La descarga se ha interrumpido.
 err.autobackup.no_space	Not enough free space for a backup ({free} MB free, 1 GB needed).	Nicht genug freier Platz für eine Sicherung ({free} MB frei, 1 GB nötig).	Pas assez d'espace libre pour une sauvegarde ({free} Mo libres, 1 Go nécessaire).	No hay espacio libre suficiente para una copia de seguridad ({free} MB libres, se necesita 1 GB).
 err.autobackup.write	Writing the backup failed: {error}	Schreiben der Sicherung fehlgeschlagen: {error}	L'écriture de la sauvegarde a échoué : {error}	No se ha podido escribir la copia de seguridad: {error}
 err.restore.not_zip	The file is not a readable ZIP archive.	Die Datei ist kein lesbares ZIP-Archiv.	Le fichier n'est pas une archive ZIP lisible.	El archivo no es un archivo ZIP legible.
@@ -862,6 +934,9 @@ event.archive_started	New database started, the previous one is being archived: 
 event.archive_failed	Archiving failed, {name} is kept: {error}	Archivieren fehlgeschlagen, {name} bleibt erhalten: {error}	Échec de l'archivage, {name} est conservé : {error}	Error al archivar, se conserva {name}: {error}
 event.metrics_copy_failed	Reception history could not be taken over into the new database: {error}	Empfangsverlauf konnte nicht in die neue Datenbank übernommen werden: {error}	L'historique de réception n'a pas pu être repris dans la nouvelle base de données : {error}	No se pudo copiar el historial de recepción a la nueva base de datos: {error}
 event.archive_done	Archive finished: {name}	Archiv fertig: {name}	Archive terminée : {name}	Archivo terminado: {name}
+event.undervoltage	Undervoltage: the power supply is too weak	Unterspannung: das Netzteil ist zu schwach	Sous-tension : l'alimentation est trop faible	Subtensión: la fuente de alimentación es demasiado débil
+event.receiver_offline	Receiver unreachable	Empfänger nicht erreichbar	Récepteur injoignable	Receptor inaccesible
+event.receiver_online	Receiver reachable again	Empfänger wieder erreichbar	Récepteur de nouveau joignable	Receptor accesible de nuevo
 
 # Aircraft list
 err.reflist.too_large	The list is larger than {mb} MB (unpacked).	Die Liste ist entpackt größer als {mb} MB.	La liste dépasse {mb} Mo (décompressée).	La lista supera los {mb} MB (descomprimida).

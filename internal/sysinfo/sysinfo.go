@@ -1,4 +1,4 @@
-// Package sysinfo reads load, temperature, memory, traffic and the
+// Package sysinfo reads load, temperature, memory, traffic, the WLAN signal and the
 // undervoltage alarm of the computer ADSBWatch runs on from /proc and /sys.
 // Everything is readable without special rights. It is only active on Linux.
 //
@@ -19,7 +19,8 @@ import (
 // Snapshot holds the values of one reading. A nil field means that the value is
 // not available. The rates need two readings.
 type Snapshot struct {
-	CPU       *float64      `json:"cpu_pct,omitempty"` // all cores together, 0 to 100
+	CPU       *float64      `json:"cpu_pct,omitempty"`   // all cores together, 0 to 100
+	Cores     []float64     `json:"cpu_cores,omitempty"` // per core, 0 to 100; only with more than one core
 	Temp      *float64      `json:"temp_c,omitempty"`
 	MemPct    *float64      `json:"mem_pct,omitempty"`
 	MemUsed   *float64      `json:"mem_used_bytes,omitempty"`
@@ -29,8 +30,10 @@ type Snapshot struct {
 	NetTx     *float64      `json:"net_tx,omitempty"`
 	DiskRead  *float64      `json:"disk_r,omitempty"` // bytes per second
 	DiskWrite *float64      `json:"disk_w,omitempty"`
-	SDCard    bool          `json:"sd_card"` // the disk values are those of the memory card
+	SDCard    bool          `json:"sd_card"`            // the disk values are those of the memory card
+	WLAN      *float64      `json:"wlan_dbm,omitempty"` // signal of the connected WLAN
 	Power     *Undervoltage `json:"undervoltage,omitempty"`
+	Info      *Info         `json:"info,omitempty"`
 }
 
 // Undervoltage is the alarm of the power supply. Seen and LastMS only cover the
@@ -51,11 +54,14 @@ var (
 // counters are the two running totals of a network interface or a disk.
 type counters [2]uint64
 
+// cpuTime is the busy and the total time of all cores or of one.
+type cpuTime struct{ busy, total uint64 }
+
 type reading struct {
-	ts                time.Time
-	cpuBusy, cpuTotal uint64
-	hasCPU            bool
-	net, disk         map[string]counters // by name, nil if not readable
+	ts        time.Time
+	cpu       *cpuTime            // all cores, nil if not readable
+	cores     []cpuTime           // cpu0, cpu1 … in order; nil if not readable
+	net, disk map[string]counters // by name, nil if not readable
 }
 
 // Reader reads the values. Read is meant to be called from one goroutine at a
@@ -67,6 +73,10 @@ type Reader struct {
 	powerSeen bool
 	powerLast time.Time
 
+	staticRead bool
+	static     static
+	ifaces     func() []Iface // nil = no addresses
+
 	mu   sync.Mutex
 	last *Snapshot
 }
@@ -75,8 +85,15 @@ type Reader struct {
 // Reader without any values.
 func New(root string) *Reader { return &Reader{root: root} }
 
-// NewSystem creates a Reader for this computer.
-func NewSystem() *Reader { return New(defaultRoot()) }
+// NewSystem creates a Reader for this computer. Only on the computer itself
+// ("/") are its network addresses listed, never in the demo of the Mac.
+func NewSystem() *Reader {
+	r := New(defaultRoot())
+	if r.root == "/" {
+		r.ifaces = systemIfaces
+	}
+	return r
+}
 
 // Last returns the snapshot of the latest Read, nil if it had no value. It must
 // not be changed.
@@ -98,10 +115,19 @@ func (r *Reader) Read(now time.Time) *Snapshot {
 		dt = 0
 	}
 
-	cur.cpuBusy, cur.cpuTotal, cur.hasCPU = r.cpuTimes()
-	if p := r.prev; cur.hasCPU && p.hasCPU && cur.cpuTotal > p.cpuTotal && cur.cpuBusy >= p.cpuBusy {
-		if busy, total := cur.cpuBusy-p.cpuBusy, cur.cpuTotal-p.cpuTotal; busy <= total {
-			s.CPU = number(float64(busy) / float64(total) * 100)
+	cur.cpu, cur.cores = r.cpuTimes()
+	if cur.cpu != nil && r.prev.cpu != nil {
+		s.CPU = load(*r.prev.cpu, *cur.cpu)
+	}
+	if n := len(cur.cores); n > 1 && n == len(r.prev.cores) {
+		s.Cores = make([]float64, n)
+		for i := range cur.cores {
+			v := load(r.prev.cores[i], cur.cores[i])
+			if v == nil {
+				s.Cores = nil
+				break
+			}
+			s.Cores[i] = *v
 		}
 	}
 	if v, ok := r.integer("sys/class/thermal/thermal_zone0/temp"); ok {
@@ -112,10 +138,12 @@ func (r *Reader) Read(now time.Time) *Snapshot {
 	s.NetRx, s.NetTx = rates(r.prev.net, cur.net, dt, 1)
 	cur.disk, s.SDCard = r.disks()
 	s.DiskRead, s.DiskWrite = rates(r.prev.disk, cur.disk, dt, sectorSize)
+	s.WLAN = r.wlan()
 	s.Power = r.undervoltage(now)
+	s.Info = r.info(s.MemTotal)
 	r.prev = cur
 
-	if *s == (Snapshot{SDCard: s.SDCard}) {
+	if s.empty() {
 		s = nil
 	}
 	r.mu.Lock()
@@ -125,6 +153,30 @@ func (r *Reader) Read(now time.Time) *Snapshot {
 }
 
 func number(v float64) *float64 { return &v }
+
+// empty reports whether the snapshot has no value at all.
+func (s *Snapshot) empty() bool {
+	for _, v := range []*float64{s.CPU, s.Temp, s.MemPct, s.MemUsed, s.MemTotal, s.Swap, s.NetRx, s.NetTx,
+		s.DiskRead, s.DiskWrite, s.WLAN} {
+		if v != nil {
+			return false
+		}
+	}
+	return s.Cores == nil && s.Power == nil && s.Info == nil
+}
+
+// load returns the busy share in % between two readings, nil if no time passed
+// or a counter ran backwards.
+func load(prev, cur cpuTime) *float64 {
+	if cur.total <= prev.total || cur.busy < prev.busy {
+		return nil
+	}
+	busy, total := cur.busy-prev.busy, cur.total-prev.total
+	if busy > total {
+		return nil
+	}
+	return number(float64(busy) / float64(total) * 100)
+}
 
 func (r *Reader) file(name string) (string, bool) {
 	b, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(name)))
@@ -153,34 +205,81 @@ func numbers(fields []string) ([]uint64, bool) {
 	return out, true
 }
 
-// cpuTimes reads the line of all cores in /proc/stat: user, nice, system, idle,
-// iowait, irq, softirq, steal. The guest times are already part of user and nice.
-func (r *Reader) cpuTimes() (busy, total uint64, ok bool) {
+// cpuTimes reads the lines of all cores and of each core in /proc/stat. The cores
+// are only returned if they are numbered from 0 without a gap.
+func (r *Reader) cpuTimes() (all *cpuTime, cores []cpuTime) {
 	s, ok := r.file("proc/stat")
 	if !ok {
-		return 0, 0, false
+		return nil, nil
 	}
+	coresOK := true
 	for _, line := range strings.Split(s, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 5 || f[0] != "cpu" {
+		if len(f) < 5 || !strings.HasPrefix(f[0], "cpu") {
 			continue
 		}
-		if len(f) > 9 {
-			f = f[:9]
-		}
-		v, ok := numbers(f[1:])
-		if !ok {
-			return 0, 0, false
-		}
-		for i, x := range v {
-			total += x
-			if i != 3 && i != 4 { // idle, iowait
-				busy += x
+		t, ok := cpuLine(f[1:])
+		if f[0] == "cpu" {
+			if ok && all == nil {
+				all = &t
 			}
+			continue
 		}
-		return busy, total, true
+		if n, err := strconv.Atoi(f[0][3:]); !ok || err != nil || n != len(cores) {
+			coresOK = false
+		} else {
+			cores = append(cores, t)
+		}
 	}
-	return 0, 0, false
+	if !coresOK {
+		cores = nil
+	}
+	return all, cores
+}
+
+// cpuLine adds up the times of one line of /proc/stat: user, nice, system, idle,
+// iowait, irq, softirq, steal. The guest times are already part of user and nice.
+func cpuLine(f []string) (cpuTime, bool) {
+	if len(f) > 8 {
+		f = f[:8]
+	}
+	v, ok := numbers(f)
+	if !ok {
+		return cpuTime{}, false
+	}
+	var t cpuTime
+	for i, x := range v {
+		t.total += x
+		if i != 3 && i != 4 { // idle, iowait
+			t.busy += x
+		}
+	}
+	return t, true
+}
+
+// wlan reads the signal level of the first WLAN interface in /proc/net/wireless
+// (dBm). The kernel writes it with a dot behind the number.
+func (r *Reader) wlan() *float64 {
+	s, ok := r.file("proc/net/wireless")
+	if !ok {
+		return nil
+	}
+	for _, line := range strings.Split(s, "\n") {
+		i := strings.IndexByte(line, ':')
+		if i < 0 || !strings.HasPrefix(strings.TrimSpace(line[:i]), "wlan") {
+			continue
+		}
+		f := strings.Fields(line[i+1:]) // status, link, level, noise …
+		if len(f) < 3 {
+			return nil
+		}
+		v, err := strconv.ParseFloat(strings.TrimSuffix(f[2], "."), 64)
+		if err != nil || v < -120 || v > -1 {
+			return nil
+		}
+		return number(v)
+	}
+	return nil
 }
 
 func (r *Reader) memory(s *Snapshot) {

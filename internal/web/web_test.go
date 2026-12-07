@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -231,5 +232,39 @@ func TestStatusIncludesZoneCount(t *testing.T) {
 	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
 	if st.InZone != 3 {
 		t.Fatalf("in_zone: %d", st.InZone)
+	}
+}
+
+func TestStatusReceiverHost(t *testing.T) {
+	s := newServer()
+	body := get(s.Handler(), "/api/status", "127.0.0.1:1").Body.String()
+	if strings.Contains(body, "receiver_host") {
+		t.Fatalf("receiver_host without callback: %s", body)
+	}
+	raw, err := os.ReadFile("../../testdata/status-piaware.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := adsb.ParseHost(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ReceiverHost = func(time.Time) *adsb.Host { return h }
+	body = get(s.Handler(), "/api/status", "127.0.0.1:1").Body.String()
+	for _, never := range []string{"site_url", "example.com", "00000"} {
+		if strings.Contains(body, never) {
+			t.Errorf("%q in the answer: %s", never, body)
+		}
+	}
+	var st StatusDTO
+	json.Unmarshal([]byte(body), &st)
+	rh := st.ReceiverHost
+	if rh == nil || len(rh.Services) != 4 || rh.Services[2].Name != "mlat" || rh.Services[2].Status != "amber" ||
+		rh.PiAwareVersion != "11.1" || rh.Dump1090Version != "10.2" || rh.UptimeS == nil || *rh.UptimeS != 86461 {
+		t.Fatalf("%+v", rh)
+	}
+	s.ReceiverHost = func(time.Time) *adsb.Host { return nil }
+	if body = get(s.Handler(), "/api/status", "127.0.0.1:1").Body.String(); strings.Contains(body, "receiver_host") {
+		t.Fatalf("receiver_host while not valid: %s", body)
 	}
 }

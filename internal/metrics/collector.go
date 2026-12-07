@@ -96,7 +96,7 @@ func (c *Collector) Flush() *Record {
 		}
 		found = true
 		v := Value{float32(a.sum / float64(a.n)), float32(a.min), float32(a.max)}
-		if Key(k) == RangeMax || Key(k) >= RangeDir { // the value of the minute is its maximum
+		if Key(k) == RangeMax || Key(k) >= RangeDir && Key(k) < RangeDir+Sectors { // the value of the minute is its maximum
 			v.Avg, v.Min = v.Max, v.Max
 		}
 		r.Values[k] = v

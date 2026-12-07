@@ -3,6 +3,8 @@ package adsb
 import (
 	"math"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -167,5 +169,55 @@ func TestParseReceiver(t *testing.T) {
 		if err != nil || r.Lat != nil || r.Lon != nil {
 			t.Errorf("%s: err=%v r=%+v", doc, err, r)
 		}
+	}
+}
+
+func TestParseHostFile(t *testing.T) {
+	h, err := ParseHost(readTestdata(t, "status-piaware.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Service{
+		{"piaware", "green", "PiAware 11.1 is running"},
+		{"adept", "green", "Connected to FlightAware and logged in"},
+		{"mlat", "amber", "Multilateration synchronized with 3 nearby receivers"}, // control character removed
+		{"radio", "green", "Received Mode S data recently"},
+	}
+	if !reflect.DeepEqual(h.Services, want) {
+		t.Errorf("services %+v", h.Services)
+	}
+	if h.PiAwareVersion != "11.1" || h.Dump1090Version != "10.2" || h.Uptime == nil || *h.Uptime != 86461 {
+		t.Errorf("versions %q %q, uptime %v", h.PiAwareVersion, h.Dump1090Version, h.Uptime)
+	}
+	if h.Temp == nil || *h.Temp != 52.5 || h.CPU == nil || *h.CPU != 17 {
+		t.Errorf("temp %v, cpu %v", h.Temp, h.CPU)
+	}
+}
+
+func TestParseHostWrongValues(t *testing.T) {
+	long := strings.Repeat("ä", 250)
+	h, err := ParseHost([]byte(`{
+		"piaware": {"status": "blue", "message": "x"},
+		"adept": "green",
+		"mlat": {"status": "red", "message": "` + long + `"},
+		"radio": {"status": "amber", "message": 5},
+		"gps": {"status": "green", "message": "not read"},
+		"piaware_version": "` + strings.Repeat("9", 50) + `",
+		"dump1090_version": 10,
+		"system_uptime": -1
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Service{{"mlat", "red", strings.Repeat("ä", maxMessage)}, {"radio", "amber", ""}}
+	if !reflect.DeepEqual(h.Services, want) {
+		t.Errorf("services %+v", h.Services)
+	}
+	if h.PiAwareVersion != strings.Repeat("9", maxVersion) || h.Dump1090Version != "" || h.Uptime != nil {
+		t.Errorf("versions %q %q, uptime %v", h.PiAwareVersion, h.Dump1090Version, h.Uptime)
+	}
+	h, _ = ParseHost([]byte(`{}`))
+	if h.Services != nil || h.PiAwareVersion != "" || h.Uptime != nil {
+		t.Errorf("empty document: %+v", h)
 	}
 }

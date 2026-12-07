@@ -351,9 +351,15 @@ with 100 % meaning all processor cores together. <b>Decoder CPU load</b> covers 
 
 <h3 id="pages-status">Status</h3>
 <figure><img src="manual/status.png" alt="Status page"></figure>
-<p>Look here if something does not work: version (32 or 64-bit), uptime and memory; whether the receiver is online,
-the detected decoder, the last error and the clock offset; the state of the database, the next write and the free
-space; and under <b>Recent system events</b> what the service has done and what went wrong.</p>
+<p>Look here if something does not work. On the left, <b>Receiver</b>: whether it is online, the detected decoder,
+the last error and the clock offset. With PiAware, below that come its four status lights <b>PiAware</b>,
+<b>FlightAware</b>, <b>MLAT</b> and <b>Radio</b> (green, amber or red, with PiAware’s own message), the versions of
+PiAware and the decoder, and how long the receiver device has been running. They are hidden for other decoders. If
+PiAware runs on the same Pi as ADSBWatch, the values are read from its local file, otherwise over the network. On the
+right, <b>Service</b> (version, 32 or 64-bit, uptime and memory), <b>Database</b> (state, next write, free space) and
+<b>Database files</b>. Under <b>Recent system events</b> you see what the service has done and what went wrong, for
+example undervoltage or the receiver being unreachable and back again. Above the list a line counts the warnings and
+errors of the last 7 days; the switch <b>Warnings and errors</b> hides the infos, and the list scrolls on its own.</p>
 <p><b>Database files</b> shows the folder and the size of each file: <code>adsbwatch.db</code> holds the overflights,
 <code>aircraft.db</code> the aircraft data (with the number of aircraft and how many are unknown) and
 <code>reference.db</code> your <a href="#settings-aircraft-list">aircraft list</a> (when it was loaded and how many
@@ -362,9 +368,14 @@ entries it has).</p>
 <p><b>This Raspberry Pi (ADSBWatch)</b> always describes the computer ADSBWatch runs on, even if the receiver is
 another one. It shows CPU, temperature, memory, network and memory card. Choose one of the five fields to see it in
 the large chart below, with its lowest, average and highest value. The small curves in the fields always cover 24 h,
-even if you choose another period for the large chart. Swap on <code>zram</code> stays in memory and does not wear the
-memory card. <b>Power supply</b> tells you whether there has been undervoltage since ADSBWatch started; the line is
-missing if the Pi cannot report it. On systems other than Linux the whole card is hidden.</p>
+even if you choose another period for the large chart. Under the CPU chart, <b>Per core</b> shows one small chart for
+each processor core (0–100 %) with its highest value; a Pi with a single core, such as the Pi Zero, has none. If the Pi
+is connected by WLAN, the Network field shows the signal strength in dBm (closer to 0 is better), and the Network
+chart gets a second chart with the WLAN signal. Swap on <code>zram</code> stays in memory and does not wear the
+memory card. At the bottom the card lists model, total memory, operating system (32 or 64-bit, kernel), host name,
+local IPv4 addresses (LAN and WLAN) and the uptime since the Pi was switched on. <b>Power supply</b> tells you whether
+there has been undervoltage since ADSBWatch started; the line is missing if the Pi cannot report it. On systems other
+than Linux the whole card is hidden.</p>
 
 <div class="chapter"><span class="n">4</span><h2 id="settings">Settings</h2></div>
 <div class="side">
@@ -423,7 +434,7 @@ page and then the map. <span class="def">Default: empty</span></td></tr>
 last reception (at most 4 hours before it entered). A flight ends after 5 minutes without reception. Aircraft that
 never enter the zone are not stored.</p>
 <table class="fields"><tbody>
-<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 600 km. A large radius with a wide altitude range stores almost every flight: that takes a lot of space and writes a lot, above all on a Pi Zero, so limit how long tracks are kept. With altitudes up to 2000 m, more than about 200 km hardly adds anything (radio horizon). <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0 to 600 km. 0 switches storing off: no new overflights are stored (stored ones stay), the blue circle and the filter “Storage zone only” disappear; list, map and alerts keep working. A large radius with a wide altitude range stores almost every flight: that takes a lot of space and writes a lot, above all on a Pi Zero, so limit how long tracks are kept. With altitudes up to 2000 m, more than about 200 km hardly adds anything (radio horizon). <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 </tbody></table>
 </section>
@@ -452,13 +463,19 @@ minute and is reachable again. <span class="def">Default: on</span></td></tr>
 </tbody></table>
 
 <h3 id="settings-mail-alert-mails">Mail (alert mails)</h3>
-<p>Mails are plain text in the chosen language and units. An alert mail contains callsign, registration and, if known,
+<p>Mails are in the chosen language and units. An alert mail contains callsign, registration and, if known,
 type, operator and mission, along with altitude, distance, direction and a link to the overflight in your network.
 The subject names the aircraft by callsign and registration. If the registration is not known yet when the alert
 fires, the mail is sent without it.</p>
+<p>Alert and system mails are plain text. The weekly summary is a light HTML mail with a plain text version for mail
+programs that show only text. It covers the previous week, Monday to Sunday, mostly compared with the week before:
+overflights, different aircraft, missions and alerts, overflights per day, up to five missions and alerts, reception
+(largest and typical range, messages per second, how long the receiver was reachable) and the state of this Raspberry
+Pi and, if it reports values, of the receiver. A value is shown in red only if it needs attention: temperature from
+70 °C, less than 10 % free disk space, any undervoltage, or the receiver unreachable for more than an hour in total.</p>
 <table class="fields"><tbody>
 <tr data-field="mail.send"><td>Send mails</td><td>Off: no alert, summary or system mail is sent; alerts are still recorded in the alert log as “Mails off”. The test mail still works. <span class="def">Default: on</span></td></tr>
-<tr data-field="mail.weekly"><td>Weekly summary (Mondays 8:00)</td><td>A mail with the figures of the previous week (Monday to Sunday): overflights, different aircraft, missions (military and government) and alerts, with a link to the Statistics page. If the device was off on Monday, it follows later in the same week; switched on during the week, it is sent right away. It does not count towards the mails per hour. <span class="def">Default: off</span></td></tr>
+<tr data-field="mail.weekly"><td>Weekly summary (Mondays 8:00)</td><td>A mail with the figures of the previous week (Monday to Sunday, see above), with a link to the Statistics page. If the device was off on Monday, it follows later in the same week; switched on during the week, it is sent right away. It does not count towards the mails per hour. <span class="def">Default: off</span></td></tr>
 <tr data-field="mail.preset"><td>Preset</td><td>web.de, GMX or Custom server. For web.de and GMX the next three fields are filled in and locked. <span class="def">Default: web.de</span></td></tr>
 <tr data-field="mail.server mail.port mail.security"><td>SMTP server / Port / Security</td><td>The outgoing mail server of your provider (only the host name), its port (1 to 65535) and encryption:
 usually 587 with STARTTLS or 465 with SSL/TLS; none only for a mail server in your own network. Certificates are checked. <span class="def">Default: smtp.web.de / 587 / STARTTLS</span></td></tr>
@@ -488,7 +505,7 @@ the <a href="#settings-aircraft-list">aircraft list</a>, is described below.</p>
 <figure><img src="manual/settings-databases.png" alt="Databases box on the Settings page"><figcaption>The Databases box, with an invented aircraft list loaded</figcaption></figure>
 </div>
 <table class="fields"><tbody>
-<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without passwords. Store it on your computer.</td></tr>
+<tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without passwords. Store it on your computer. Preparing it can take a few minutes on a Pi Zero with a large database: a small spinner with the elapsed time shows that it is running. Only one backup download or restore runs at a time, also across tabs and devices; until it is finished, both buttons are locked.</td></tr>
 <tr data-field="dbrestore dbfile"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file: it replaces all three databases and the settings; the current data is lost. The path of the database, the mail password and the settings password stay. A changed port applies after a restart. Backups made by older versions hold no settings, so yours stay. A file that does not fit changes nothing. Needs at least 1 GB of free space.</td></tr>
 <tr data-field="ovclear"><td>Overflights: <span class="btn">Clear …</span></td><td>Deletes all overflights, tracks, alert log entries and the history of the measurements.</td></tr>
 <tr data-field="database.retention_months"><td>Keep tracks (months, 0 = unlimited)</td><td>Older tracks (the stored positions) are deleted at night; the overflights themselves are always kept. Up to 600. <span class="def">Default: 0</span></td></tr>

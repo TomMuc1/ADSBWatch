@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/big"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
@@ -186,7 +187,7 @@ const body = "Grüße, Zeile 2\n"
 func TestSendPlain(t *testing.T) {
 	f := &fakeServer{authUser: "u", authPass: "pw"}
 	startFake(t, f)
-	if err := Send(baseSettings(f, "none", nil), rcpts, subj, body); err != nil {
+	if err := Send(baseSettings(f, "none", nil), rcpts, Message{Subject: subj, Text: body}); err != nil {
 		t.Fatal(err)
 	}
 	checkMail(t, f)
@@ -196,7 +197,7 @@ func TestSendSTARTTLS(t *testing.T) {
 	cert, pool := testCert(t)
 	f := &fakeServer{authUser: "u", authPass: "pw", starttls: true, cert: cert}
 	startFake(t, f)
-	if err := Send(baseSettings(f, "starttls", pool), rcpts, subj, body); err != nil {
+	if err := Send(baseSettings(f, "starttls", pool), rcpts, Message{Subject: subj, Text: body}); err != nil {
 		t.Fatal(err)
 	}
 	checkMail(t, f)
@@ -206,7 +207,7 @@ func TestSendImplicitTLS(t *testing.T) {
 	cert, pool := testCert(t)
 	f := &fakeServer{authUser: "u", authPass: "pw", implicit: true, cert: cert}
 	startFake(t, f)
-	if err := Send(baseSettings(f, "tls", pool), rcpts, subj, body); err != nil {
+	if err := Send(baseSettings(f, "tls", pool), rcpts, Message{Subject: subj, Text: body}); err != nil {
 		t.Fatal(err)
 	}
 	checkMail(t, f)
@@ -217,7 +218,7 @@ func TestCertificateIsVerified(t *testing.T) {
 	f := &fakeServer{authUser: "u", authPass: "pw", starttls: true, cert: cert}
 	startFake(t, f)
 	// Default system roots do not know the self-signed test certificate.
-	err := Send(baseSettings(f, "starttls", nil), rcpts, subj, body)
+	err := Send(baseSettings(f, "starttls", nil), rcpts, Message{Subject: subj, Text: body})
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Fatalf("expected TLS failure, got %v", err)
 	}
@@ -231,7 +232,7 @@ func TestAuthErrorHasHint(t *testing.T) {
 	startFake(t, f)
 	s := baseSettings(f, "none", nil)
 	s.Password = "falsch"
-	err := Send(s, rcpts, subj, body)
+	err := Send(s, rcpts, Message{Subject: subj, Text: body})
 	if err == nil || !strings.Contains(err.Error(), "external access") || !strings.Contains(err.Error(), "535") {
 		t.Fatalf("err = %v", err)
 	}
@@ -243,7 +244,7 @@ func TestAuthErrorHasHint(t *testing.T) {
 func TestStartTLSMissing(t *testing.T) {
 	f := &fakeServer{authUser: "u", authPass: "pw"} // offers no STARTTLS
 	startFake(t, f)
-	err := Send(baseSettings(f, "starttls", nil), rcpts, subj, body)
+	err := Send(baseSettings(f, "starttls", nil), rcpts, Message{Subject: subj, Text: body})
 	if err == nil || !strings.Contains(err.Error(), "does not offer STARTTLS") {
 		t.Fatalf("err = %v", err)
 	}
@@ -251,18 +252,18 @@ func TestStartTLSMissing(t *testing.T) {
 
 func TestInputValidationAndHeaderInjection(t *testing.T) {
 	s := Settings{Server: "127.0.0.1", Port: 1, From: "nonsense"}
-	if err := Send(s, rcpts, "x", "y"); err == nil || !strings.Contains(err.Error(), "sender") {
+	if err := Send(s, rcpts, Message{Subject: "x", Text: "y"}); err == nil || !strings.Contains(err.Error(), "sender") {
 		t.Errorf("from: %v", err)
 	}
 	s.From = "a@b.de"
-	if err := Send(s, nil, "x", "y"); err == nil {
+	if err := Send(s, nil, Message{Subject: "x", Text: "y"}); err == nil {
 		t.Error("no recipients accepted")
 	}
-	if err := Send(s, []string{"kaputt"}, "x", "y"); err == nil || !strings.Contains(err.Error(), "kaputt") {
+	if err := Send(s, []string{"kaputt"}, Message{Subject: "x", Text: "y"}); err == nil || !strings.Contains(err.Error(), "kaputt") {
 		t.Errorf("rcpt: %v", err)
 	}
 	from, _ := mail.ParseAddress("a@b.de")
-	msg := string(buildMessage(from, []string{"c@d.de"}, "Hallo\r\nBcc: evil@x.de", "t", time.Now()))
+	msg := string(buildMessage(from, []string{"c@d.de"}, Message{Subject: "Hallo\r\nBcc: evil@x.de", Text: "t"}, time.Now()))
 	if strings.Contains(msg, "\r\nBcc:") {
 		t.Error("header injection possible")
 	}
@@ -272,8 +273,97 @@ func TestConnectionRefused(t *testing.T) {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	err := Send(Settings{Server: "127.0.0.1", Port: port, From: "a@b.de", Timeout: time.Second}, []string{"c@d.de"}, "x", "y")
+	err := Send(Settings{Server: "127.0.0.1", Port: port, From: "a@b.de", Timeout: time.Second}, []string{"c@d.de"}, Message{Subject: "x", Text: "y"})
 	if err == nil || !strings.Contains(err.Error(), "Connection to") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestHTMLMessageStructure(t *testing.T) {
+	from, _ := mail.ParseAddress("ADSB <adsb@example.org>")
+	png := make([]byte, 300) // long enough for several base64 lines
+	for i := range png {
+		png[i] = byte(i)
+	}
+	msg := buildMessage(from, []string{"c@d.de"}, Message{
+		Subject: "Wochenübersicht",
+		Text:    "Grüße\nZeile 2\n",
+		HTML:    `<p>Grüße</p><img src="cid:icon@adsbwatch">`,
+		Images:  []Image{{CID: "icon@adsbwatch", Type: "image/png", Data: png}},
+	}, time.Now())
+	for _, line := range strings.Split(string(msg), "\r\n") {
+		if len(line) > 78 {
+			t.Errorf("line too long (%d): %q", len(line), line)
+		}
+	}
+	m, err := mail.ReadMessage(strings.NewReader(string(msg)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/alternative" || params["boundary"] == "" {
+		t.Fatalf("top: %q %v %v", mt, params, err)
+	}
+	alt := multipart.NewReader(m.Body, params["boundary"])
+	part := func(r *multipart.Reader) (*multipart.Part, string, map[string]string, []byte) {
+		t.Helper()
+		p, err := r.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ct, ps, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		var data []byte
+		if p.Header.Get("Content-Transfer-Encoding") == "base64" {
+			data, err = io.ReadAll(base64.NewDecoder(base64.StdEncoding, p))
+		} else {
+			data, err = io.ReadAll(p)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, ct, ps, data
+	}
+
+	_, ct, ps, data := part(alt)
+	if ct != "text/plain" || ps["charset"] != "utf-8" || string(data) != "Grüße\r\nZeile 2\r\n" {
+		t.Errorf("text part: %q %v %q", ct, ps, data)
+	}
+	_, ct, ps, data = part(alt)
+	if ct != "multipart/related" || ps["boundary"] == "" || ps["boundary"] == params["boundary"] {
+		t.Fatalf("related part: %q %v", ct, ps)
+	}
+	rel := multipart.NewReader(strings.NewReader(string(data)), ps["boundary"])
+	_, ct, ps, html := part(rel)
+	if ct != "text/html" || ps["charset"] != "utf-8" || !strings.Contains(string(html), "<p>Grüße</p>") {
+		t.Errorf("html part: %q %v %q", ct, ps, html)
+	}
+	p, ct, _, img := part(rel)
+	cid := strings.Trim(p.Header.Get("Content-ID"), "<>")
+	if ct != "image/png" || string(img) != string(png) || !strings.HasPrefix(p.Header.Get("Content-Disposition"), "inline") {
+		t.Errorf("image part: %q %v", ct, p.Header)
+	}
+	if !strings.Contains(string(html), `src="cid:`+cid+`"`) {
+		t.Errorf("cid %q not referenced in html", cid)
+	}
+	if _, err := rel.NextPart(); err != io.EOF {
+		t.Errorf("extra related part: %v", err)
+	}
+	if _, err := alt.NextPart(); err != io.EOF {
+		t.Errorf("extra alternative part: %v", err)
+	}
+}
+
+func TestRandomBoundaries(t *testing.T) {
+	from, _ := mail.ParseAddress("a@b.de")
+	m := Message{Subject: "s", Text: "t", HTML: "<p>t</p>"}
+	a := buildMessage(from, []string{"c@d.de"}, m, time.Now())
+	b := buildMessage(from, []string{"c@d.de"}, m, time.Now())
+	get := func(msg []byte) string {
+		mm, _ := mail.ReadMessage(strings.NewReader(string(msg)))
+		_, ps, _ := mime.ParseMediaType(mm.Header.Get("Content-Type"))
+		return ps["boundary"]
+	}
+	if get(a) == "" || get(a) == get(b) {
+		t.Errorf("boundaries %q %q", get(a), get(b))
 	}
 }

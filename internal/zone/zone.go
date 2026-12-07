@@ -163,7 +163,8 @@ func (p Params) sample(ts time.Time, lat, lon float64, geom, baro, gs, trk *floa
 	if h, src, ok := geo.FlightAltM(baro, geom, ground); ok {
 		s.HeightM, s.HeightSrc = &h, src
 	}
-	in := s.HeightM != nil && s.DistM <= p.RadiusM && *s.HeightM >= p.HeightFromM && *s.HeightM <= p.HeightToM
+	// Radius 0 switches the storage zone off: nothing is in it, not even right above the house.
+	in := p.RadiusM > 0 && s.HeightM != nil && s.DistM <= p.RadiusM && *s.HeightM >= p.HeightFromM && *s.HeightM <= p.HeightToM
 	s.InZone = in
 	return s, in
 }

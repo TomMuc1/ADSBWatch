@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,17 +39,23 @@ const (
 
 	// The values of status.json count only while the file is being renewed.
 	hostMaxAge = 30 * time.Second
+
+	// Where PiAware writes status.json on its own computer.
+	piawareStatusPath = "/run/piaware/status.json"
 )
 
 // Receiver fetches stats.json and receiver.json from next to the aircraft.json
-// in use, and status.json (PiAware) from the root of the same server. All files
-// are optional. Everything is forgotten when the address changes. The location
+// in use, and status.json (PiAware) from the root of the same server. If that
+// server is this computer and PiAware's own status.json is fresh, the file is read
+// instead of asking the server. All files are optional. Everything is forgotten when the address changes. The location
 // is kept in memory only and never logged.
 type Receiver struct {
 	Logf func(format string, args ...interface{}) // default log.Printf
 
 	aircraftURL func() string
 	client      *http.Client
+	statusPath  string                // PiAware's status.json on this computer
+	isLocal     func(host string) bool // whether a host name or address is this computer
 
 	mu           sync.Mutex
 	base         string    // aircraft.json URL the values below belong to
@@ -86,7 +95,7 @@ func (s schedule) due(now time.Time) bool {
 // currently in use, "" if there is none (replay).
 func NewReceiver(aircraftURL func() string) *Receiver {
 	return &Receiver{Logf: log.Printf, aircraftURL: aircraftURL, client: &http.Client{},
-		reported: map[string]bool{}}
+		statusPath: piawareStatusPath, isLocal: isLocalHost, reported: map[string]bool{}}
 }
 
 // Run keeps the values up to date until ctx is cancelled.
@@ -136,15 +145,35 @@ func (r *Receiver) Update(ctx context.Context, now time.Time) {
 func (r *Receiver) Host(now time.Time) (temp, cpu *float64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sync()
-	if r.host.Time == nil || r.hostChanged.IsZero() {
-		return nil, nil
-	}
-	// now may be slightly older than a request that ran meanwhile.
-	if age := now.Sub(r.hostChanged); age > hostMaxAge || age < -hostMaxAge {
+	if !r.hostValid(now) {
 		return nil, nil
 	}
 	return r.host.Temp, r.host.CPU
+}
+
+// HostInfo returns status lights, versions and uptime of the receiver's device
+// from status.json, nil under the same conditions as Host or when the file has
+// none of them.
+func (r *Receiver) HostInfo(now time.Time) *adsb.Host {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.host
+	if !r.hostValid(now) || (len(h.Services) == 0 && h.PiAwareVersion == "" && h.Dump1090Version == "" && h.Uptime == nil) {
+		return nil
+	}
+	return &adsb.Host{Services: append([]adsb.Service(nil), h.Services...),
+		PiAwareVersion: h.PiAwareVersion, Dump1090Version: h.Dump1090Version, Uptime: h.Uptime}
+}
+
+// hostValid reports whether the values of status.json count at now. r.mu must be held.
+func (r *Receiver) hostValid(now time.Time) bool {
+	r.sync()
+	if r.host.Time == nil || r.hostChanged.IsZero() {
+		return false
+	}
+	// now may be slightly older than a request that ran meanwhile.
+	age := now.Sub(r.hostChanged)
+	return age <= hostMaxAge && age >= -hostMaxAge
 }
 
 // TakeStats returns the statistics that arrived since the last call, or nil.
@@ -256,10 +285,14 @@ func (r *Receiver) updateReceiver(ctx context.Context, base string, now time.Tim
 }
 
 func (r *Receiver) updateStatus(ctx context.Context, base string, now time.Time) {
-	var body []byte
-	u, err := rootURL(base, statusFile)
-	if err == nil {
-		body, _, err = r.get(ctx, u)
+	body, ok := r.localStatus(base, now)
+	var err error
+	if !ok {
+		var u string
+		u, err = rootURL(base, statusFile)
+		if err == nil {
+			body, _, err = r.get(ctx, u)
+		}
 	}
 	var h *adsb.Host
 	if err == nil {
@@ -286,6 +319,60 @@ func (r *Receiver) updateStatus(ctx context.Context, base string, now time.Time)
 		}
 		r.hostTime = h.Time
 	}
+}
+
+// localStatus reads PiAware's status.json from this computer when base points
+// to it and the file was changed within hostMaxAge of now.
+func (r *Receiver) localStatus(base string, now time.Time) ([]byte, bool) {
+	u, err := url.Parse(base)
+	if err != nil || r.statusPath == "" || !r.isLocal(u.Hostname()) {
+		return nil, false
+	}
+	f, err := os.Open(r.statusPath)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	if age := now.Sub(fi.ModTime()); age > hostMaxAge || age < -hostMaxAge {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBody+1))
+	if err != nil || len(b) > maxBody {
+		return nil, false
+	}
+	return b, true
+}
+
+// isLocalHost reports whether host (name or address, from a URL) is this computer.
+func isLocalHost(host string) bool {
+	return localHost(host, net.InterfaceAddrs)
+}
+
+func localHost(host string, addrs func() ([]net.Addr, error)) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	list, err := addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range list {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // report logs a failing file once, until it has worked again. r.mu must be held.
