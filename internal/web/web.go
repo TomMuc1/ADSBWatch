@@ -52,6 +52,8 @@ type Server struct {
 	Metrics MetricsSource
 	// DBCopy copies the running database to a new file (backup); nil = not available.
 	DBCopy func(dst string) error
+	// MetricsCopy copies the running metrics.db to a new file (backup); nil = left out.
+	MetricsCopy func(dst string) error
 	// BackupState remembers the last download of a backup; nil = no reminder. BackupDir is
 	// the folder of the automatic backups, "" = switched off.
 	BackupState *backup.StateFile
@@ -60,12 +62,13 @@ type Server struct {
 	// none). With DBCopy, ACCopy and ACDir it makes up /api/backup; nil = left out.
 	RefCopy func(dst string) error
 	// Restore puts the databases of the backup ZIP at zipPath in place; list replaces the
-	// aircraft list ("" = removes it). ClearDB and ClearAircraft empty one database. All
-	// three are nil without databases.
+	// aircraft list ("" = removes it). ClearDB, ClearMetrics and ClearAircraft empty one
+	// database. All four are nil without databases.
 	// Free reports the free bytes in a folder (checked before a restore); nil = not checked.
 	Free          func(dir string) (uint64, error)
 	Restore       func(zipPath string, list func(src string) error) error
 	ClearDB       func() error
+	ClearMetrics  func() error
 	ClearAircraft func() error
 	// Events returns the newest system events (database + pending), newest first. Optional.
 	Events func(n int) ([]store.Event, error)
@@ -141,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
 	mux.HandleFunc("/api/db", s.dbInfo)
 	mux.HandleFunc("/api/db/clear", s.guard(s.dbClear))
+	mux.HandleFunc("/api/metricsdb/clear", s.guard(s.metricsClear))
 	mux.HandleFunc("/api/acdb/clear", s.guard(s.acdbClear))
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)

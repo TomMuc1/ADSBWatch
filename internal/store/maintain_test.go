@@ -71,16 +71,17 @@ func TestMaintainRetentionOptimizeVacuum(t *testing.T) {
 	if r2, err := w.Maintain(now.Add(24*time.Hour), 2); err != nil || r2.Vacuumed {
 		t.Errorf("second run: %+v %v", r2, err)
 	}
-	var msg string
-	w.db.SQL.QueryRow(`SELECT message FROM events WHERE message LIKE '{"k":"event.vacuumed"%'`).Scan(&msg)
-	if !strings.Contains(i18n.Unpack("de", msg), "Datenbank verkleinert (") || !strings.Contains(i18n.Unpack("en", msg), "% free)") {
-		t.Errorf("vacuum event: %q", msg)
-	}
-	// The maintenance summaries are queued as system events and written by the next flush.
+	// The vacuum and the maintenance summaries are queued as system events and written to
+	// metrics.db by the next flush.
 	if err := w.Flush(now.Add(48 * time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, w.db, `SELECT COUNT(*) FROM events WHERE message LIKE '{"k":"event.maintenance%'`); n != 3 {
+	var msg string
+	w.mdb.SQL.QueryRow(`SELECT message FROM events WHERE message LIKE '{"k":"event.vacuumed"%'`).Scan(&msg)
+	if !strings.Contains(i18n.Unpack("de", msg), "Datenbank verkleinert (") || !strings.Contains(i18n.Unpack("en", msg), "% free)") {
+		t.Errorf("vacuum event: %q", msg)
+	}
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM events WHERE message LIKE '{"k":"event.maintenance%'`); n != 3 {
 		t.Errorf("maintenance events: %d", n)
 	}
 }

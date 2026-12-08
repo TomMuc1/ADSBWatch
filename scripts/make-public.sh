@@ -13,6 +13,10 @@ ALLOW=(
 	testdata/receiver.json testdata/stats-fa.json testdata/stats-readsb.json testdata/status-piaware.json
 	Makefile go.mod go.sum .gitignore LICENSE THIRD_PARTY.md README.md
 )
+# Committed but never published (pathspecs for git archive).
+EXCLUDE=(
+	":(exclude)menubar/KNOWN-ISSUES.md"
+)
 
 [ $# -eq 1 ] || { echo "usage: $0 <target-dir>" >&2; exit 2; }
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,7 +41,7 @@ if [ -n "$(git status --porcelain -- "${ALLOW[@]}")" ]; then
 fi
 
 find "$TARGET" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-git archive --format=tar HEAD -- "${ALLOW[@]}" | tar -x -C "$TARGET"
+git archive --format=tar HEAD -- "${ALLOW[@]}" "${EXCLUDE[@]}" | tar -x -C "$TARGET"
 echo "make-public: $(cd "$TARGET" && find . -path ./.git -prune -o -type f -print | wc -l | tr -d ' ') files in $TARGET (from $(git rev-parse --short HEAD))"
 
 "$SRC/scripts/check-private.sh" "$TARGET"

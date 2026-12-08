@@ -37,6 +37,7 @@ func dlServer(t *testing.T) (*Server, string) {
 	}
 	t.Cleanup(func() { ac.Close(time.Now()) })
 	s.DBCopy = func(dst string) error { return wr.CopyTo(dst, time.Now()) }
+	s.MetricsCopy = func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) }
 	s.ACCopy = func(dst string) error { return ac.CopyTo(dst, time.Now()) }
 	s.ACDir = ac.Dir
 	s.Now = func() time.Time { return time.Date(2026, 11, 26, 9, 5, 0, 0, time.UTC) }
@@ -101,12 +102,15 @@ func TestBackup(t *testing.T) {
 		if fi := store.Inspect(filepath.Join(out, "adsbwatch.db")); !fi.Valid {
 			t.Errorf("overflights invalid: %+v", fi)
 		}
+		if mi := store.InspectMetrics(filepath.Join(out, "metrics.db")); !mi.Valid {
+			t.Errorf("metrics.db invalid: %+v", mi)
+		}
 		a := acdb.New(func() string { return filepath.Join(out, acdb.FileName) }, func() string { return "" }, time.Hour)
 		if err := a.Load(); err != nil {
 			t.Errorf("aircraft invalid: %v", err)
 		}
 		a.Close(time.Now())
-		if len(want) == 4 {
+		if len(want) == 5 {
 			l, err := reflist.Open(filepath.Join(out, reflist.FileName))
 			if err != nil {
 				t.Fatal(err)
@@ -133,12 +137,12 @@ func TestBackup(t *testing.T) {
 	if err := s.Config.SetMailPassword("geheim"); err != nil {
 		t.Fatal(err)
 	}
-	check([]string{"adsbwatch.db", "aircraft.db", "config.json"})
+	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "metrics.db"})
 	if err := m.Upload("a.csv", strings.NewReader(testList), int64(len(testList))); err != nil {
 		t.Fatal(err)
 	}
 	m.Wait()
-	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "reference.db"})
+	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "metrics.db", "reference.db"})
 
 	// a copy that fails: an error answer, nothing left behind
 	s.RefCopy = func(dst string) error {

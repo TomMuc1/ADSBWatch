@@ -52,7 +52,7 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	var jobErr error = i18n.E("err.backup.aborted")
 	defer func() { s.jobs.finish(s.now(), jobErr) }()
 
-	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Aircraft: s.ACCopy, List: s.RefCopy}
+	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Metrics: s.MetricsCopy, Aircraft: s.ACCopy, List: s.RefCopy}
 	if s.Config != nil {
 		src.Settings = s.Config.Export
 	}

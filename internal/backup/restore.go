@@ -21,6 +21,9 @@ import (
 const (
 	// DBName is the entry of the overflight database, whatever its file is called.
 	DBName = "adsbwatch.db"
+	// MetricsName is the entry of the reception values and system events (store.MetricsPath).
+	// A backup of 1.10.0 or older has none: they are still in its overflight database.
+	MetricsName = store.MetricsFileName
 	// UploadName is where an uploaded backup is kept in the data folder.
 	UploadName = "restore.part"
 	// MaxUpload is the largest ZIP that is accepted.
@@ -40,6 +43,7 @@ type Targets struct {
 	// Overflights and Aircraft put the file at src in place ("" = empty) and return where the
 	// previous file is now; calling them with that path takes the replacement back.
 	Overflights func(src string) (old string, err error)
+	Metrics     func(src string) (old string, err error)
 	Aircraft    func(src string) (old string, err error)
 	// List puts the aircraft list in place, "" = none. It changes nothing if it fails.
 	List func(src string) error
@@ -68,7 +72,8 @@ func CheckSpace(dir string, free func(string) (uint64, error)) error {
 }
 
 // Restore replaces the databases in dir by those in the ZIP at zipPath. On an error the
-// databases are as before.
+// databases are as before. metrics.db goes first: without one in the ZIP it becomes empty,
+// and the overflight database of the backup moves its values there when it is opened.
 func Restore(ctx context.Context, zipPath, dir string, t Targets) error {
 	if err := CheckSpace(dir, t.Free); err != nil {
 		return err
@@ -97,18 +102,22 @@ func Restore(ctx context.Context, zipPath, dir string, t Targets) error {
 		}
 	}
 
+	oldM, err := t.Metrics(files[MetricsName])
+	if err != nil {
+		return fileError(MetricsName, err)
+	}
 	oldDB, err := t.Overflights(files[DBName])
 	if err != nil {
-		return fileError(DBName, err)
+		return takeBack(fileError(DBName, err), step{t.Metrics, oldM})
 	}
 	oldAC, err := t.Aircraft(files[acdb.FileName])
 	if err != nil {
-		return takeBack(fileError(acdb.FileName, err), step{t.Overflights, oldDB})
+		return takeBack(fileError(acdb.FileName, err), step{t.Overflights, oldDB}, step{t.Metrics, oldM})
 	}
 	var undo func() error
 	if apply != nil {
 		if undo, err = apply(); err != nil {
-			return takeBack(fileError(ConfigName, err), step{t.Aircraft, oldAC}, step{t.Overflights, oldDB})
+			return takeBack(fileError(ConfigName, err), step{t.Aircraft, oldAC}, step{t.Overflights, oldDB}, step{t.Metrics, oldM})
 		}
 	}
 	if err := t.List(files[reflist.FileName]); err != nil {
@@ -118,9 +127,9 @@ func Restore(ctx context.Context, zipPath, dir string, t Targets) error {
 				cause = i18n.E("err.restore.rollback", "error", err)
 			}
 		}
-		return takeBack(cause, step{t.Aircraft, oldAC}, step{t.Overflights, oldDB})
+		return takeBack(cause, step{t.Aircraft, oldAC}, step{t.Overflights, oldDB}, step{t.Metrics, oldM})
 	}
-	for _, p := range []string{oldDB, oldAC} {
+	for _, p := range []string{oldDB, oldM, oldAC} {
 		if p != "" {
 			if err := swap.Remove(p); err != nil && t.Logf != nil {
 				t.Logf("restore: %v", err)
@@ -164,7 +173,7 @@ func unpack(ctx context.Context, zipPath, dir string, files map[string]string) e
 	seen := map[string]bool{}
 	for _, f := range zr.File {
 		switch f.Name {
-		case DBName, acdb.FileName, reflist.FileName, ConfigName: // exactly these, no folders
+		case DBName, MetricsName, acdb.FileName, reflist.FileName, ConfigName: // exactly these, no folders
 		default:
 			return i18n.E("err.restore.content", "name", shorten(f.Name))
 		}
@@ -252,6 +261,15 @@ func check(files map[string]string) error {
 	default:
 		return fileError(DBName, i18n.E("err.db.not_ours"))
 	}
+	if p, ok := files[MetricsName]; ok {
+		switch mi := store.InspectMetrics(p); {
+		case mi.Valid:
+		case mi.Error != "":
+			return i18n.E("err.restore.file", "name", MetricsName, "error", mi.Error)
+		default:
+			return fileError(MetricsName, i18n.E("err.db.not_ours"))
+		}
+	}
 	if err := acdb.Inspect(files[acdb.FileName]); err != nil {
 		return fileError(acdb.FileName, err)
 	}
@@ -275,7 +293,7 @@ func Clean(dbPath string) error {
 			first = err
 		}
 	}
-	for _, p := range []string{dbPath, filepath.Join(dir, acdb.FileName), filepath.Join(dir, reflist.FileName)} {
+	for _, p := range []string{dbPath, store.MetricsPath(dbPath), filepath.Join(dir, acdb.FileName), filepath.Join(dir, reflist.FileName)} {
 		old := p + swap.OldSuffix
 		if _, err := os.Stat(old); err != nil {
 			continue

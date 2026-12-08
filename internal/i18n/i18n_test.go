@@ -23,10 +23,16 @@ func TestTextsComplete(t *testing.T) {
 		sort.Strings(p)
 		return strings.Join(p, " ")
 	}
+	selectable := map[string]bool{}
+	for _, l := range Langs {
+		selectable[l] = true
+	}
 	for key, m := range tab {
-		for _, l := range Langs {
+		for _, l := range Columns {
 			if strings.TrimSpace(m[l]) == "" {
-				t.Errorf("%s: column %s is empty", key, l)
+				if selectable[l] {
+					t.Errorf("%s: column %s is empty", key, l)
+				}
 			} else if got, want := placeholders(m[l]), placeholders(m[Default]); got != want {
 				t.Errorf("%s: placeholders of %s are %q, en has %q", key, l, got, want)
 			}
@@ -102,9 +108,9 @@ func TestUsedKeysExist(t *testing.T) {
 	}
 }
 
-// testHeader follows Langs, so that adding a language does not break the tests below.
+// testHeader follows Columns, so that adding a language does not break the tests below.
 // Their rows only fill the first four columns (en, de, fr, es); new ones go last.
-var testHeader = "key\t" + strings.Join(Langs, "\t") + "\n"
+var testHeader = "key\t" + strings.Join(Columns, "\t") + "\n"
 
 func TestLookup(t *testing.T) {
 	old := table
@@ -124,7 +130,8 @@ func TestLookup(t *testing.T) {
 		lang string
 		n    int
 		want string
-	}{{"en", 0, "0 many"}, {"en", 1, "1 one"}, {"de", 2, "2 viele"}, {"fr", 0, "0 un"}, {"fr", 1, "1 un"}, {"fr", 2, "2 plus"}} {
+	}{{"en", 0, "0 many"}, {"en", 1, "1 one"}, {"de", 2, "2 viele"}, {"fr", 0, "0 un"}, {"fr", 1, "1 un"}, {"fr", 2, "2 plus"},
+		{"pt", 0, "0 one"}, {"pt", 2, "2 many"}, {"nl", 0, "0 many"}} {
 		if got := N(c.lang, "c", c.n); got != c.want {
 			t.Errorf("%s %d: %q, want %q", c.lang, c.n, got, c.want)
 		}
@@ -134,9 +141,23 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestLangsAreColumns(t *testing.T) {
+	for i, l := range Langs {
+		if Columns[i] != l {
+			t.Errorf("Langs[%d] = %s, Columns has %s: selectable languages must be the first columns", i, l, Columns[i])
+		}
+		if locales[l] == "" {
+			t.Errorf("%s has no locale", l)
+		}
+	}
+	if Valid("pt") != (len(Langs) > 6) || Locale("xx") != "en-GB" {
+		t.Error("Valid/Locale")
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	h := testHeader
-	tooMany := "a" + strings.Repeat("\tx", len(Langs)+1) + "\n"
+	tooMany := "a" + strings.Repeat("\tx", len(Columns)+1) + "\n"
 	for _, s := range []string{"", "key\ten\tde\n", h + tooMany, h + "a\t1\na\t1\n"} {
 		if _, err := parse(s); err == nil {
 			t.Errorf("no error for %q", s)

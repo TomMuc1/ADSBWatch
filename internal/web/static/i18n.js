@@ -29,7 +29,8 @@
   }
   // Plural: key.one / key.other, {n} is filled with n.
   function tn(key, n, params) {
-    var one = n === 1 || (lang === "fr" && n >= 0 && n < 2);
+    // 0 is singular in French and Brazilian Portuguese.
+    var one = n === 1 || (n === 0 && (lang === "fr" || lang === "pt"));
     var p = { n: n };
     for (var k in params || {}) p[k] = params[k];
     return t(key + (one ? ".one" : ".other"), p);

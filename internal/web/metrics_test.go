@@ -35,7 +35,7 @@ func msgsRecord(ts time.Time, v float32) *metrics.Record {
 // in [from, to), with msgs = value.
 func metricsDB(t *testing.T, path string, res int64, from, to time.Time, value float32) {
 	t.Helper()
-	d, err := store.Open(path)
+	d, err := store.OpenMetrics(store.MetricsPath(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,9 +287,17 @@ func TestMetricsNeverWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	var n int
-	if err := d.SQL.QueryRow(`SELECT (SELECT count(*) FROM passes) + (SELECT count(*) FROM metrics)`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("%d rows written: %v", n, err)
+	m, err := store.OpenMetrics(store.MetricsPath(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	var n, k int
+	if err := d.SQL.QueryRow(`SELECT count(*) FROM passes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d passes written: %v", n, err)
+	}
+	if err := m.SQL.QueryRow(`SELECT count(*) FROM metrics`).Scan(&k); err != nil || k != 0 {
+		t.Fatalf("%d values written: %v", k, err)
 	}
 }
 
@@ -352,7 +360,7 @@ func TestMetricsRecent(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "m.db")
 	// Only in the database: msgs until 2 minutes ago, noise until 10 minutes ago.
 	metricsDB(t, p, 60, metricsNow.Add(-time.Hour), metricsNow.Add(-2*time.Minute), 10)
-	d, err := store.Open(p)
+	d, err := store.OpenMetrics(store.MetricsPath(p))
 	if err != nil {
 		t.Fatal(err)
 	}

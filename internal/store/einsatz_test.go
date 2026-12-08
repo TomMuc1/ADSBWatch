@@ -28,7 +28,7 @@ func metaVersion(d *DB) string {
 
 func TestMigrationV4ToV5AddsEinsatz(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v4.db")
-	d, _ := Open(p)
+	d := openAt(t, p, 7)
 	undoV7(t, d)
 	d.SQL.Exec(`DROP INDEX passes_einsatz`)
 	d.SQL.Exec(`ALTER TABLE passes DROP COLUMN einsatz`)
@@ -116,7 +116,7 @@ func TestRecalcEinsatz(t *testing.T) {
 	}
 	blocks := 0
 	guard := func(fn func() error) error { blocks++; return fn() }
-	got, err := RecalcEinsatz(d, peek, guard)
+	got, _, err := RecalcEinsatz(d, peek, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,19 +141,13 @@ func TestRecalcEinsatz(t *testing.T) {
 	if v := metaVersion(d); v != strconv.Itoa(einsatz.Version) {
 		t.Fatalf("meta %q", v)
 	}
-	if count(t, d, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.mission_reevaluated"%'`) != 1 {
-		t.Fatal("event missing")
-	}
-	// same version: nothing to do, no second event
-	if got, err := RecalcEinsatz(d, peek, nil); err != nil || got != 0 {
+	// same version: nothing to do
+	if got, _, err := RecalcEinsatz(d, peek, nil); err != nil || got != 0 {
 		t.Fatalf("second run: %d %v", got, err)
-	}
-	if count(t, d, `SELECT count(*) FROM events`) != 1 {
-		t.Fatal("second event")
 	}
 	// rule version changed: runs again
 	d.SQL.Exec(`UPDATE meta SET value = '0'`)
-	if got, _ := RecalcEinsatz(d, peek, nil); got != n+2 {
+	if got, _, _ := RecalcEinsatz(d, peek, nil); got != n+2 {
 		t.Fatalf("after version change: %d", got)
 	}
 }
@@ -161,11 +155,11 @@ func TestRecalcEinsatz(t *testing.T) {
 func TestRecalcEinsatzEmptyDBSetsVersionWithoutEvent(t *testing.T) {
 	d, _ := Open(filepath.Join(t.TempDir(), "e.db"))
 	defer d.Close()
-	if got, err := RecalcEinsatz(d, nil, nil); err != nil || got != 0 {
+	if got, _, err := RecalcEinsatz(d, nil, nil); err != nil || got != 0 {
 		t.Fatalf("%d %v", got, err)
 	}
-	if metaVersion(d) != strconv.Itoa(einsatz.Version) || count(t, d, `SELECT count(*) FROM events`) != 0 {
-		t.Fatal("version not set or event written")
+	if metaVersion(d) != strconv.Itoa(einsatz.Version) {
+		t.Fatal("version not set")
 	}
 }
 
@@ -185,7 +179,7 @@ func TestWriterRecalcsAfterOpenAndStopsWhenReplaced(t *testing.T) {
 	if c, _ := einsatzOf(t, w.db, "3ea001"); c != einsatz.Mil {
 		t.Fatalf("not re-evaluated after open: %q", c)
 	}
-	if count(t, w.db, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.mission_reevaluated","a":{%"n":"1"%'`) != 1 {
+	if evCount(t, w, `{"k":"event.mission_reevaluated","a":{%"n":"1"%`) != 1 {
 		t.Fatal("event missing")
 	}
 	// a stale database is refused by the guard
@@ -239,7 +233,7 @@ func TestWriterReclassify(t *testing.T) {
 	military.Store(false)
 	w.Reclassify()
 	check("after remove", "")
-	if n := count(t, w.db, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.mission_reevaluated"%'`); n != 3 {
+	if n := evCount(t, w, `{"k":"event.mission_reevaluated"%`); n != 3 {
 		t.Fatalf("events: %d, want 3 (open, import, remove)", n)
 	}
 

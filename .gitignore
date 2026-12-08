@@ -10,3 +10,6 @@ testdata/*.ndjson
 privat/
 # public source tree with its own git repository (created by "make public")
 public/
+
+# Work files of tools/i18n/translate.py
+tools/i18n/work/

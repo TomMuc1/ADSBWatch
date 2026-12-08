@@ -41,7 +41,7 @@ func cookieOf(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 var guarded = [][2]string{
 	{"PUT", "/api/config"}, {"POST", "/api/mail/test"}, {"POST", "/api/reflist/load"},
 	{"POST", "/api/reflist/upload"}, {"POST", "/api/reflist/remove"}, {"POST", "/api/backup/restore"},
-	{"POST", "/api/db/clear"}, {"POST", "/api/acdb/clear"},
+	{"POST", "/api/db/clear"}, {"POST", "/api/metricsdb/clear"}, {"POST", "/api/acdb/clear"},
 }
 
 func TestSettingsLock(t *testing.T) {

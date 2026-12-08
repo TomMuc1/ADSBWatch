@@ -85,8 +85,8 @@
 <div class="panel"><div class="pb" id="manualhint"></div></div>
 <div id="msg"></div>
 <form id="f" autocomplete="off" novalidate>
-<fieldset class="panel"><div class="ph">Language / Sprache / Langue / Idioma</div><div class="pb">
-  <select id="language" data-t="str" aria-label="Language / Sprache / Langue / Idioma" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
+<fieldset class="panel"><div class="ph" data-i18n="settings.language">Language</div><div class="pb">
+  <select id="language" data-t="str" data-i18n-aria="settings.language" aria-label="Language" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="nl">Nederlands</option><option value="it">Italiano</option><option value="pt">Português</option></select>
   <label for="units" data-i18n="settings.units">Units</label>
   <select id="units" data-t="str" style="max-width:220px"><option value="metric" data-i18n="settings.units.metric">Metric (km, m, km/h)</option><option value="imperial" data-i18n="settings.units.imperial">Imperial (mi, ft, mph)</option><option value="aviation" data-i18n="settings.units.aviation">Aviation (NM, ft, kt)</option></select>
   <label for="timezone" data-i18n="settings.timezone">Time zone</label>
@@ -172,6 +172,11 @@
     <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
     <input type="file" id="rlfile" disabled>
     <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration.</small>
+  </div>
+  <div class="rule dbs">
+    <div class="hd"><span class="dot" id="medot"></span><span data-i18n="settings.dbs.metrics"></span><small id="mename"></small><span class="sp"></span><span class="size" id="mesize"></span><button type="button" id="meclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
+    <p id="meinfo" data-i18n="common.loading">Loading …</p>
+    <p id="meerr" class="bad" role="alert" hidden></p>
   </div>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.display">Display</div><div class="pb">
@@ -359,7 +364,7 @@ function loadFiles() {
     var f = s.files;
     if (!f) return;
     backupHint(f.dir);
-    [["ov", f.overflights, true], ["ac", f.aircraft, true], ["rl", f.list, f.list.loaded]].forEach(function(x) {
+    [["ov", f.overflights, true], ["ac", f.aircraft, true], ["rl", f.list, f.list.loaded], ["me", f.metrics, true]].forEach(function(x) {
       $(x[0] + "name").textContent = x[1].name;
       $(x[0] + "size").textContent = x[2] && x[1].bytes != null ? fmtSize(x[1].bytes) : "";
     });
@@ -376,7 +381,20 @@ function loadOverflights() {
     $("ovinfo").textContent = text;
     setText("overr", w && !w.ok ? "✘ " + (w.error || t("status.unreachable")) : "");
     dot("ovdot", ok ? "ok" : "bad");
-  }).catch(function() { $("ovinfo").textContent = t("common.unavailable"); dot("ovdot", "bad"); });
+    loadMetrics(d.metrics, w);
+  }).catch(function() { $("ovinfo").textContent = t("common.unavailable"); dot("ovdot", "bad"); dot("medot", "bad"); });
+}
+// The box of metrics.db; the writer state is shared with the overflight database, its error names the file.
+function loadMetrics(m, w) {
+  var text = t("common.unavailable"), err = m && m.error ? m.error : w && !w.ok && /metrics\.db/.test(w.error || "") ? w.error : "";
+  if (m && m.valid) {
+    text = tn("settings.dbs.events", m.events, {n:I18N.num(m.events)});
+    if (m.since_ts) text += " " + t("settings.dbs.since", {date:I18N.date(m.since_ts)});
+    if (m.written_ms) text += ", " + t("settings.dbs.written", {time:shortTime(m.written_ms)});
+  }
+  $("meinfo").textContent = text;
+  setText("meerr", err ? "✘ " + err : "");
+  dot("medot", m && m.valid && !err ? "ok" : "bad");
 }
 function loadAC() {
   getJSON("/api/acdb").then(function(a) {
@@ -427,7 +445,7 @@ function showList() {
   if (s) dot("rldot", error ? "bad" : s.loaded ? "ok" : "");
   $("rlload").disabled = $("rlfile").disabled = busy;
   $("dbrestore").disabled = busy || !!bkJob;
-  $("ovclear").disabled = $("acclear").disabled = busy;
+  $("ovclear").disabled = $("acclear").disabled = $("meclear").disabled = busy;
   $("dbdownload").disabled = $("dlgbackup").disabled = !!bkJob;
   $("dlgyes").disabled = restoreAsking && !!bkJob;
   // With an error there may be a damaged file, which must be removable too.
@@ -547,7 +565,7 @@ function confirmDialog(title, text, yesLabel, finalLabel) {
     $("ov").hidden = false; no.focus();
   });
 }
-// clearDB empties one of the two databases ADSBWatch fills itself.
+// clearDB empties one of the databases ADSBWatch fills itself.
 function clearDB(url, errorID, titleKey, textKey) {
   confirmDialog(t(titleKey), t(textKey), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (!yes) return;
@@ -560,6 +578,7 @@ function clearDB(url, errorID, titleKey, textKey) {
 }
 $("ovclear").addEventListener("click", function() { clearDB("/api/db/clear", "overr", "settings.dbs.clear_overflights_title", "settings.dbs.clear_overflights"); });
 $("acclear").addEventListener("click", function() { clearDB("/api/acdb/clear", "acerr", "settings.dbs.clear_aircraft_title", "settings.dbs.clear_aircraft"); });
+$("meclear").addEventListener("click", function() { clearDB("/api/metricsdb/clear", "meerr", "settings.dbs.clear_metrics_title", "settings.dbs.clear_metrics"); });
 $("rlclear").addEventListener("click", function() {
   confirmDialog(t("settings.dbs.clear_list_title"), t("settings.dbs.clear_list"), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (yes) listAction("/api/reflist/remove", EMPTY_JSON);

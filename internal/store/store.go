@@ -19,6 +19,11 @@ import (
 type DB struct {
 	SQL  *sql.DB
 	Path string
+	// MoveErr is set while the reception values and system events of an overflight database
+	// of schema 7 could not be moved to metrics.db yet (see Open); Moved counts the rows the
+	// last move copied.
+	MoveErr error
+	Moved   int
 }
 
 // migrations[i] upgrades the schema from version i to i+1. Never edit released entries.
@@ -72,14 +77,75 @@ ALTER TABLE alarms ADD COLUMN einsatz TEXT;
 ALTER TABLE alarms ADD COLUMN einsatz_grund TEXT;
 DROP INDEX passes_hex;
 CREATE INDEX passes_hex_ts ON passes(hex, first_ts);`,
+	// v8: reception values and system events live in metrics.db. The tables are dropped only
+	// after their rows were copied there: moveOut runs right before this step (moveStep).
+	`DROP TABLE metrics;
+DROP TABLE events;`,
+}
+
+// moveStep is the index in migrations of the step that moves the reception values and the
+// system events to metrics.db (schema 8, see moveOut).
+const moveStep = 7
+
+// metricsMigrations[i] upgrades metrics.db from version i to i+1. Never edit released entries.
+var metricsMigrations = []string{
+	// v1: the tables as they were in schema 7 of adsbwatch.db, events with an index by time
+	`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID;
+CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT);
+CREATE INDEX events_ts ON events(ts);`,
 }
 
 // SchemaVersion is the schema version this build creates and expects.
 func SchemaVersion() int { return len(migrations) }
 
-// Open opens (and creates) the database at path, enables WAL and foreign keys and
-// migrates the schema. A database written by a newer version is refused.
+// MetricsSchemaVersion is the version of metrics.db this build creates and expects.
+func MetricsSchemaVersion() int { return len(metricsMigrations) }
+
+// MetricsFileName is the name of the file with the reception values and system events.
+const MetricsFileName = "metrics.db"
+
+// MetricsPath is the metrics.db that belongs to the overflight database at dbPath: always
+// in the same folder. Should the overflight database itself be called metrics.db, the
+// values go to metrics-values.db, so that the two never share a file.
+func MetricsPath(dbPath string) string {
+	dir := filepath.Dir(dbPath)
+	if filepath.Base(dbPath) == MetricsFileName {
+		return filepath.Join(dir, "metrics-values.db")
+	}
+	return filepath.Join(dir, MetricsFileName)
+}
+
+// Open opens (and creates) the overflight database at path, enables WAL and foreign keys and
+// migrates the schema. A database written by a newer version is refused. A database of
+// schema 7 or older hands its reception values and system events over to metrics.db first
+// (see moveOut); if metrics.db cannot take them, the database stays at schema 7, which
+// serves everything that is left in it, MoveErr says why, and the writer tries again.
 func Open(path string) (*DB, error) {
+	d, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.migrate(migrations, d.moveOut); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// OpenMetrics opens (and creates) metrics.db at path, like Open.
+func OpenMetrics(path string) (*DB, error) {
+	d, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.migrate(metricsMigrations, nil); err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+func openFile(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, i18n.E("err.db.dir_unavailable", "error", err)
 	}
@@ -91,9 +157,10 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	d := &DB{SQL: sdb, Path: path}
-	if err := d.migrate(); err != nil {
+	// Without a query nothing has touched the file yet; the migration below does.
+	if _, err := d.Version(); err != nil {
 		sdb.Close()
-		return nil, err
+		return nil, i18n.E("err.db.unreadable", "error", err.Error())
 	}
 	if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 		sdb.Close()
@@ -112,20 +179,32 @@ func (d *DB) Version() (int, error) {
 	return v, err
 }
 
-func (d *DB) migrate() error {
+// migrate applies the steps of list the database does not have yet. For the overflight
+// database, move runs before step moveStep; if it fails, migrate stops there (see Open).
+func (d *DB) migrate(list []string, move func(m *DB) error) error {
 	v, err := d.Version()
 	if err != nil {
 		return i18n.E("err.db.unreadable", "error", err.Error())
 	}
-	if v > len(migrations) {
-		return i18n.E("err.db.newer", "schema", v, "known", len(migrations))
+	if v > len(list) {
+		return i18n.E("err.db.newer", "schema", v, "known", len(list))
 	}
-	for ; v < len(migrations); v++ {
+	for ; v < len(list); v++ {
+		if move != nil && v == moveStep {
+			if err := move(nil); err != nil {
+				if len(list) > moveStep+1 {
+					// Later steps may need the move; without it the database is unusable.
+					return i18n.E("err.db.migration", "schema", v+1, "error", err.Error())
+				}
+				d.MoveErr = err
+				return nil
+			}
+		}
 		tx, err := d.SQL.Begin()
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[v]); err != nil {
+		if _, err := tx.Exec(list[v]); err != nil {
 			tx.Rollback()
 			return i18n.E("err.db.migration", "schema", v+1, "error", err.Error())
 		}
@@ -138,7 +217,21 @@ func (d *DB) migrate() error {
 			return err
 		}
 	}
+	d.MoveErr = nil
 	return nil
+}
+
+// FinishMove completes a move that failed when the database was opened (MoveErr): it copies
+// to m (nil = open metrics.db itself) and then upgrades the schema.
+func (d *DB) FinishMove(m *DB) error {
+	if d.MoveErr == nil {
+		return nil
+	}
+	if err := d.moveOut(m); err != nil {
+		d.MoveErr = err
+		return err
+	}
+	return d.migrate(migrations, nil)
 }
 
 // urlPath escapes characters that have a meaning in a SQLite file: URI.

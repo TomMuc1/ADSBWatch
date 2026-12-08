@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"adsbwatch/internal/einsatz"
 
@@ -21,13 +20,18 @@ const (
 var errStale = errors.New("database replaced")
 
 // RecalcEinsatz re-evaluates the mission code of all stored passes when the rule version in
-// meta differs from einsatz.Version, then stores the version and a system event saying how many
-// passes were re-evaluated. peek supplies registration, operator and PiAware flags from the
+// meta differs from einsatz.Version, then stores the version. peek supplies registration, operator and PiAware flags from the
 // aircraft database (optional; stored registration/operator fill gaps). guard runs every
 // block (and the final step) under the caller's lock and may refuse with an error, which
-// ends the run; nil runs the blocks directly. It returns the number of evaluated passes.
-func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, error) {
+// ends the run; nil runs the blocks directly. It returns the number of evaluated passes and
+// how many of them changed; the system event about it is the caller's (it lives in metrics.db).
+func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (n, changed int, err error) {
 	return recalcPasses(d, false, peek, guard)
+}
+
+// recalcEvent is the system event about a re-evaluation of n passes.
+func recalcEvent(n, changed int) string {
+	return i18n.PackKey("event.mission_reevaluated", "n", n, "changed", changed, "version", strconv.Itoa(einsatz.Version))
 }
 
 // invalidateEinsatz forgets the stored rule version, so that the passes are re-evaluated even
@@ -39,7 +43,7 @@ func invalidateEinsatz(d *DB) error {
 
 // recalcPasses is RecalcEinsatz; force re-evaluates without comparing the version (the
 // aircraft data changed, not the rules).
-func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, error) {
+func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, int, error) {
 	if guard == nil {
 		guard = func(fn func() error) error { return fn() }
 	}
@@ -52,10 +56,10 @@ func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags strin
 		}
 		return err
 	}); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if !force && have == want {
-		return 0, nil
+		return 0, 0, nil
 	}
 	total, changed := 0, 0
 	var after int64
@@ -67,7 +71,7 @@ func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags strin
 			return err
 		})
 		if err != nil {
-			return total, err
+			return total, changed, err
 		}
 		total += n
 		if n < recalcBlock {
@@ -75,24 +79,11 @@ func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags strin
 		}
 	}
 	err := guard(func() error {
-		tx, err := d.SQL.Begin()
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			metaEinsatzVersion, want); err != nil {
-			return err
-		}
-		if total > 0 {
-			msg := i18n.PackKey("event.mission_reevaluated", "n", total, "changed", changed, "version", want)
-			if _, err := tx.Exec(`INSERT INTO events(ts, level, message) VALUES (?,?,?)`, time.Now().UnixMilli(), "info", msg); err != nil {
-				return err
-			}
-		}
-		return tx.Commit()
+		_, err := d.SQL.Exec(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			metaEinsatzVersion, want)
+		return err
 	})
-	return total, err
+	return total, changed, err
 }
 
 // recalcBlockTx re-evaluates up to recalcBlock passes with id > after in one transaction and

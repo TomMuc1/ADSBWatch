@@ -26,8 +26,19 @@ type live struct {
 	ac     *acdb.Lookup
 	refs   *reflist.Manager
 	claim  *reflist.Claim
+	failO  bool
 	failAC bool
 	failL  bool
+}
+
+// metricsSQL opens the metrics.db of l beside the writer's own connection.
+func (l *live) metricsSQL(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(l.dir, MetricsName)+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
 }
 
 func newLive(t *testing.T, mark string) *live {
@@ -42,6 +53,11 @@ func newLive(t *testing.T, mark string) *live {
 	if _, err := d.SQL.Exec(`INSERT INTO meta(key, value) VALUES ('mark', ?)`, mark); err != nil {
 		t.Fatal(err)
 	}
+	m := l.metricsSQL(t)
+	if _, err := m.Exec(`INSERT INTO metrics(res, ts, data) VALUES (60, 1, ?)`, mark); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
 	l.ac = acdb.New(func() string { return filepath.Join(l.dir, acdb.FileName) }, func() string { return "" }, time.Hour)
 	if err := l.ac.Load(); err != nil {
 		t.Fatal(err)
@@ -70,7 +86,13 @@ func (l *live) loadList(t *testing.T, reg string) {
 
 func (l *live) targets() Targets {
 	return Targets{
-		Overflights: func(src string) (string, error) { return l.wr.Replace(time.Now(), src) },
+		Overflights: func(src string) (string, error) {
+			if l.failO {
+				return "", errors.New("overflights fail")
+			}
+			return l.wr.Replace(time.Now(), src)
+		},
+		Metrics: func(src string) (string, error) { return l.wr.ReplaceMetrics(time.Now(), src) },
 		Aircraft: func(src string) (string, error) {
 			if l.failAC {
 				return "", errors.New("aircraft fail")
@@ -101,7 +123,8 @@ func (l *live) restore(t *testing.T, zipPath string, change func(*Targets)) erro
 	return Restore(context.Background(), zipPath, l.dir, tg)
 }
 
-// state is "<mark of the overflights> <registration in aircraft.db> <registration in the list>".
+// state is "<mark of the overflights> <mark in metrics.db> <registration in aircraft.db>
+// <registration in the list>".
 func (l *live) state(t *testing.T) string {
 	t.Helper()
 	d, err := l.wr.DB()
@@ -116,7 +139,13 @@ func (l *live) state(t *testing.T) string {
 	if !ok {
 		e.Registration = "-"
 	}
-	return mark + " " + l.ac.Peek("f00001").Registration + " " + e.Registration
+	m := l.metricsSQL(t)
+	defer m.Close()
+	var mm string
+	if err := m.QueryRow(`SELECT COALESCE(MAX(CAST(data AS TEXT)), '-') FROM metrics WHERE res = 60 AND ts = 1`).Scan(&mm); err != nil {
+		t.Fatal(err)
+	}
+	return mark + " " + mm + " " + l.ac.Peek("f00001").Registration + " " + e.Registration
 }
 
 // files are the databases of l as the entries of a backup.
@@ -126,6 +155,7 @@ func (l *live) files(t *testing.T) map[string][]byte {
 	out := map[string][]byte{}
 	for name, cp := range map[string]func(string) error{
 		DBName:           func(d string) error { return l.wr.CopyTo(d, time.Now()) },
+		MetricsName:      func(d string) error { return l.wr.CopyMetricsTo(d, time.Now()) },
 		acdb.FileName:    func(d string) error { return l.ac.CopyTo(d, time.Now()) },
 		reflist.FileName: l.refs.CopyTo,
 	} {
@@ -196,7 +226,7 @@ func TestRestore(t *testing.T) {
 	if err := l.restore(t, makeZip(t, source(t, true)), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.state(t); got != "new new LIST-NEW" {
+	if got := l.state(t); got != "new new new LIST-NEW" {
 		t.Errorf("with list: %s", got)
 	}
 	l.clean(t)
@@ -204,7 +234,7 @@ func TestRestore(t *testing.T) {
 	if err := l.restore(t, makeZip(t, source(t, false)), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.state(t); got != "new new -" {
+	if got := l.state(t); got != "new new new -" {
 		t.Errorf("without list: %s", got)
 	}
 	if _, err := os.Stat(filepath.Join(l.dir, reflist.FileName)); !os.IsNotExist(err) {
@@ -261,6 +291,8 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 		"broken database": {makeZip(t, with(DBName, garbage)), DBName},
 		"empty database":  {makeZip(t, with(DBName, []byte{})), DBName},
 		"broken list":     {makeZip(t, with(reflist.FileName, garbage)), reflist.FileName},
+		"broken metrics":  {makeZip(t, with(MetricsName, garbage)), MetricsName},
+		"newer metrics":   {makeZip(t, with(MetricsName, newer(MetricsName))), MetricsName},
 	} {
 		err := l.restore(t, c.zip, nil)
 		if err == nil || !strings.Contains(err.Error(), c.says) {
@@ -293,7 +325,7 @@ func TestRestoreRollsBack(t *testing.T) {
 	l.loadList(t, "LIST-OLD")
 	want := l.state(t)
 	z := makeZip(t, source(t, true))
-	for _, step := range []*bool{&l.failAC, &l.failL} {
+	for _, step := range []*bool{&l.failO, &l.failAC, &l.failL} {
 		*step = true
 		if err := l.restore(t, z, nil); err == nil {
 			t.Fatal("no error")
@@ -306,6 +338,58 @@ func TestRestoreRollsBack(t *testing.T) {
 	}
 }
 
+// A backup of 1.10.0 has no metrics.db: its reception values and events are in its overflight
+// database (schema 7). The running metrics.db is replaced by an empty one, which then takes them.
+func TestRestoreBackupWithoutMetrics(t *testing.T) {
+	l := newLive(t, "old")
+	files := source(t, false)
+	delete(files, MetricsName)
+	p := filepath.Join(t.TempDir(), DBName)
+	if err := os.WriteFile(p, files[DBName], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// schema 7 had both tables in the overflight database (step 8 drops them)
+	for _, q := range []string{
+		`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID`,
+		`CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT)`,
+		`INSERT INTO metrics(res, ts, data) VALUES (60, 1, 'v110'), (60, 61000, 'x')`,
+		`INSERT INTO events(id, ts, level, message) VALUES (5, 1000, 'warn', 'from 1.10.0')`,
+		`PRAGMA user_version = 7`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if files[DBName], err = os.ReadFile(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.restore(t, makeZip(t, files), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.state(t); got != "new v110 new -" {
+		t.Errorf("state: %s", got)
+	}
+	m := l.metricsSQL(t)
+	defer m.Close()
+	var n int
+	if err := m.QueryRow(`SELECT COUNT(*) FROM metrics`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("values in metrics.db: %d %v (the previous ones must be gone)", n, err)
+	}
+	if err := m.QueryRow(`SELECT COUNT(*) FROM events WHERE message = 'from 1.10.0'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("event of the backup: %d %v", n, err)
+	}
+	d, _ := l.wr.DB()
+	if v, _ := d.Version(); v != store.SchemaVersion() {
+		t.Errorf("overflight database at schema %d", v)
+	}
+	l.clean(t)
+}
+
 func TestClean(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "my.db")
@@ -313,6 +397,9 @@ func TestClean(t *testing.T) {
 	write("my.db.old", "the only copy") // interrupted between the two renames
 	write("aircraft.db", "current")
 	write("aircraft.db.old", "replaced")
+	write("metrics.db", "current")
+	write("metrics.db.old", "replaced")
+	write("metrics.db.restore.tmp", "x")
 	write("my.db.restore.tmp", "x")
 	write("aircraft.db.restore.tmp-wal", "x")
 	write(UploadName, "x")
@@ -325,7 +412,7 @@ func TestClean(t *testing.T) {
 	for _, e := range ents {
 		left = append(left, e.Name())
 	}
-	if got := strings.Join(left, " "); got != "adsbwatch-20261101-0800.zip aircraft.db my.db" {
+	if got := strings.Join(left, " "); got != "adsbwatch-20261101-0800.zip aircraft.db metrics.db my.db" {
 		t.Errorf("left: %s", got)
 	}
 	if b, _ := os.ReadFile(db); string(b) != "the only copy" {

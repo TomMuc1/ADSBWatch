@@ -32,7 +32,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) (*reflist.Claim, 
 	return c, true
 }
 
-// clearOne runs one of the two clear actions. apply tells whether the aircraft list has to be
+// clearOne runs one of the clear actions. apply tells whether the aircraft list has to be
 // applied again afterwards.
 func (s *Server) clearOne(w http.ResponseWriter, r *http.Request, clear func() error, apply bool) {
 	var req struct{}
@@ -67,6 +67,12 @@ func (s *Server) clearOne(w http.ResponseWriter, r *http.Request, clear func() e
 // dbClear serves POST /api/db/clear {}: an empty overflight database.
 func (s *Server) dbClear(w http.ResponseWriter, r *http.Request) {
 	s.clearOne(w, r, s.ClearDB, false)
+}
+
+// metricsClear serves POST /api/metricsdb/clear {}: an empty metrics.db (reception values
+// and system events).
+func (s *Server) metricsClear(w http.ResponseWriter, r *http.Request) {
+	s.clearOne(w, r, s.ClearMetrics, false)
 }
 
 // acdbClear serves POST /api/acdb/clear {}: an empty aircraft database.

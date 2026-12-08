@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"adsbwatch/internal/store"
 )
@@ -23,6 +24,7 @@ func (s *Server) dbInfo(w http.ResponseWriter, r *http.Request) {
 	if ms := lastWrite(path); ms > 0 {
 		out["written_ms"] = ms
 	}
+	out["metrics"] = s.metricsInfo(r, store.MetricsPath(path))
 	if s.DB != nil {
 		if db, err := s.DB(); err == nil {
 			var n int
@@ -33,6 +35,20 @@ func (s *Server) dbInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, out)
+}
+
+// metricsFile is the metrics.db part of /api/db. Values and events still waiting to be written
+// are not counted.
+type metricsFile struct {
+	store.MetricsInfo
+	Name      string `json:"name"`
+	WrittenMS int64  `json:"written_ms,omitempty"`
+}
+
+func (s *Server) metricsInfo(r *http.Request, path string) metricsFile {
+	m := metricsFile{MetricsInfo: store.InspectMetrics(path), Name: filepath.Base(path), WrittenMS: lastWrite(path)}
+	m.Error = s.tr(r, m.Error)
+	return m
 }
 
 // lastWrite is the newest change of the database file or its WAL (UTC ms), 0 if unknown.

@@ -150,7 +150,7 @@ func TestMigrationV6ToV7KeepsAlarms(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != 7 {
+	if v, _ := d.Version(); v != SchemaVersion() {
 		t.Fatalf("version %d", v)
 	}
 	for tbl, want := range map[string]int{"passes": 1, "positions": 1, "alarms": 2} {

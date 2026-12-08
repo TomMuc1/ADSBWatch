@@ -12,16 +12,16 @@ import (
 func TestEventsMergePendingAndStored(t *testing.T) {
 	w, p := newW(t)
 	good := *p
-	*p = filepath.Join(t.TempDir(), "gone", "\x00x.db")
-	w.Flush(t0) // fails: the outage event is pending
+	*p = "/dev/null/gone/x.db"
+	w.Flush(t0) // fails for both files: the outage events are pending
 	ev, err := w.Events(10)
-	if err != nil || len(ev) != 1 || ev[0].Level != "error" {
+	if err != nil || len(ev) != 2 || ev[0].Level != "error" || ev[1].Level != "error" {
 		t.Fatalf("pending only: %v %+v", err, ev)
 	}
 	*p = good
 	w.Flush(t0.Add(time.Minute)) // opens, writes pending + info events
 	for i := 0; i < 5; i++ {
-		w.db.SQL.Exec(`INSERT INTO events(ts, level, message) VALUES (?, 'info', ?)`, t0.Add(time.Duration(10+i)*time.Minute).UnixMilli(), fmt.Sprint("e", i))
+		w.mdb.SQL.Exec(`INSERT INTO events(ts, level, message) VALUES (?, 'info', ?)`, t0.Add(time.Duration(10+i)*time.Minute).UnixMilli(), fmt.Sprint("e", i))
 	}
 	w.sysEvent(t0.Add(time.Hour), "warn", "new and not yet written")
 	ev, err = w.Events(4)
@@ -57,7 +57,7 @@ func TestKeyEventsAcrossWeekBoundary(t *testing.T) {
 	from, to := t0.Add(24*time.Hour), t0.Add(8*24*time.Hour)
 	off, on := "event.receiver_offline", "event.receiver_online"
 	ins := func(ts time.Time, level, msg string) {
-		if _, err := w.db.SQL.Exec(`INSERT INTO events(ts, level, message) VALUES (?, ?, ?)`, ts.UnixMilli(), level, msg); err != nil {
+		if _, err := w.mdb.SQL.Exec(`INSERT INTO events(ts, level, message) VALUES (?, ?, ?)`, ts.UnixMilli(), level, msg); err != nil {
 			t.Fatal(err)
 		}
 	}

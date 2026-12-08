@@ -11,7 +11,7 @@ import (
 	"adsbwatch/internal/i18n"
 )
 
-// Event is one system event (SPEC 8, table events).
+// Event is one system event (SPEC 8, table events in metrics.db).
 type Event struct {
 	TS      int64  `json:"ts"`
 	Level   string `json:"level"` // info, warn, error
@@ -38,13 +38,13 @@ func (w *Writer) newest(n int, onlyImportant bool) ([]Event, error) {
 		}
 	}
 	var err error
-	if w.db != nil {
+	if w.mdb != nil {
 		where := ""
 		if onlyImportant {
 			where = ` WHERE level IN ('warn','error')`
 		}
 		var rows []Event
-		rs, qerr := w.db.SQL.Query(`SELECT ts, COALESCE(level,''), COALESCE(message,'') FROM events`+where+` ORDER BY ts DESC, id DESC LIMIT ?`, n)
+		rs, qerr := w.mdb.SQL.Query(`SELECT ts, COALESCE(level,''), COALESCE(message,'') FROM events`+where+` ORDER BY ts DESC, id DESC LIMIT ?`, n)
 		if qerr != nil {
 			err = qerr
 		} else {
@@ -102,10 +102,10 @@ func (w *Writer) EventCounts(since time.Time) (EventCounts, error) {
 			add(e.level, 1, e.ts.UnixMilli())
 		}
 	}
-	if w.db == nil {
+	if w.mdb == nil {
 		return c, nil
 	}
-	rs, err := w.db.SQL.Query(`SELECT level, COUNT(*), MAX(ts) FROM events WHERE ts >= ? AND level IN ('warn','error') GROUP BY level`, since.UnixMilli())
+	rs, err := w.mdb.SQL.Query(`SELECT level, COUNT(*), MAX(ts) FROM events WHERE ts >= ? AND level IN ('warn','error') GROUP BY level`, since.UnixMilli())
 	if err != nil {
 		return c, err
 	}
@@ -126,7 +126,7 @@ func (w *Writer) EventCounts(since time.Time) (EventCounts, error) {
 // time in [from, to), oldest first, and the newest one before from (nil if none; needed for
 // a state such as an outage that began earlier). Events still waiting to be written count too.
 func (w *Writer) KeyEvents(keys []string, from, to time.Time) (in []Event, before *Event, err error) {
-	db, err := w.current()
+	db, err := w.currentMetrics()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -251,4 +251,15 @@ func (w *Writer) SystemEvent(now time.Time, level, msg string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.sysEvent(now, level, msg)
+}
+
+// currentMetrics writes what is pending and returns the open metrics.db; it never opens one.
+func (w *Writer) currentMetrics() (*DB, error) {
+	w.flushIfPending()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.mdb == nil {
+		return nil, ErrNoDB
+	}
+	return w.mdb, nil
 }

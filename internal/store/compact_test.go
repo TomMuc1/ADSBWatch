@@ -84,11 +84,11 @@ func TestCompactFortyDays(t *testing.T) {
 	// The history ends half way through an hour.
 	end := hour0.Add(40*day + 30*time.Minute)
 	now := end.Add(compactGrace)
-	fillMinutes(t, w.db, hour0, end)
+	fillMinutes(t, w.mdb, hour0, end)
 	maintain(t, w, now)
 
 	// Minutes: from the start of the hour 48 hours ago.
-	if n, want := rowsOf(t, w.db, 60), 48*60+30; n != want {
+	if n, want := rowsOf(t, w.mdb, 60), 48*60+30; n != want {
 		t.Errorf("minutes: %d want %d", n, want)
 	}
 	// 5 minutes: the last 30 days, up to the end of the data.
@@ -99,32 +99,32 @@ func TestCompactFortyDays(t *testing.T) {
 			want++
 		}
 	}
-	if n := rowsOf(t, w.db, res5Min); n != want {
+	if n := rowsOf(t, w.mdb, res5Min); n != want {
 		t.Errorf("5 minutes: %d want %d", n, want)
 	}
 	// Hours: all complete ones, not the running one.
-	if n := rowsOf(t, w.db, resHour); n != 40*24 {
+	if n := rowsOf(t, w.mdb, resHour); n != 40*24 {
 		t.Errorf("hours: %d", n)
 	}
-	h := valuesAt(t, w.db, resHour, hour0)
+	h := valuesAt(t, w.mdb, resHour, hour0)
 	if h[metrics.Msgs] != (metrics.Value{Avg: 29.5, Min: -1, Max: 60}) || h[metrics.Gain].Avg != 40 || h[metrics.Noise].OK() {
 		t.Errorf("hour values: %v %v %v", h[metrics.Msgs], h[metrics.Gain], h[metrics.Noise])
 	}
-	f := valuesAt(t, w.db, res5Min, hour0.Add(39*day+10*time.Minute))
+	f := valuesAt(t, w.mdb, res5Min, hour0.Add(39*day+10*time.Minute))
 	if f[metrics.Msgs] != (metrics.Value{Avg: 12, Min: 9, Max: 15}) {
 		t.Errorf("5 minute values: %v", f[metrics.Msgs])
 	}
 
-	before := dump(t, w.db)
+	before := dump(t, w.mdb)
 	maintain(t, w, now)
-	if dump(t, w.db) != before {
+	if dump(t, w.mdb) != before {
 		t.Error("second run changed the records")
 	}
 
 	// The running hour is built once it is over, from all its minutes.
-	fillMinutes(t, w.db, end, hour0.Add(40*day+time.Hour))
+	fillMinutes(t, w.mdb, end, hour0.Add(40*day+time.Hour))
 	maintain(t, w, hour0.Add(40*day+time.Hour+compactGrace))
-	if h := valuesAt(t, w.db, resHour, hour0.Add(40*day)); h[metrics.Msgs].Avg != 29.5 {
+	if h := valuesAt(t, w.mdb, resHour, hour0.Add(40*day)); h[metrics.Msgs].Avg != 29.5 {
 		t.Errorf("completed hour: %v", h[metrics.Msgs])
 	}
 }
@@ -132,33 +132,33 @@ func TestCompactFortyDays(t *testing.T) {
 func TestCompactCatchesUpMissedNights(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
-	fillMinutes(t, w.db, hour0, hour0.Add(3*time.Hour))
+	fillMinutes(t, w.mdb, hour0, hour0.Add(3*time.Hour))
 	maintain(t, w, hour0.Add(4*time.Hour))
 	// Five days without a run, with a gap of two days in the data.
-	fillMinutes(t, w.db, hour0.Add(3*time.Hour), hour0.Add(24*time.Hour))
-	fillMinutes(t, w.db, hour0.Add(72*time.Hour), hour0.Add(120*time.Hour))
+	fillMinutes(t, w.mdb, hour0.Add(3*time.Hour), hour0.Add(24*time.Hour))
+	fillMinutes(t, w.mdb, hour0.Add(72*time.Hour), hour0.Add(120*time.Hour))
 	maintain(t, w, hour0.Add(121*time.Hour))
-	if n := rowsOf(t, w.db, resHour); n != 24+48 {
+	if n := rowsOf(t, w.mdb, resHour); n != 24+48 {
 		t.Errorf("hours: %d", n)
 	}
-	if n := rowsOf(t, w.db, res5Min); n != (24+48)*12 {
+	if n := rowsOf(t, w.mdb, res5Min); n != (24+48)*12 {
 		t.Errorf("5 minutes: %d", n)
 	}
-	if n := rowsOf(t, w.db, 60); n != 47*60 {
+	if n := rowsOf(t, w.mdb, 60); n != 47*60 {
 		t.Errorf("minutes: %d", n)
 	}
 	// Long switched off: everything left is built before the minutes go.
-	fillMinutes(t, w.db, hour0.Add(200*time.Hour), hour0.Add(201*time.Hour))
+	fillMinutes(t, w.mdb, hour0.Add(200*time.Hour), hour0.Add(201*time.Hour))
 	maintain(t, w, hour0.Add(2000*time.Hour))
-	if rowsOf(t, w.db, resHour) != 24+48+1 || rowsOf(t, w.db, res5Min) != 0 || rowsOf(t, w.db, 60) != 0 {
-		t.Errorf("after a long break: %d %d %d", rowsOf(t, w.db, resHour), rowsOf(t, w.db, res5Min), rowsOf(t, w.db, 60))
+	if rowsOf(t, w.mdb, resHour) != 24+48+1 || rowsOf(t, w.mdb, res5Min) != 0 || rowsOf(t, w.mdb, 60) != 0 {
+		t.Errorf("after a long break: %d %d %d", rowsOf(t, w.mdb, resHour), rowsOf(t, w.mdb, res5Min), rowsOf(t, w.mdb, 60))
 	}
 }
 
 func TestCompactWaitsForBufferedRecords(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
-	fillMinutes(t, w.db, hour0, hour0.Add(57*time.Minute))
+	fillMinutes(t, w.mdb, hour0, hour0.Add(57*time.Minute))
 	// Three minutes are still waiting to be written.
 	for i := 57; i < 60; i++ {
 		r := rec(0, float32(i))
@@ -167,21 +167,21 @@ func TestCompactWaitsForBufferedRecords(t *testing.T) {
 	}
 	now := hour0.Add(90 * time.Minute)
 	maintain(t, w, now)
-	if rowsOf(t, w.db, resHour) != 0 || rowsOf(t, w.db, res5Min) != 11 {
-		t.Fatalf("incomplete periods built: %d hours, %d times 5 minutes", rowsOf(t, w.db, resHour), rowsOf(t, w.db, res5Min))
+	if rowsOf(t, w.mdb, resHour) != 0 || rowsOf(t, w.mdb, res5Min) != 11 {
+		t.Fatalf("incomplete periods built: %d hours, %d times 5 minutes", rowsOf(t, w.mdb, resHour), rowsOf(t, w.mdb, res5Min))
 	}
 	// Even much later the minutes of the unfinished hour stay.
 	maintain(t, w, hour0.Add(100*time.Hour))
-	if n := rowsOf(t, w.db, 60); n != 57 {
+	if n := rowsOf(t, w.mdb, 60); n != 57 {
 		t.Fatalf("minutes deleted too early: %d left", n)
 	}
 	if err := w.Flush(hour0.Add(101 * time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	maintain(t, w, hour0.Add(101*time.Hour))
-	h := valuesAt(t, w.db, resHour, hour0)
-	if rowsOf(t, w.db, 60) != 0 || h[metrics.Msgs].Max != 59 {
-		t.Errorf("after writing: %d minutes, %v", rowsOf(t, w.db, 60), h[metrics.Msgs])
+	h := valuesAt(t, w.mdb, resHour, hour0)
+	if rowsOf(t, w.mdb, 60) != 0 || h[metrics.Msgs].Max != 59 {
+		t.Errorf("after writing: %d minutes, %v", rowsOf(t, w.mdb, 60), h[metrics.Msgs])
 	}
 }
 
@@ -189,11 +189,11 @@ func TestCompactIgnoresTheFuture(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
 	// Written while the clock was ahead.
-	fillMinutes(t, w.db, hour0.Add(1000*time.Hour), hour0.Add(1001*time.Hour))
-	fillMinutes(t, w.db, hour0, hour0.Add(time.Hour))
+	fillMinutes(t, w.mdb, hour0.Add(1000*time.Hour), hour0.Add(1001*time.Hour))
+	fillMinutes(t, w.mdb, hour0, hour0.Add(time.Hour))
 	maintain(t, w, hour0.Add(2*time.Hour))
-	if rowsOf(t, w.db, resHour) != 1 || rowsOf(t, w.db, 60) != 120 {
-		t.Errorf("%d hours, %d minutes", rowsOf(t, w.db, resHour), rowsOf(t, w.db, 60))
+	if rowsOf(t, w.mdb, resHour) != 1 || rowsOf(t, w.mdb, 60) != 120 {
+		t.Errorf("%d hours, %d minutes", rowsOf(t, w.mdb, resHour), rowsOf(t, w.mdb, 60))
 	}
 }
 
@@ -212,17 +212,17 @@ func TestCompactMixesShorterRecords(t *testing.T) {
 			data = data[:oldSize]
 		}
 		ts := hour0.Add(time.Duration(i) * time.Minute)
-		if _, err := w.db.SQL.Exec(`INSERT INTO metrics(res, ts, data) VALUES (60, ?, ?)`, ts.UnixMilli(), data); err != nil {
+		if _, err := w.mdb.SQL.Exec(`INSERT INTO metrics(res, ts, data) VALUES (60, ?, ?)`, ts.UnixMilli(), data); err != nil {
 			t.Fatal(err)
 		}
 	}
 	maintain(t, w, hour0.Add(time.Hour+compactGrace))
-	h := valuesAt(t, w.db, resHour, hour0)
+	h := valuesAt(t, w.mdb, resHour, hour0)
 	if h[metrics.Msgs].Avg != 10 || h[metrics.RcvTemp] != (metrics.Value{Avg: 50, Min: 48, Max: 52}) ||
 		h[metrics.RcvCPU] != (metrics.Value{Avg: 20, Min: 15, Max: 25}) {
 		t.Errorf("mixed hour: %v %v %v", h[metrics.Msgs], h[metrics.RcvTemp], h[metrics.RcvCPU])
 	}
-	if old := valuesAt(t, w.db, res5Min, hour0); old[metrics.Msgs].Avg != 10 || old[metrics.RcvTemp].OK() || old[metrics.RcvCPU].OK() {
+	if old := valuesAt(t, w.mdb, res5Min, hour0); old[metrics.Msgs].Avg != 10 || old[metrics.RcvTemp].OK() || old[metrics.RcvCPU].OK() {
 		t.Errorf("old values only: %v %v %v", old[metrics.Msgs], old[metrics.RcvTemp], old[metrics.RcvCPU])
 	}
 }

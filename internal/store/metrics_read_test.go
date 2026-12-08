@@ -55,7 +55,7 @@ func TestReadMetricsSameBeforeAndAfterCompaction(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
 	end := hour0.Add(72*time.Hour + 30*time.Minute)
-	fillMinutes(t, w.db, hour0, end)
+	fillMinutes(t, w.mdb, hour0, end)
 	for _, res := range []int64{res5Min, resHour} {
 		before, _ := readMsgs(t, w, res, hour0, end)
 		if res == resHour && len(before) != 73 {
@@ -86,7 +86,7 @@ func TestOldestMetric(t *testing.T) {
 		t.Fatal("buffer", ts, found)
 	}
 	old := hour0.Add(-1000 * time.Hour)
-	if _, err := w.db.SQL.Exec(`INSERT INTO metrics(res, ts, data) VALUES (3600, ?, x'00')`, old.UnixMilli()); err != nil {
+	if _, err := w.mdb.SQL.Exec(`INSERT INTO metrics(res, ts, data) VALUES (3600, ?, x'00')`, old.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if ts, _, _ := w.OldestMetric(later); ts != old.UnixMilli() {

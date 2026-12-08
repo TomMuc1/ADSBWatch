@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/geo"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/zone"
 )
 
@@ -30,6 +31,25 @@ func pass(key uint64, hex string, n int) zone.Pass {
 func count(t *testing.T, d *DB, q string) int {
 	var n int
 	if err := d.SQL.QueryRow(q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// evCount writes the queued system events to metrics.db and counts those whose message is
+// LIKE pattern there.
+func evCount(t *testing.T, w *Writer, pattern string) int {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.mdb == nil {
+		t.Fatal("metrics.db not open")
+	}
+	if err := w.writeMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := w.mdb.SQL.QueryRow(`SELECT count(*) FROM events WHERE message LIKE ?`, pattern).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -85,7 +105,7 @@ func TestWriterStoresPassAndPositions(t *testing.T) {
 		src != "adsb" || hs != "gps" || ft != 1900 || dist != 900 {
 		t.Fatalf("position row: %v %s %s %d %v", err, src, hs, ft, dist)
 	}
-	if count(t, db, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.db_opened"%'`) != 1 {
+	if count(t, w.mdb, `SELECT count(*) FROM events WHERE message LIKE '{"k":"event.db_opened"%'`) != 1 {
 		t.Fatal("open event missing")
 	}
 	// a later update must not reset alarm_sent
@@ -113,7 +133,7 @@ func TestWriterBuffersWhileDatabaseMissingThenCatchesUp(t *testing.T) {
 		t.Fatal("expected failure")
 	}
 	st := w.Status()
-	if st.OK || st.Error == "" || st.Buffered != 2 || !st.Failing {
+	if st.OK || !strings.HasPrefix(i18n.Unpack("en", st.Error), "a.db: ") || st.Buffered != 2 || !st.Failing {
 		t.Fatalf("%+v", st)
 	}
 	w.Add([]zone.Event{{Kind: zone.Updated, Pass: pass(1, "a", 3), Samples: []zone.Sample{sample(2, 1)}}})
@@ -132,8 +152,8 @@ func TestWriterBuffersWhileDatabaseMissingThenCatchesUp(t *testing.T) {
 	if count(t, db, `SELECT count(*) FROM positions`) != 3 || count(t, db, `SELECT count(*) FROM passes`) != 1 {
 		t.Fatal("catch-up incomplete")
 	}
-	if count(t, db, `SELECT count(*) FROM events WHERE level='error' AND message LIKE '{"k":"event.db_unreachable"%'`) != 1 ||
-		count(t, db, `SELECT count(*) FROM events WHERE message = '{"k":"event.db_back","a":{"n":"3"}}'`) != 1 {
+	if count(t, w.mdb, `SELECT count(*) FROM events WHERE level='error' AND message LIKE '{"k":"event.db_unreachable"%'`) != 1 ||
+		count(t, w.mdb, `SELECT count(*) FROM events WHERE message = '{"k":"event.db_back","a":{"n":"3"}}'`) != 1 {
 		t.Fatal("system events missing")
 	}
 	if st := w.Status(); !st.OK || st.Buffered != 0 {
@@ -180,7 +200,7 @@ func TestWriterDropsOldestWhenBufferFull(t *testing.T) {
 	if err := w.Flush(t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if count(t, w.db, `SELECT count(*) FROM events WHERE level='warn' AND message = '{"k":"event.buffer_full","a":{"n":"30000"}}'`) != 1 {
+	if count(t, w.mdb, `SELECT count(*) FROM events WHERE level='warn' AND message = '{"k":"event.buffer_full","a":{"n":"30000"}}'`) != 1 {
 		t.Fatal("drop not logged")
 	}
 }

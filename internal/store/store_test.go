@@ -24,7 +24,7 @@ func TestOpenCreatesSchemaWALAndForeignKeys(t *testing.T) {
 	if mode != "wal" || fk != 1 {
 		t.Fatalf("mode=%s fk=%d", mode, fk)
 	}
-	for _, tbl := range []string{"passes", "positions", "alarms", "events"} {
+	for _, tbl := range []string{"passes", "positions", "alarms", "meta"} {
 		var n int
 		if err := d.SQL.QueryRow(`SELECT count(*) FROM ` + tbl).Scan(&n); err != nil {
 			t.Fatalf("%s: %v", tbl, err)
@@ -38,6 +38,24 @@ func TestOpenCreatesSchemaWALAndForeignKeys(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode %v %v", fi, err)
 	}
+	// A new database has nothing to move: metrics.db is not touched.
+	if _, err := os.Stat(MetricsPath(p)); !os.IsNotExist(err) {
+		t.Fatalf("metrics.db created: %v", err)
+	}
+}
+
+// openAt creates a database of schema version v from the migration list (a synthetic
+// database of an older release).
+func openAt(t *testing.T, p string, v int) *DB {
+	t.Helper()
+	d, err := openFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.migrate(migrations[:v], nil); err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 func TestCascadeDeleteAndForeignKeyEnforced(t *testing.T) {
@@ -86,7 +104,7 @@ func TestMigrationFromOlderVersion(t *testing.T) {
 	d.Close()
 	saved := migrations
 	defer func() { migrations = saved }()
-	migrations = append(append([]string{}, saved...), `ALTER TABLE events ADD COLUMN extra TEXT`)
+	migrations = append(append([]string{}, saved...), `ALTER TABLE passes ADD COLUMN extra TEXT`)
 	d, err := Open(p)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +113,7 @@ func TestMigrationFromOlderVersion(t *testing.T) {
 	if v, _ := d.Version(); v != SchemaVersion() {
 		t.Fatalf("version %d", v)
 	}
-	if _, err := d.SQL.Exec(`INSERT INTO events(ts, level, message, extra) VALUES (1,'i','m','e')`); err != nil {
+	if _, err := d.SQL.Exec(`INSERT INTO passes(hex, extra) VALUES ('abc123', 'e')`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,7 +143,7 @@ func undoV7(t *testing.T, d *DB) {
 
 func TestMigrationV3ToV4AddsSources(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v3.db")
-	d, _ := Open(p)
+	d := openAt(t, p, 7)
 	undoV7(t, d)
 	for _, q := range []string{`DROP INDEX passes_einsatz`, `ALTER TABLE passes DROP COLUMN einsatz`,
 		`ALTER TABLE passes DROP COLUMN einsatz_grund`, `DROP TABLE meta`, `ALTER TABLE passes DROP COLUMN sources`, `DROP TABLE metrics`} {

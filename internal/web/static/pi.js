@@ -8,7 +8,7 @@
 (function() {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
-  var RANGES = ["1h", "6h", "24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.range";
+  var RANGES = ["1h", "6h", "24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.pirange";
   var KB = 1024, MB = KB * KB, GB = MB * KB;
   var SPARK_KEYS = "sys_cpu,sys_temp,sys_mem,net_rx,disk_w";
   var CORE_KEYS = ["sys_cpu0", "sys_cpu1", "sys_cpu2", "sys_cpu3"]; // only with more than one core
@@ -33,7 +33,7 @@
     function dbm(v) { return has(v) ? I18N.num(v, 0).replace(/^-/, "\u2212") + " dBm" : "–"; }
     function with_(unit) { return function(v) { return I18N.short(v) + " " + unit; }; }
     function line(name, short, n, format, extra) {
-      var s = { name: name, short: short, color: "var(--c" + n + ")", format: format, spread: true };
+      var s = { name: name, short: short, color: "var(--c" + n + ")", format: format, spread: true, spreadAlways: true };
       for (var k in extra || {}) s[k] = extra[k];
       return s;
     }
@@ -292,7 +292,7 @@
           make("b", "", item, l.opt.format(l.sum[what]));
         });
       });
-      $("pi-spread").hidden = data.step_s <= 60;
+      $("pi-spread").hidden = !lines.some(function(l) { return l.sum; });
       renderCores(tile, data);
     }
 
@@ -305,7 +305,7 @@
         var cell = make("div", "", $("pi-cores-grid"));
         make("div", "name", cell, name);
         var chart = Chart(make("div", "", cell), { height: 90, label: name, cover: [0, 100],
-          series: [{ name: name, color: "var(--c1)", format: percent }] });
+          series: [{ name: name, color: "var(--c1)", format: percent, spread: true, spreadAlways: true }] });
         return { cell: cell, chart: chart, high: make("div", "high", cell) };
       });
     }

@@ -63,7 +63,7 @@ func (w *Writer) writeMetricsTx(tx *sql.Tx) error {
 	return nil
 }
 
-// compactMetrics builds the 5 minute and hourly records from the minutes, then
+// compactMetrics builds, in metrics.db, the 5 minute and hourly records from the minutes, then
 // deletes minutes older than 48 hours and 5 minute records older than 30 days.
 // It only builds periods that are over and have none yet, so nights without a run
 // are caught up and a second run changes nothing. The caller holds w.mu.
@@ -76,7 +76,7 @@ func (w *Writer) compactMetrics(now time.Time) error {
 		}
 	}
 	for _, res := range []int64{res5Min, resHour} {
-		if err := compactTo(w.db.SQL, res, end); err != nil {
+		if err := compactTo(w.mdb.SQL, res, end); err != nil {
 			return err
 		}
 	}
@@ -85,10 +85,10 @@ func (w *Writer) compactMetrics(now time.Time) error {
 	if end < del {
 		del = end
 	}
-	if err := deleteMetrics(w.db.SQL, resMinute, floorMs(del, resHour)); err != nil {
+	if err := deleteMetrics(w.mdb.SQL, resMinute, floorMs(del, resHour)); err != nil {
 		return err
 	}
-	return deleteMetrics(w.db.SQL, res5Min, now.Add(-keep5Min).UnixMilli())
+	return deleteMetrics(w.mdb.SQL, res5Min, now.Add(-keep5Min).UnixMilli())
 }
 
 // floorMs returns the start of the period of res seconds containing ts (UTC ms).

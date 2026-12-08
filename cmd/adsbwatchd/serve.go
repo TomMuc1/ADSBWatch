@@ -195,6 +195,7 @@ func cmdServe(args []string) error {
 			Build: func(w io.Writer, now time.Time) error {
 				b, err := backup.Prepare(backup.Source{Dir: ac.Dir(),
 					Overflights: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+					Metrics:     func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
 					Aircraft:    func(dst string) error { return ac.CopyTo(dst, time.Now()) },
 					List:        refs.CopyTo, Settings: cs.Export})
 				if err != nil {
@@ -219,6 +220,7 @@ func cmdServe(args []string) error {
 				}
 				return err
 			},
+			ClearMetrics: func() error { return wr.ClearMetrics(time.Now()) },
 			ClearAircraft: func() error {
 				old, err := ac.Replace(time.Now(), "")
 				if err == nil && old != "" {
@@ -230,11 +232,12 @@ func cmdServe(args []string) error {
 				// Not the context of the request: a restore that has begun is finished.
 				return backup.Restore(context.Background(), zipPath, ac.Dir(), backup.Targets{
 					Overflights: func(src string) (string, error) { return wr.Replace(time.Now(), src) },
+					Metrics:     func(src string) (string, error) { return wr.ReplaceMetrics(time.Now(), src) },
 					Aircraft:    func(src string) (string, error) { return ac.Replace(time.Now(), src) },
 					List:        list, Settings: cs.PrepareImport, Free: store.FreeBytes, Logf: log.Printf,
 				})
 			},
-			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
+			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) }, MetricsCopy: func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
 			AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
 			InZone: func() int { return int(inZone.Load()) },
 			ReceiverHost: recvStats.HostInfo,

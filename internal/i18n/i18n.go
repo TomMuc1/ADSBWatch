@@ -16,23 +16,32 @@ var textsTSV string
 // Default is the language of new installations and the fallback column.
 const Default = "en"
 
-// Langs lists the supported languages in the column order of texts.tsv.
-var Langs = []string{"en", "de", "fr", "es"}
+// Columns lists the language columns of texts.tsv in their order. A column may
+// still be empty while its translation is in progress.
+var Columns = []string{"en", "de", "fr", "es", "nl", "it", "pt"}
 
-var locales = map[string]string{"en": "en-GB", "de": "de-DE", "fr": "fr-FR", "es": "es-ES"}
+// Langs lists the languages that can be selected (their column is complete).
+var Langs = []string{"en", "de", "fr", "es", "nl", "it", "pt"}
+
+var locales = map[string]string{"en": "en-GB", "de": "de-DE", "fr": "fr-FR", "es": "es-ES",
+	"nl": "nl-NL", "it": "it-IT", "pt": "pt-BR"}
 
 // table maps key -> language -> text.
 var table = mustParse(textsTSV)
 
-// Valid reports whether lang is supported.
+// Valid reports whether lang can be selected.
 func Valid(lang string) bool {
-	_, ok := locales[lang]
-	return ok
+	for _, l := range Langs {
+		if l == lang {
+			return true
+		}
+	}
+	return false
 }
 
 // Locale returns the BCP 47 tag used for number and date formats.
 func Locale(lang string) string {
-	if l, ok := locales[lang]; ok {
+	if l, ok := locales[lang]; ok && Valid(lang) {
 		return l
 	}
 	return locales[Default]
@@ -47,11 +56,11 @@ func mustParse(s string) map[string]map[string]string {
 }
 
 // parse reads the TSV format: comment lines start with #, empty lines are ignored,
-// the first other line is the header "key en de fr es". Cells may use \n.
+// the first other line is the header "key" plus Columns. Cells may use \n.
 func parse(s string) (map[string]map[string]string, error) {
 	out := map[string]map[string]string{}
 	header := false
-	want := "key\t" + strings.Join(Langs, "\t")
+	want := "key\t" + strings.Join(Columns, "\t")
 	for i, line := range strings.Split(s, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
@@ -65,7 +74,7 @@ func parse(s string) (map[string]map[string]string, error) {
 			continue
 		}
 		c := strings.Split(line, "\t")
-		if len(c) > len(Langs)+1 {
+		if len(c) > len(Columns)+1 {
 			return nil, fmt.Errorf("line %d: too many columns", i+1)
 		}
 		key := c[0]
@@ -76,7 +85,7 @@ func parse(s string) (map[string]map[string]string, error) {
 			return nil, fmt.Errorf("line %d: duplicate key %q", i+1, key)
 		}
 		m := map[string]string{}
-		for j, lang := range Langs {
+		for j, lang := range Columns {
 			if j+1 < len(c) && c[j+1] != "" {
 				m[lang] = strings.ReplaceAll(c[j+1], `\n`, "\n")
 			}
@@ -116,11 +125,14 @@ func T(lang, key string, args ...interface{}) string {
 // N returns the plural form key.one or key.other for n and fills {n}.
 func N(lang, key string, n int, args ...interface{}) string {
 	form := ".other"
-	if n == 1 || (lang == "fr" && n >= 0 && n < 2) {
+	if n == 1 || (zeroIsOne(lang) && n == 0) {
 		form = ".one"
 	}
 	return T(lang, key+form, append([]interface{}{"n", n}, args...)...)
 }
+
+// zeroIsOne reports whether 0 takes the singular form (French, Brazilian Portuguese).
+func zeroIsOne(lang string) bool { return lang == "fr" || lang == "pt" }
 
 // Table returns all texts of one language, with the English fallback merged in.
 func Table(lang string) map[string]string {

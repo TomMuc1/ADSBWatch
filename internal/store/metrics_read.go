@@ -9,7 +9,7 @@ import (
 // The pages showing the reception values read through the functions of this file.
 // Unlike DB they never write, not even what is waiting: that is read from the buffer.
 
-// waiting returns the open database (nil while unreachable) and the minutes not
+// waiting returns the open metrics.db (nil while unreachable) and the minutes not
 // written yet, by their start. The buffer is copied before the database is read,
 // so that a write in between cannot make records go missing.
 func (w *Writer) waiting() (*DB, map[int64][]byte) {
@@ -19,7 +19,7 @@ func (w *Writer) waiting() (*DB, map[int64][]byte) {
 	for _, m := range w.metrics {
 		buf[m.ts] = m.data
 	}
-	return w.db, buf
+	return w.mdb, buf
 }
 
 // ReadMetrics passes the records of resolution res (60, 300 or 3600 seconds) that

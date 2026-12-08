@@ -26,6 +26,23 @@ func TestDBInfo(t *testing.T) {
 	if m["ok"] != true || m["passes"] != float64(2) || m["first_ts"] != float64(3000) || m["size_bytes"] == float64(0) {
 		t.Errorf("%v", m)
 	}
+	mi, _ := m["metrics"].(map[string]interface{})
+	if mi == nil || mi["name"] != "metrics.db" || mi["exists"] != false {
+		t.Errorf("metrics without file: %v", m["metrics"])
+	}
+	md, err := store.OpenMetrics(store.MetricsPath(s.Config.DBPath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := md.SQL.Exec(`INSERT INTO events(ts, level, message) VALUES (7000, 'info', 'x'), (9000, 'warn', 'y')`); err != nil {
+		t.Fatal(err)
+	}
+	md.Close()
+	m = decode(t, get(s.Handler(), "/api/db", "127.0.0.1:1"))
+	mi, _ = m["metrics"].(map[string]interface{})
+	if mi["valid"] != true || mi["events"] != float64(2) || mi["since_ts"] != float64(7000) || mi["last_ts"] != float64(9000) || mi["size_bytes"] == float64(0) {
+		t.Errorf("metrics: %v", mi)
+	}
 	if w := postBody(s, "/api/db", `{}`); w.Code != 405 {
 		t.Errorf("POST: %d", w.Code)
 	}

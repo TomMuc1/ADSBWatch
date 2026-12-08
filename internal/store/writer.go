@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"math"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -39,6 +40,15 @@ type idRec struct {
 	closedAt time.Time // zero while open
 }
 
+// fileState is the write state of metrics.db.
+type fileState struct {
+	lastTry, lastOK, since time.Time
+	failing            bool
+	err                string // packed
+	errV               error
+	moveTry            time.Time // last attempt to finish a pending move (DB.MoveErr)
+}
+
 type sysEvent struct {
 	ts         time.Time
 	level, msg string
@@ -50,6 +60,8 @@ type Writer struct {
 	Path func() string                    // current database path
 	Logf func(format string, args ...any) // optional
 	Open func(path string) (*DB, error)   // nil = Open (injectable for tests)
+	// OpenMetrics opens metrics.db (nil = OpenMetrics, injectable for tests).
+	OpenMetrics func(path string) (*DB, error)
 	// Legacy is the phase-3 alarm file imported once into the table (empty = none).
 	Legacy string
 	// FlushEvery and FlushOnRead default to the platform values (platform_*.go); tests may set them.
@@ -66,6 +78,8 @@ type Writer struct {
 
 	mu          sync.Mutex
 	db          *DB
+	mdb         *DB       // metrics.db: reception values and system events
+	m           fileState // state of metrics.db; that of the overflight database is in the fields below
 	queue       []zone.Event
 	alarms      []AlarmRec  // alarm log entries waiting for the next write
 	metrics     []metricRow // reception values waiting for the next write
@@ -108,16 +122,18 @@ func (w *Writer) now() time.Time {
 	return time.Now()
 }
 
-// Tick writes when FlushEvery has passed since the last successful write, or when the
-// database is down (Flush itself rate-limits reconnects to RetryEvery).
+// Tick writes a file when FlushEvery has passed since its last successful write, or when it
+// is down (Flush itself rate-limits reconnects to RetryEvery). The overflight database and
+// metrics.db are due independently, so an outage of one does not make the other write more often.
 func (w *Writer) Tick(now time.Time) error {
 	w.mu.Lock()
-	due := w.failing || w.db == nil || now.Sub(w.lastOK) >= w.FlushEvery
+	main := w.failing || w.db == nil || now.Sub(w.lastOK) >= w.FlushEvery
+	met := w.m.failing || w.mdb == nil || now.Sub(w.m.lastOK) >= w.FlushEvery
 	w.mu.Unlock()
-	if !due {
+	if !main && !met {
 		return nil
 	}
-	return w.Flush(now)
+	return w.flush(now, main, met)
 }
 
 // flushIfPending writes buffered data before a page reads the database, so history pages
@@ -189,8 +205,18 @@ func (w *Writer) Status() WriterStatus {
 	if !w.lastOK.IsZero() {
 		next = w.lastOK.Add(w.FlushEvery)
 	}
-	return WriterStatus{NextFlush: next, OK: w.db != nil && !w.failing, Error: w.lastErr, Since: w.failSince, Buffered: n,
+	st := WriterStatus{NextFlush: next, OK: w.db != nil && !w.failing, Error: w.lastErr, Since: w.failSince, Buffered: n,
 		Dropped: w.dropped, Path: path, Failing: w.failing, Connected: w.db != nil}
+	if w.lastErrV != nil && path != "" { // the shared state says which of the two files fails
+		st.Error = i18n.Pack(i18n.E("err.db.in_file", "name", filepath.Base(path), "error", w.lastErrV))
+	}
+	// One state for both files (SPEC 9): metrics.db only speaks when the overflight database is fine.
+	if w.m.failing && !w.failing {
+		st.OK, st.Failing, st.Error, st.Since = false, true, w.m.err, w.m.since
+	} else if w.m.failing && w.m.since.Before(st.Since) {
+		st.Since = w.m.since
+	}
+	return st
 }
 
 // open opens the database and starts the mission re-evaluation for it in the background.
@@ -203,6 +229,7 @@ func (w *Writer) open(path string) (*DB, error) {
 		db, err = Open(path)
 	}
 	if err == nil && db != nil {
+		w.moved(db)
 		if w.reclassify { // mu is held by Flush
 			if e := invalidateEinsatz(db); e != nil {
 				w.logf("mission re-evaluation: %v", e)
@@ -242,7 +269,7 @@ func (w *Writer) startRecalc(db *DB, force bool) {
 // recalcEinsatz runs RecalcEinsatz on db over the writer's connection, one block per lock,
 // and stops as soon as db is no longer the current database.
 func (w *Writer) recalcEinsatz(db *DB, force bool) {
-	n, err := recalcPasses(db, force, w.Peek, func(fn func() error) error {
+	n, changed, err := recalcPasses(db, force, w.Peek, func(fn func() error) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if w.db != db {
@@ -250,6 +277,9 @@ func (w *Writer) recalcEinsatz(db *DB, force bool) {
 		}
 		return fn()
 	})
+	if err == nil && n > 0 {
+		w.SystemEvent(w.now(), "info", recalcEvent(n, changed))
+	}
 	switch {
 	case err == errStale:
 		w.logf("mission re-evaluation aborted (database switched)")
@@ -260,17 +290,21 @@ func (w *Writer) recalcEinsatz(db *DB, force bool) {
 	}
 }
 
-// Flush writes everything queued in one transaction. It opens (or reopens) the database as
-// needed, but after a failure retries only every RetryEvery. The returned error is the last
-// failure; the data stays queued.
-func (w *Writer) Flush(now time.Time) error {
+// Flush writes everything queued: passes and alarms in one transaction on the overflight
+// database, reception values and system events in another on metrics.db. It opens (or
+// reopens) each file as needed, but after a failure retries only every RetryEvery. Each file
+// is written even if the other fails. The returned error is the last failure (that of the
+// overflight database first); the data stays queued.
+func (w *Writer) Flush(now time.Time) error { return w.flush(now, true, true) }
+
+func (w *Writer) flush(now time.Time, main, met bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.lastAttempt = now
 	path := w.Path()
 	if w.db != nil && w.db.Path != path {
 		// Path changed: hand over what is queued to the old database, then switch.
-		if err := w.write(now); err != nil {
+		if err := w.writeMain(now); err != nil {
 			w.logf("database switch: could not write remaining data to the old database: %v", err)
 		}
 		w.db.Close()
@@ -278,7 +312,32 @@ func (w *Writer) Flush(now time.Time) error {
 		w.failing = false
 		w.ids = map[uint64]idRec{} // row ids belong to the old database
 		w.sysEvent(now, "info", i18n.PackKey("event.db_path_changed", "path", path))
+		main = true
 	}
+	if mp := MetricsPath(path); w.mdb != nil && w.mdb.Path != mp {
+		// metrics.db moves along with the overflight database.
+		if err := w.writeMetrics(); err != nil {
+			w.logf("database switch: could not write remaining data to the old metrics.db: %v", err)
+		}
+		w.mdb.Close()
+		w.mdb = nil
+		w.m.failing = false
+		met = true
+	}
+	var errMain, errMet error
+	if main {
+		errMain = w.flushMain(now, path)
+	}
+	if met {
+		errMet = w.flushMetrics(now, MetricsPath(path))
+	}
+	if errMain != nil {
+		return errMain
+	}
+	return errMet
+}
+
+func (w *Writer) flushMain(now time.Time, path string) error {
 	if w.db == nil {
 		if w.failing && now.Sub(w.lastTry) < RetryEvery {
 			return w.lastErrV
@@ -299,7 +358,7 @@ func (w *Writer) Flush(now time.Time) error {
 	for _, e := range w.queue {
 		buffered += len(e.Samples)
 	}
-	if err := w.write(now); err != nil {
+	if err := w.writeMain(now); err != nil {
 		w.db.Close()
 		w.db = nil
 		w.fail(now, err)
@@ -308,13 +367,77 @@ func (w *Writer) Flush(now time.Time) error {
 	if w.failing {
 		w.failing = false
 		w.sysEvent(now, "info", i18n.PackKey("event.db_back", "n", buffered))
-		if err := w.writeSys(); err != nil {
-			w.logf("system event: %v", err)
-		}
 	}
 	w.lastErr, w.lastErrV, w.failSince = "", nil, time.Time{}
 	w.lastOK = now
 	return nil
+}
+
+func (w *Writer) flushMetrics(now time.Time, path string) error {
+	if w.mdb == nil {
+		if w.m.failing && now.Sub(w.m.lastTry) < RetryEvery {
+			return w.m.errV
+		}
+		w.m.lastTry = now
+		open := OpenMetrics
+		if w.OpenMetrics != nil {
+			open = w.OpenMetrics
+		}
+		db, err := open(path)
+		if err != nil {
+			w.failMetrics(now, err)
+			return w.m.errV
+		}
+		w.mdb = db
+		w.m.moveTry = time.Time{}
+	}
+	// A move that failed when the overflight database was opened comes first, so that the
+	// events written below cannot take the ids of the moved ones.
+	if w.db != nil && w.db.MoveErr != nil && now.Sub(w.m.moveTry) >= RetryEvery {
+		w.m.moveTry = now
+		if err := w.db.FinishMove(w.mdb); err != nil {
+			w.logf("moving reception values to metrics.db: %v", err)
+		} else {
+			w.moved(w.db)
+		}
+	}
+	if err := w.writeMetrics(); err != nil {
+		w.mdb.Close()
+		w.mdb = nil
+		w.failMetrics(now, err)
+		return w.m.errV
+	}
+	if w.m.failing {
+		w.m.failing = false
+		w.sysEvent(now, "info", i18n.PackKey("event.metricsdb_back"))
+		if err := w.writeMetrics(); err != nil {
+			w.logf("system event: %v", err)
+		}
+	}
+	w.m.err, w.m.errV, w.m.since = "", nil, time.Time{}
+	w.m.lastOK = now
+	return nil
+}
+
+// moved reports the outcome of the move of reception values out of db (see Open).
+func (w *Writer) moved(db *DB) {
+	if db.MoveErr != nil {
+		w.logf("moving reception values to metrics.db: %v (tried again later)", db.MoveErr)
+		return
+	}
+	if db.Moved > 0 {
+		w.sysEvent(w.now(), "info", i18n.PackKey("event.metrics_moved", "n", db.Moved))
+		db.Moved = 0
+	}
+}
+
+func (w *Writer) failMetrics(now time.Time, err error) {
+	w.m.errV = i18n.E("err.db.metrics_file", "error", err)
+	w.m.err = i18n.Pack(w.m.errV)
+	if !w.m.failing {
+		w.m.failing, w.m.since = true, now
+		w.sysEvent(now, "error", i18n.PackKey("event.metricsdb_unreachable", "error", err))
+	}
 }
 
 func (w *Writer) fail(now time.Time, err error) {
@@ -364,14 +487,14 @@ func join(l []string) any {
 	return s
 }
 
-// write stores everything waiting (passes, alarms, reception values, system events) in one transaction. On success the
-// queue is emptied; on error nothing is changed.
-func (w *Writer) write(now time.Time) error {
+// writeMain stores the waiting passes and alarms in one transaction on the overflight
+// database. On success they are removed from the queue; on error nothing is changed.
+func (w *Writer) writeMain(now time.Time) error {
 	if w.droppedNew > 0 {
 		w.sysEvent(now, "warn", i18n.PackKey("event.buffer_full", "n", w.droppedNew))
 		w.droppedNew = 0
 	}
-	if len(w.queue) == 0 && len(w.sys) == 0 && len(w.alarms) == 0 && len(w.metrics) == 0 {
+	if len(w.queue) == 0 && len(w.alarms) == 0 {
 		return nil
 	}
 	tx, err := w.db.SQL.Begin()
@@ -452,12 +575,6 @@ func (w *Writer) write(now time.Time) error {
 	if err := w.writeAlarmsTx(tx); err != nil {
 		return err
 	}
-	if err := w.writeMetricsTx(tx); err != nil {
-		return err
-	}
-	if err := w.writeSysTx(tx); err != nil {
-		return err
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -469,26 +586,31 @@ func (w *Writer) write(now time.Time) error {
 			delete(w.ids, k)
 		}
 	}
-	w.queue, w.weight, w.sys, w.alarms, w.metrics = nil, 0, nil, nil, nil
+	w.queue, w.weight, w.alarms = nil, 0, nil
 	return nil
 }
 
-func (w *Writer) writeSys() error {
-	if len(w.sys) == 0 {
+// writeMetrics stores the waiting reception values and system events in one transaction on
+// metrics.db. On success they are removed from the queue; on error nothing is changed.
+func (w *Writer) writeMetrics() error {
+	if len(w.metrics) == 0 && len(w.sys) == 0 {
 		return nil
 	}
-	tx, err := w.db.SQL.Begin()
+	tx, err := w.mdb.SQL.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := w.writeMetricsTx(tx); err != nil {
+		return err
+	}
 	if err := w.writeSysTx(tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.sys = nil
+	w.metrics, w.sys = nil, nil
 	return nil
 }
 
@@ -504,7 +626,7 @@ func (w *Writer) writeSysTx(tx *sql.Tx) error {
 // Close makes a last attempt to write the queue and closes the database.
 func (w *Writer) Close(now time.Time) error {
 	w.mu.Lock()
-	w.lastTry = time.Time{} // no pause after a failure: there is no later attempt
+	w.lastTry, w.m.lastTry = time.Time{}, time.Time{} // no pause after a failure: there is no later attempt
 	w.mu.Unlock()
 	err := w.Flush(now)
 	w.mu.Lock()
@@ -512,6 +634,10 @@ func (w *Writer) Close(now time.Time) error {
 	if w.db != nil {
 		w.db.Close()
 		w.db = nil
+	}
+	if w.mdb != nil {
+		w.mdb.Close()
+		w.mdb = nil
 	}
 	return err
 }

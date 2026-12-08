@@ -39,7 +39,7 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   heuristic and deliberately generous, so expect some false hits.
 - **Configurable display:** what the labels on the map show and which websites callsigns, registrations and hex codes
   link to.
-- **Four languages** (English, German, French, Spanish), **metric, imperial or aviation units** and your own
+- **Seven languages** (English, German, French, Spanish, Dutch, Italian, Portuguese (Brazil)), **metric, imperial or aviation units** and your own
   **time zone**.
 - **Optional settings password**, so that other devices in your network can look but not change anything.
 - **One static binary**, no database server, no cloud account. Easy on SD cards: the Raspberry Pi version writes to disk
@@ -148,25 +148,6 @@ This uses your normal settings folder; add `--config-dir <folder>` to keep it se
 
 `make pi VERSION=x.y.z` builds the Pi package. It needs Google Chrome on macOS to create the PDF manuals (set `CHROME`
 to the path of another Chrome or Chromium binary).
-
-## Help translate
-
-All texts of the web interface and the mails are in one tab-separated file,
-[`internal/i18n/texts.tsv`](internal/i18n/texts.tsv): one line per text, one column per language. French and Spanish
-have not been checked by native speakers, so **corrections are very welcome**.
-
-To add a language (example: Italian, `it`):
-
-1. In `texts.tsv`, add a new **last** column with `it` in the header line and a translation in every line. Keep
-   placeholders such as `{name}` and the line break marker `\n`. Use real TAB characters between columns.
-2. In [`internal/i18n/i18n.go`](internal/i18n/i18n.go), add `"it"` at the end of `Langs` and `"it": "it-IT"` to
-   `locales`.
-3. In [`internal/web/static/settings.html`](internal/web/static/settings.html), add
-   `<option value="it">Italiano</option>` to the language list.
-4. Run `make test`. It lists every missing text and every placeholder that does not match the English one.
-
-Plural texts have two forms (`.one` and `.other`). A language with other plural rules also needs a change in the
-function `N` in `i18n.go` and in `internal/web/static/i18n.js`.
 
 ## Status
 

@@ -15,6 +15,7 @@ const (
 	deleteChunk            = 20000                   // rows per DELETE so the writer is never blocked for long
 	vacuumEventOld         = "Datenbank verkleinert" // events before the language-neutral texts
 	vacuumEventKey         = "event.vacuumed"
+	metricsVacuumKey       = "event.metrics_vacuumed"
 )
 
 // MaintResult describes one maintenance run.
@@ -39,9 +40,12 @@ func MaintDue(now, last time.Time, loc *time.Location) bool {
 }
 
 // Maintain applies the retention (positions older than retentionMonths are deleted, passes are
-// kept; 0 = keep everything), condenses the reception values, runs PRAGMA optimize and a WAL checkpoint, and vacuums when more
-// than 20 % of the file is free and the last vacuum is at least a month ago. It holds the
-// writer's lock, so queued data waits (and is written afterwards) while it runs.
+// kept; 0 = keep everything) and condenses the reception values in metrics.db. Then, for each
+// of the two files, it runs PRAGMA optimize and a WAL checkpoint, and vacuums when more than
+// 20 % of the file is free and its last vacuum is at least a month ago. It holds the writer's
+// lock, so queued data waits (and is written afterwards) while it runs. Without the overflight
+// database it does nothing (ErrNoDB); without metrics.db it does the overflight database and
+// reports that metrics.db was missing.
 func (w *Writer) Maintain(now time.Time, retentionMonths int) (MaintResult, error) {
 	var res MaintResult
 	w.mu.Lock()
@@ -64,38 +68,19 @@ func (w *Writer) Maintain(now time.Time, retentionMonths int) (MaintResult, erro
 			}
 		}
 	}
-	if err := w.compactMetrics(now); err != nil {
-		return res, fmt.Errorf("metrics: %v", err)
+	var metErr error
+	if w.mdb == nil {
+		metErr = fmt.Errorf("%s: %w", MetricsFileName, ErrNoDB)
+	} else if err := w.compactMetrics(now); err != nil {
+		metErr = fmt.Errorf("metrics: %v", err)
 	}
-	if _, err := db.Exec(`PRAGMA optimize`); err != nil {
-		return res, fmt.Errorf("optimize: %v", err)
-	}
-	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return res, fmt.Errorf("checkpoint: %v", err)
-	}
-	var pages, free int64
-	if err := db.QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
+	var err error
+	if res.FreePercent, res.Vacuumed, err = w.tidy(w.db, now, vacuumEventKey, vacuumEventOld); err != nil {
 		return res, err
 	}
-	if err := db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
-		return res, err
-	}
-	if pages > 0 {
-		res.FreePercent = float64(free) * 100 / float64(pages)
-	}
-	var lastVac int64
-	if err := db.QueryRow(`SELECT COALESCE(MAX(ts),0) FROM events WHERE message LIKE ? OR message LIKE ?`,
-		vacuumEventOld+"%", `{"k":"`+vacuumEventKey+`"%`).Scan(&lastVac); err != nil {
-		return res, err
-	}
-	if res.FreePercent/100 > vacuumMinFree && now.Sub(time.UnixMilli(lastVac)) >= vacuumEvery {
-		if _, err := db.Exec(`VACUUM`); err != nil {
-			return res, fmt.Errorf("VACUUM: %v", err)
-		}
-		res.Vacuumed = true
-		if _, err := db.Exec(`INSERT INTO events(ts, level, message) VALUES (?,?,?)`, now.UnixMilli(), "info",
-			i18n.PackKey(vacuumEventKey, "percent", fmt.Sprintf("%.0f", res.FreePercent))); err != nil {
-			return res, err
+	if w.mdb != nil {
+		if _, _, err := w.tidy(w.mdb, now, metricsVacuumKey, ""); err != nil && metErr == nil {
+			metErr = fmt.Errorf("%s: %v", MetricsFileName, err)
 		}
 	}
 	msg := i18n.PackKey("event.maintenance", "n", res.DeletedPositions)
@@ -103,7 +88,57 @@ func (w *Writer) Maintain(now time.Time, retentionMonths int) (MaintResult, erro
 		msg = i18n.PackKey("event.maintenance_vacuum", "n", res.DeletedPositions)
 	}
 	w.sysEvent(now, "info", msg)
-	return res, nil
+	return res, metErr
+}
+
+// tidy runs PRAGMA optimize, a checkpoint and, by the rule of Maintain, VACUUM on d. The last
+// vacuum is the newest event with key (or starting with old) in metrics.db or in the queue;
+// without metrics.db it is unknown and there is no VACUUM. A vacuum queues such an event.
+func (w *Writer) tidy(d *DB, now time.Time, key, old string) (freePercent float64, vacuumed bool, err error) {
+	db := d.SQL
+	if _, err := db.Exec(`PRAGMA optimize`); err != nil {
+		return 0, false, fmt.Errorf("optimize: %v", err)
+	}
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return 0, false, fmt.Errorf("checkpoint: %v", err)
+	}
+	var pages, free int64
+	if err := db.QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
+		return 0, false, err
+	}
+	if err := db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
+		return 0, false, err
+	}
+	if pages > 0 {
+		freePercent = float64(free) * 100 / float64(pages)
+	}
+	if w.mdb == nil || freePercent/100 <= vacuumMinFree {
+		return freePercent, false, nil
+	}
+	var lastVac int64
+	pattern := `{"k":"` + key + `"%`
+	if old == "" {
+		old = pattern // no older form
+	} else {
+		old += "%"
+	}
+	if err := w.mdb.SQL.QueryRow(`SELECT COALESCE(MAX(ts),0) FROM events WHERE message LIKE ? OR message LIKE ?`,
+		old, pattern).Scan(&lastVac); err != nil {
+		return freePercent, false, err
+	}
+	for _, e := range w.sys {
+		if i18n.PackedKey(e.msg) == key && e.ts.UnixMilli() > lastVac {
+			lastVac = e.ts.UnixMilli()
+		}
+	}
+	if now.Sub(time.UnixMilli(lastVac)) < vacuumEvery {
+		return freePercent, false, nil
+	}
+	if _, err := db.Exec(`VACUUM`); err != nil {
+		return freePercent, false, fmt.Errorf("VACUUM: %v", err)
+	}
+	w.sysEvent(now, "info", i18n.PackKey(key, "percent", fmt.Sprintf("%.0f", freePercent)))
+	return freePercent, true, nil
 }
 
 // MaintInitial is the "last run" to assume at service start: yesterday before 03:30 (tonight's run

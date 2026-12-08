@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/store"
 )
 
@@ -98,6 +99,19 @@ func TestWeekMailSamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(dir, strings.TrimSuffix(c.name, ".html")+".txt"), []byte(m.Text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// The same red week in every language, to check lengths, numbers and plurals by eye.
+	if dir := os.Getenv("ADSBWATCH_WEEKMAIL_OUT"); dir != "" {
+		for _, lang := range i18n.Langs {
+			m := e.weekMessage(lang, "metric", sampleWeek(true))
+			html := strings.Replace(m.HTML, "cid:"+mailIconCID, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(MailIcon), 1)
+			if err := os.WriteFile(filepath.Join(dir, "weekmail-"+lang+".html"), []byte(html), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "weekmail-"+lang+".txt"), []byte(m.Subject+"\n\n"+m.Text), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}

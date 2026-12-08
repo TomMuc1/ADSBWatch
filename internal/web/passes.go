@@ -437,6 +437,7 @@ type listFile struct {
 type dbFiles struct {
 	Dir         string   `json:"dir"`
 	Overflights dbFile   `json:"overflights"`
+	Metrics     dbFile   `json:"metrics"`
 	Aircraft    dbFile   `json:"aircraft"`
 	List        listFile `json:"list"`
 }
@@ -449,10 +450,10 @@ func statFile(path string) dbFile {
 	return f
 }
 
-// files describes the three database files; path is the overflight database.
+// files describes the four database files; path is the overflight database.
 func (s *Server) files(path string) dbFiles {
 	dir := filepath.Dir(path)
-	f := dbFiles{Dir: dir, Overflights: statFile(path),
+	f := dbFiles{Dir: dir, Overflights: statFile(path), Metrics: statFile(store.MetricsPath(path)),
 		Aircraft: statFile(filepath.Join(dir, acdb.FileName)),
 		List:     listFile{dbFile: statFile(filepath.Join(dir, reflist.FileName))}}
 	if s.RefList != nil {

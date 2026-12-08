@@ -43,7 +43,8 @@
   .listp > .ph button { padding:2px 10px; font-size:12px; }
   body.sidehidden .side, body.sidehidden #split { display:none; }
   .stat { margin:0; font-size:12px; width:100%; } .stat td { padding:4px 12px !important; }
-  .stat td { border:0; padding:1px 8px 1px 0; } .stat .dot.none { visibility:hidden; }
+  .stat td { border:0; padding:1px 8px 1px 0; white-space:normal; } .stat .dot.none { visibility:hidden; }
+  #count, #rate { white-space:nowrap; } /* wrap between them on narrow screens, not inside */
   #filter { display:none; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
   #filter.open { display:flex; }
   #colsP { display:none; flex-wrap:wrap; gap:4px 14px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line); font-size:13px; }
@@ -99,6 +100,8 @@
   #map.lab-all .ac .lbl, #map.lab-sel .ac.sel .lbl { display:block; }
   .ringlbl { color:#000; font:10px "Helvetica Neue",Helvetica,Arial,sans-serif; white-space:nowrap; text-align:center; pointer-events:none; }
   html[data-map="dark"] .ringlbl { color:#fff; }
+  .circlelbl { font:600 11px "Helvetica Neue",Helvetica,Arial,sans-serif; white-space:nowrap; pointer-events:none; transform:translate(-50%,-100%); line-height:14px; text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 1px #fff; }
+  html[data-map="dark"] .circlelbl { text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000; }
   .ac .lbl { position:absolute; left:16px; top:-8px; white-space:nowrap; font-size:11px; font-weight:600; color:#111; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; }
   .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
   #info { position:absolute; right:10px; bottom:24px; z-index:1000; max-width:200px; display:none; }
@@ -471,10 +474,22 @@ function drawHouse() {
     L.circle(ll, { radius:km * 1000, color:ringColor(), weight:1, opacity:1, fill:false, interactive:false }).addTo(ringLayer);
     L.marker([ll[0] - km / 111.32, ll[1]], { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ringlbl" style="transform:translate(-50%,calc(-50% - 8px))">' + U.dist(km, 0) + '</div>' }) }).addTo(ringLayer);
   }
-  if (zoneOn) zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
+  // label above the top edge of each circle; equal radii (to 0.01 km) stack upwards, storage zone at the bottom
+  var stack = {};
+  function circleLabel(km, color, text) {
+    var k = Math.round(km * 100), row = stack[k] || 0; stack[k] = row + 1;
+    ruleCircles.push(L.marker([ll[0] + km / 111.32, ll[1]], { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[0,0],
+      html:'<div class="circlelbl" style="color:' + color + ';margin-top:' + (-2 - row * 14) + 'px">' + text + '</div>' }) }).addTo(map));
+  }
+  function heights(o) { return t("map.circle_height") + " " + U.num("alt", o.height_from_m) + "–" + U.alt(o.height_to_m); }
+  if (zoneOn) {
+    zoneCircle = L.circle(ll, { radius:cfg.zone.radius_km * 1000, color:"#1e88e5", weight:1, fillOpacity:.06, interactive:false }).addTo(map);
+    circleLabel(cfg.zone.radius_km, "#1e88e5", "r = " + U.dist(cfg.zone.radius_km) + " · " + heights(cfg.zone));
+  }
   activeRules().forEach(function(r) {
     var rc = L.circle(ll, { radius:r.radius_km * 1000, color:"#e53935", weight:2, fill:false, interactive:false }).addTo(map);
-    if (!COARSE) rc.bindTooltip(escapeHtml(r.name) + " (" + U.num("alt", r.height_from_m) + "–" + U.alt(r.height_to_m) + ")", { sticky:true });
+    var name = r.name.length > 24 ? r.name.slice(0, 23) + "…" : r.name;
+    circleLabel(r.radius_km, "#e53935", escapeHtml(name) + " · r = " + U.dist(r.radius_km) + " · " + heights(r));
     ruleCircles.push(rc);
   });
 }

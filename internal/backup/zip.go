@@ -22,9 +22,9 @@ const ConfigName = config.FileName
 type Source struct {
 	// Dir takes the temporary copies (*.dl.tmp).
 	Dir string
-	// The three copy functions write a consistent copy to dst, which does not exist yet.
+	// The copy functions write a consistent copy to dst, which does not exist yet.
 	// A nil function is left out, and so is the list if none is loaded.
-	Overflights, Aircraft, List func(dst string) error
+	Overflights, Metrics, Aircraft, List func(dst string) error
 	// Settings returns config.json without the mail password; nil = left out.
 	Settings func() ([]byte, error)
 }
@@ -49,7 +49,7 @@ func Prepare(s Source) (b *Bundle, err error) {
 	for _, p := range []struct {
 		entry  string
 		copyTo func(dst string) error
-	}{{DBName, s.Overflights}, {acdb.FileName, s.Aircraft}, {reflist.FileName, s.List}} {
+	}{{DBName, s.Overflights}, {MetricsName, s.Metrics}, {acdb.FileName, s.Aircraft}, {reflist.FileName, s.List}} {
 		if p.copyTo == nil {
 			continue
 		}

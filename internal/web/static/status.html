@@ -116,7 +116,8 @@ function fileRows(f, ac) {
     [t("status.folder"), f.dir],
     [t("search.results"), fileText(f.overflights)],
     [t("status.aircraft"), fileText(f.aircraft, count), ac && !ac.ok ? "bad" : ""],
-    [t("status.reflist"), fileText(l, l.loaded ? t("status.reflist_loaded", {time:I18N.dateTime(l.time_ms), entries:I18N.num(l.entries)}) : t("status.reflist_none"))]
+    [t("status.reflist"), fileText(l, l.loaded ? t("status.reflist_loaded", {time:I18N.dateTime(l.time_ms), entries:I18N.num(l.entries)}) : t("status.reflist_none"))],
+    [t("status.metrics"), f.metrics ? fileText(f.metrics) : "–"]
   ]);
 }
 // Status lights, versions and uptime of the receiver's device (PiAware status.json); hidden without them.

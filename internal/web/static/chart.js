@@ -8,7 +8,8 @@
      whole     the values are counts: no ticks between whole numbers (default false)
      series    [{name, color, area, gradient, peak, spread, line, format}]
                area: filled down to the axis; spread: shades minimum to maximum where the
-               points are combined; line:false draws the shading only (always);
+               points are combined; spreadAlways: also at the finest resolution
+               (step of 60 s and less); line:false draws the shading only (always);
                gradient: the area fades out towards the bottom; peak: a dot and
                the number at the highest value
                format(v) is the text of a value in the readout
@@ -250,7 +251,7 @@
     var n = data.t.length, lo = Infinity, hi = -Infinity, found = false;
     var series = o.series.map(function(s, k) {
       var v = data.series[k] || {};
-      var band = s.line === false || (s.spread && data.step_s > 60);
+      var band = s.line === false || (s.spread && (s.spreadAlways || data.step_s > 60));
       return { opt: s, avg: v.avg || [], min: v.min || [], max: v.max || [], band: !!(band && v.min && v.max) };
     });
     function take(v) { if (has(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } }

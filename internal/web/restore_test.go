@@ -24,6 +24,7 @@ func TestClearAndRestoreAPI(t *testing.T) {
 	s.RefList = m
 	s.ACDir = func() string { return dir }
 	s.ClearDB = func() error { calls = append(calls, "db"); return failWith }
+	s.ClearMetrics = func() error { calls = append(calls, "metrics"); return failWith }
 	s.ClearAircraft = func() error { calls = append(calls, "aircraft"); return failWith }
 	s.Restore = func(zipPath string, list func(string) error) error {
 		b, err := os.ReadFile(zipPath)
@@ -52,6 +53,7 @@ func TestClearAndRestoreAPI(t *testing.T) {
 	}
 	actions := []struct{ path, ct, body string }{
 		{"/api/db/clear", jsonType, "{}"},
+		{"/api/metricsdb/clear", jsonType, "{}"},
 		{"/api/acdb/clear", jsonType, "{}"},
 		{"/api/backup/restore", rawType, "zip"},
 	}
@@ -66,7 +68,7 @@ func TestClearAndRestoreAPI(t *testing.T) {
 	for _, a := range actions {
 		expect(a.path, call("POST", a.path, a.ct, a.body), 200)
 	}
-	if got := strings.Join(calls, ","); got != "db,aircraft,restore zip" {
+	if got := strings.Join(calls, ","); got != "db,metrics,aircraft,restore zip" {
 		t.Errorf("calls: %s", got)
 	}
 	// only the restore applies the list (there is none, so clearing the aircraft does not)

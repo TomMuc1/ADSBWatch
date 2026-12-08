@@ -81,8 +81,7 @@ func TestReplaceWithEmpty(t *testing.T) {
 	if err := w.Flush(t0.Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	db, _ := w.DB()
-	if n := count(t, db, `SELECT COUNT(*) FROM events WHERE message LIKE '%event.db_replaced%'`); n != 1 {
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM events WHERE message LIKE '%event.db_replaced%'`); n != 1 {
 		t.Errorf("%d events", n)
 	}
 	if b, _ := os.ReadFile(air); string(b) != "untouched" {
@@ -259,5 +258,49 @@ func TestReplaceWaitsForReaders(t *testing.T) {
 	defer d.Close()
 	if n := count(t, d, `SELECT COUNT(*) FROM passes`); n != 1 {
 		t.Errorf("%d passes in the new database", n)
+	}
+}
+
+// Each clear empties its own file only (SPEC 8).
+func TestClearKeepsTheOtherFile(t *testing.T) {
+	w, _ := filled(t)
+	w.AddMetrics(rec(0, 1))
+	if err := w.Flush(t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ClearMetrics(t0.Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(t0.Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := hexes(t, w); got != "abc123" {
+		t.Errorf("overflights after clearing metrics.db: %q", got)
+	}
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM metrics`); n != 0 {
+		t.Errorf("%d reception values left", n)
+	}
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM events`); n != 1 {
+		t.Errorf("%d events, want only the one of the clear", n)
+	}
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM events WHERE message LIKE '%event.metricsdb_cleared%'`); n != 1 {
+		t.Error("no event of the clear")
+	}
+	if _, err := os.Stat(w.mdb.Path + swap.OldSuffix); !os.IsNotExist(err) {
+		t.Error(".old of metrics.db left")
+	}
+
+	w.AddMetrics(rec(1, 2))
+	if _, err := w.Replace(t0.Add(4*time.Second), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := hexes(t, w); got != "" {
+		t.Errorf("overflights not cleared: %q", got)
+	}
+	if err := w.Flush(t0.Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w.mdb, `SELECT COUNT(*) FROM metrics`); n != 1 {
+		t.Errorf("clearing the overflights changed metrics.db: %d values", n)
 	}
 }
