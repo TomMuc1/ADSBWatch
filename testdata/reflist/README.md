@@ -10,6 +10,7 @@ All invented: hex from `f00…`, registrations `XX-…`, made-up operators.
 | `tar1090.csv` | 15 | 14 | 1 | 14 | ok |
 | `tar1090.csv.gz` | 15 | 14 | 1 | 14 | ok, same as unpacked |
 | `opensky.csv` | 10 | 8 | 2 | 8 | ok |
+| `opensky-2025.csv` | 6 | 5 | 1 | 5 | ok |
 | `plane-alert.csv` | 9 | 8 | 1 | 8 | ok |
 | `bom-semicolon.csv` | 9 | 9 | 0 | 9 | ok |
 | `duplicates.csv` | 11 | 10 | 1 | 5 | ok |
@@ -35,6 +36,12 @@ only; `f00009` empty → none. `f0000b` has only the type, `f0000d` only two col
 `f00101` `Example Air`, `f00102` `Sample Leasing, Ltd.` (from `owner`), `f00108` `Test Owner`. `f00103`: description
 `172S "Skyhawk"`, operator `Demo "Flying" Club`. Year built: `f00101` 2009 (from a date), `f00102` 2012, `f00106`
 empty (1899). Skipped: `f00104` (no registration and no type) and the line without hex.
+
+**`opensky-2025.csv`** (current OpenSky export: values quoted with `'`, a `'` inside a value doubled, some values
+unquoted): `f00601` operator `Example Air` (not the owner), year 2011. `f00602` description `777-300(ER)` (leading
+space removed), operator `Sample Leasing, Llc` from `owner` (comma inside quotes). `f00603` description `Van's RV-7`,
+operator `Women's Flying Club`. `f00604` description `"Pro` (stray `"` kept as text). `f00605` skipped (no
+registration and no type). `f00606` only the type `E190`.
 
 **`plane-alert.csv`**: type from `$ICAO Type`; `$Type`, `#CMPG`, `$Tag 1`, `#Link` are ignored, the description stays
 empty. `f00202` (`Y`, `n`) → military only, type `P8`; `f00204` (`0,1,1,0`) → interesting and pia; `f00205` →

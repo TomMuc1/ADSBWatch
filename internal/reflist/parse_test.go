@@ -49,6 +49,7 @@ func TestParseFiles(t *testing.T) {
 		{"tar1090.csv", Counts{15, 14, 1}, 14},
 		{"tar1090.csv.gz", Counts{15, 14, 1}, 14},
 		{"opensky.csv", Counts{10, 8, 2}, 8},
+		{"opensky-2025.csv", Counts{6, 5, 1}, 5},
 		{"plane-alert.csv", Counts{9, 8, 1}, 8},
 		{"bom-semicolon.csv", Counts{9, 9, 0}, 9},
 		{"duplicates.csv", Counts{11, 10, 1}, 5},
@@ -133,6 +134,14 @@ func TestParseValues(t *testing.T) {
 	if got := m["f00108"].Operator; got != "Test Owner" {
 		t.Errorf("owner fallback: %q", got)
 	}
+
+	m = byHex("opensky-2025.csv")
+	check(m,
+		Row{Hex: "f00601", Registration: "XX-FAA", TypeCode: "A320", TypeDesc: "Airbus A320-214", Operator: "Example Air", Year: 2011},
+		Row{Hex: "f00602", Registration: "XX-FAB", TypeCode: "B77W", TypeDesc: "777-300(ER)", Operator: "Sample Leasing, Llc"},
+		Row{Hex: "f00603", Registration: "XX-FAC", TypeCode: "RV7", TypeDesc: "Van's RV-7", Operator: "Women's Flying Club"},
+		Row{Hex: "f00604", Registration: "XX-FAD", TypeCode: "ULAC", TypeDesc: `"Pro`},
+		Row{Hex: "f00606", TypeCode: "E190"})
 
 	m = byHex("plane-alert.csv")
 	check(m, Row{Hex: "f00202", Registration: "XX-CAB", TypeCode: "P8", Operator: "Demo Navy", Military: true})

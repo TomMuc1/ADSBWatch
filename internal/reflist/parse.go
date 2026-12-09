@@ -241,6 +241,30 @@ func delimiter(line []byte) rune {
 	return ','
 }
 
+// swapQuote exchanges ' and ", leaving every other character alone.
+func swapQuote(r rune) rune {
+	switch r {
+	case '\'':
+		return '"'
+	case '"':
+		return '\''
+	}
+	return r
+}
+
+// swapQuotes applies swapQuote to a byte stream (both are ASCII, so UTF-8 stays intact).
+type swapQuotes struct{ r io.Reader }
+
+func (s swapQuotes) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	for i, b := range p[:n] {
+		if b == '\'' || b == '"' {
+			p[i] = byte(swapQuote(rune(b)))
+		}
+	}
+	return n, err
+}
+
 var (
 	errTooLarge  = errors.New("input too large")
 	errLongEntry = errors.New("record too long")
@@ -312,7 +336,15 @@ func parse(r io.Reader, fn func(Row) error, limit int64, maxYear int) (Counts, e
 		head = head[:i]
 	}
 
-	cr := csv.NewReader(text)
+	// OpenSky's current export quotes with ' (doubled inside a value). encoding/csv only
+	// knows ", so swap the two characters on the way in and back in every value.
+	single := len(head) > 0 && head[0] == '\''
+	var src io.Reader = text
+	if single {
+		src = swapQuotes{text}
+		head = bytes.Map(swapQuote, head)
+	}
+	cr := csv.NewReader(src)
 	cr.Comma = delimiter(head)
 	cr.LazyQuotes = true
 	cr.FieldsPerRecord = -1
@@ -331,6 +363,13 @@ func parse(r io.Reader, fn func(Row) error, limit int64, maxYear int) (Counts, e
 		}
 		if len(rec) == 1 && strings.TrimSpace(rec[0]) == "" {
 			continue
+		}
+		if single {
+			for i, v := range rec {
+				if strings.ContainsAny(v, `'"`) {
+					rec[i] = strings.Map(swapQuote, v)
+				}
+			}
 		}
 		if start {
 			start = false

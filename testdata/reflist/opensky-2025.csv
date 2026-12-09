@@ -1,0 +1,7 @@
+'icao24','timestamp','acars','adsb','built','categoryDescription','country','engines','firstFlightDate','firstSeen','icaoAircraftClass','lineNumber','manufacturerIcao','manufacturerName','model','modes','nextReg','notes','operator','operatorCallsign','operatorIata','operatorIcao','owner','prevReg','regUntil','registered','registration','selCal','serialNumber','status','typecode','vdl'
+'f00601','2024-06-25 12:27:44',0,0,'2011-03-01','','','','','','','','','','Airbus A320-214','','','','Example Air','','','','Example Leasing','','','','XX-FAA','','','','A320',0
+'f00602','',0,0,,'',Exampleland,'','','','','','','', 777-300(ER),'','','','','','','','Sample Leasing, Llc','','','',XX-FAB,'','','',B77W,0
+'f00603','',0,0,'','','','','','','','','','VAN''S','Van''s RV-7','','','','Women''s Flying Club','','','','','','','','XX-FAC','','','',RV7,0
+'f00604','',0,0,'','','','','','','','','','',"Pro,'','','','','','','','','','','','XX-FAD','','','',ULAC,0
+'f00605','',0,0,'','','','','','','','','','','Unknown Glider','','','','','','','','Test Owner','','','','','','','','',0
+'f00606','',0,0,'','','','','','','','','','','','','','','','','','','','','','','','','','','E190',0

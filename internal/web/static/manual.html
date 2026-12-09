@@ -541,8 +541,8 @@ Data from the receiver and the address stay.</td></tr>
 
 <h4>What the file must look like</h4>
 <ul>
-<li>CSV in UTF-8, plain or gzip, at most 200 MB unpacked, separated by <code>;</code> or <code>,</code>; quotes are
-allowed. No JSON.</li>
+<li>CSV in UTF-8, plain or gzip, at most 200 MB unpacked, separated by <code>;</code> or <code>,</code>; values may be
+quoted with <code>"</code>, or with <code>'</code> if the first line starts with one (as in the OpenSky export). No JSON.</li>
 <li>Each line needs a hex address (6 characters) <i>and</i> a registration or type code, or it is skipped.</li>
 <li>Registration: letters, digits, <code>-</code>. Type code: 2 to 4 letters or digits. Description, operator: up to
 80 characters. Year: <code>2019</code> or <code>2019-05-01</code>. An invalid value leaves only that field empty.</li>
