@@ -28,7 +28,7 @@ func TestReplayOneMailPerAircraft(t *testing.T) {
 	clock := time.UnixMilli(es[0].T)
 	r := newRig(t)
 	r.now = clock
-	big := config.AlarmRule{Name: "Test", Enabled: true, RadiusKm: 400, HeightFromM: -1000, HeightToM: config.MaxHeightM, LockoutMin: 30}
+	big := config.AlarmRule{Name: "Test", Enabled: true, RadiusKm: 400, HeightFromM: -1000, HeightToM: 20000, LockoutMin: 30}
 	c := r.store.Get()
 	c.Alarm.Rules = []config.AlarmRule{big}
 	c.Mail.MaxPerHour = 1000

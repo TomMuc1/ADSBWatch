@@ -91,14 +91,11 @@ func (a Alarm) validate(add func(string, ...interface{})) {
 			}
 			seen[strings.ToLower(r.Name)] = true
 		}
-		if r.RadiusKm < 0.1 || r.RadiusKm > MaxRadiusKm {
+		if r.RadiusKm < 0 || r.RadiusKm > MaxRadiusKm {
 			add("err.rule.radius", "rule", n)
 		}
 		if r.HeightFromM >= r.HeightToM {
 			add("err.rule.height", "rule", n)
-		}
-		if r.HeightFromM < -MaxHeightM || r.HeightToM > MaxHeightM {
-			add("err.rule.height_max", "rule", n)
 		}
 		if r.Category != "" && !categoryRe.MatchString(strings.ToUpper(r.Category)) {
 			add("err.rule.category", "rule", n)

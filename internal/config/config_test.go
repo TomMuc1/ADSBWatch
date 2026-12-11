@@ -138,7 +138,7 @@ func TestAlarmRuleValidation(t *testing.T) {
 	if p := c.Validate(); len(p) != 0 {
 		t.Fatalf("valid rule rejected: %v", p)
 	}
-	bad := AlarmRule{Name: " ", RadiusKm: 0, HeightFromM: 500, HeightToM: 100,
+	bad := AlarmRule{Name: " ", RadiusKm: -1, HeightFromM: 500, HeightToM: 100,
 		Category: "Z9", Hex: []string{"3C6444", "xyz"}, Callsign: "TOOLONGPATTERN*", LockoutMin: -1}
 	dup := validRule()
 	c.Alarm.Rules = []AlarmRule{bad, validRule(), dup}
@@ -570,19 +570,19 @@ func TestRadiusLimit(t *testing.T) {
 	}
 }
 
-// The storage zone accepts radius 0 (= store nothing); alert rules still need at least 0.1 km.
-func TestZoneRadiusZero(t *testing.T) {
+// The storage zone and the alert rules accept radius 0 (zone: store nothing; rule: never triggers).
+func TestRadiusZero(t *testing.T) {
 	for km, ok := range map[float64]bool{0: true, -0.1: false, 600: true, 600.1: false} {
 		c := Default()
 		c.Zone.RadiusKm = km
 		if got := len(c.Validate()) == 0; got != ok {
 			t.Errorf("zone %v km: valid %v: %v", km, got, c.Validate())
 		}
-	}
-	c := Default()
-	c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: 0, HeightToM: 1000}}
-	if len(c.Validate()) == 0 {
-		t.Error("rule with radius 0 accepted")
+		c = Default()
+		c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: km, HeightToM: 1000}}
+		if got := len(c.Validate()) == 0; got != ok {
+			t.Errorf("rule %v km: valid %v: %v", km, got, c.Validate())
+		}
 	}
 }
 
@@ -657,22 +657,26 @@ func TestReflistURLsValidate(t *testing.T) {
 	}
 }
 
-func TestMaxHeight(t *testing.T) {
+// Altitudes have no upper limit: a 1.11 config with a zone up to 20,000 m still loads.
+func TestNoHeightLimit(t *testing.T) {
 	c := Default()
-	c.Zone.HeightToM = MaxHeightM
+	c.Zone.HeightFromM, c.Zone.HeightToM = -20000, 1e10
 	r := validRule()
-	r.HeightToM = MaxHeightM
+	r.HeightFromM, r.HeightToM = -20000, 1e10
 	c.Alarm.Rules = []AlarmRule{r}
 	if p := c.Validate(); len(p) != 0 {
-		t.Fatalf("15240 m must be valid: %v", p)
+		t.Fatalf("large altitudes must be valid: %v", p)
 	}
-	c.Zone.HeightToM = MaxHeightM + 1
-	if p := c.Validate(); len(p) != 1 {
-		t.Errorf("zone 15241 m: want 1 problem, got %v", p)
+	dir := t.TempDir()
+	js := `{"language":"en","timezone":"UTC","zone":{"radius_km":3,"height_from_m":0,"height_to_m":20000}}`
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(js), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	c.Zone.HeightToM = 2000
-	c.Alarm.Rules[0].HeightToM = MaxHeightM + 1
-	if p := c.Validate(); len(p) != 1 {
-		t.Errorf("rule 15241 m: want 1 problem, got %v", p)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Zone.HeightToM; got != 20000 {
+		t.Errorf("height_to_m %v, want 20000", got)
 	}
 }

@@ -24,9 +24,6 @@ const FileName = "config.json"
 // A storage zone radius of 0 means: store nothing.
 const MaxRadiusKm = 600
 
-// MaxHeightM is the highest altitude (50,000 ft) allowed for the storage zone and an alert rule.
-const MaxHeightM = 15240
-
 type Receiver struct {
 	URL            string  `json:"url"`
 	IntervalSec    float64 `json:"interval_sec"`
@@ -185,9 +182,6 @@ func (c Config) Validate() []error {
 	}
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {
 		add("err.cfg.zone_height")
-	}
-	if c.Zone.HeightFromM < -MaxHeightM || c.Zone.HeightToM > MaxHeightM {
-		add("err.cfg.zone_height_max")
 	}
 	if c.Web.Port < 1024 || c.Web.Port > 65535 {
 		add("err.cfg.web_port")

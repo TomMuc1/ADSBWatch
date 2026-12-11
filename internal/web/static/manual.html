@@ -468,7 +468,7 @@ the kept ones. If the free space on the card falls below 10 % (at least 1 GB), A
 until there is enough again; the overflights themselves stay.</p>
 <table class="fields"><tbody>
 <tr data-field="zone.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0 to 600 km. 0 switches storing off: no new overflights are stored (stored ones stay), the blue circle and the filter “Storage zone only” disappear; list, map and alerts keep working. A large radius with a wide altitude range stores almost every flight: that takes a lot of space and writes a lot, above all on a Pi Zero, so limit how long tracks are kept. With altitudes up to 2000 m, more than about 200 km hardly adds anything (radio horizon). <span class="def">Default: 3 km</span></td></tr>
-<tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”, and at most 15,240 m (50,000 ft). <span class="def">Default: 0 m / 2000 m</span></td></tr>
+<tr data-field="zone.height_from_m zone.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder (barometric, else GPS), not height above ground. “To” must be higher than “from”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 </tbody></table>
 </section>
 
@@ -482,7 +482,7 @@ active, off or not saved yet.</td></tr>
 <tr data-field="rule.name"><td>Name</td><td>Required and unique; it appears in the mail and in the alert log. <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.enabled"><td>active</td><td>Only active rules send mails. <span class="def">Default: on</span></td></tr>
 <tr data-field="rule.delete"><td><span class="btn">Delete</span></td><td>Removes the rule when you save.</td></tr>
-<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0.1 to 600 km. <span class="def">Default: 3 km</span></td></tr>
+<tr data-field="rule.radius_km"><td>Radius</td><td>Distance on the ground around your location: 0 to 600 km (0 never triggers). <span class="def">Default: 3 km</span></td></tr>
 <tr data-field="rule.height_from_m rule.height_to_m"><td>Altitude from / to</td><td>As sent by the transponder. “From” must be lower than “to”. <span class="def">Default: 0 m / 2000 m</span></td></tr>
 <tr data-field="rule.lockout_min"><td>Lockout (min)</td><td>Minimum time between two mails of this rule for the same aircraft: 0 to 1440. <span class="def">Default: 30</span></td></tr>
 <tr data-field="rule.category"><td>Category</td><td>One category as sent by the transponder: a letter A to D and a digit 0 to 7, for example A7 (helicopter). <span class="def">Default: empty</span></td></tr>
