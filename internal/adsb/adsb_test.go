@@ -43,6 +43,22 @@ func TestParseRobustTypes(t *testing.T) {
 	}
 }
 
+func TestParsePositionSource(t *testing.T) {
+	s, err := Parse([]byte(`{"aircraft":[
+	  {"hex":"aaaaa1","lat":50,"lon":8,"mlat":["lat","lon"],"tisb":[]},
+	  {"hex":"aaaaa2","lat":50,"lon":8,"mlat":["altitude"],"tisb":["lat","lon"]},
+	  {"hex":"aaaaa3","lat":50,"lon":8,"mlat":"lat"}]}`))
+	if err != nil || len(s.Aircraft) != 3 {
+		t.Fatalf("err=%v n=%d", err, len(s.Aircraft))
+	}
+	for i, want := range [][4]bool{{true, true, false, false}, {true, false, true, true}, {false, false, false, false}} {
+		a := s.Aircraft[i]
+		if got := [4]bool{a.MLAT, a.MLATPos, a.TISB, a.TISBPos}; got != want {
+			t.Errorf("%s: mlat, mlat pos, tisb, tisb pos = %v, want %v", a.Hex, got, want)
+		}
+	}
+}
+
 func TestParseInvalid(t *testing.T) {
 	if _, err := Parse([]byte(`nope`)); err == nil {
 		t.Error("expected error")

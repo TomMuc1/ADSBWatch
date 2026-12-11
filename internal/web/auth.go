@@ -85,6 +85,7 @@ func lockedConfig(c configResponse) map[string]interface{} {
 	for _, k := range []string{"receiver", "reflist"} {
 		if sub, ok := m[k].(map[string]interface{}); ok {
 			delete(sub, "url")
+			delete(sub, "urls")
 		}
 	}
 	return m

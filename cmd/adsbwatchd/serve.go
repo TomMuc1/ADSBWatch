@@ -22,6 +22,7 @@ import (
 	"adsbwatch/internal/alarm"
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
+	"adsbwatch/internal/daily"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/logx"
 	"adsbwatch/internal/metrics"
@@ -90,7 +91,19 @@ func cmdServe(args []string) error {
 	}
 
 	tr := tracker.New(tracker.Config{})
-	h := func(s *adsb.Snapshot, recv time.Time) { tr.Update(s, recv) }
+	// Figures per calendar day (internal/daily). The time zone is kept: reading it again for
+	// every value would load the zone data each time.
+	var tzLoc atomic.Pointer[time.Location]
+	tzLoc.Store(cs.Get().Location())
+	cs.Subscribe(func(old, n config.Config) { tzLoc.Store(n.Location()) })
+	dc := daily.New(func() *time.Location { return tzLoc.Load() })
+	var dailyAt func() daily.Location // set when the receiver values exist
+	h := func(s *adsb.Snapshot, recv time.Time) {
+		tr.Update(s, recv)
+		if dailyAt != nil {
+			dc.Poll(s, recv, dailyAt())
+		}
+	}
 	var p *poller.Poller
 	if *replay != "" {
 		f, err := os.Open(*replay)
@@ -162,6 +175,7 @@ func cmdServe(args []string) error {
 	// re-evaluation of old passes, which needs Peek.
 	wr = store.NewWriter(cs.DBPath)
 	wr.Logf = log.Printf
+	wr.Daily = dc
 	wr.Legacy = filepath.Join(dir, "alarmlog.ndjson")
 	wr.Enrich = func(hex string) (string, string, string, string, string) {
 		in := ac.Get(hex)
@@ -178,6 +192,9 @@ func cmdServe(args []string) error {
 	if err := wr.Flush(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
 	}
+	if err := wr.RestoreDaily(time.Now()); err != nil {
+		log.Printf("daily figures: %v", err)
+	}
 	if pwReset {
 		log.Printf("settings password removed (%s)", config.ResetPasswordFile)
 		wr.SystemEvent(time.Now(), "info", i18n.PackKey("event.settings_password_reset"))
@@ -190,7 +207,7 @@ func cmdServe(args []string) error {
 	var auto *backup.Auto
 	bdir := os.Getenv("ADSBWATCH_BACKUP_DIR")
 	if bdir != "" {
-		auto = &backup.Auto{Dir: bdir, State: bstate, Free: store.FreeBytes, Logf: log.Printf,
+		auto = &backup.Auto{Dir: bdir, State: bstate, Free: store.FreeBytes, Total: store.TotalBytes, Logf: log.Printf,
 			Event: wr.SystemEvent,
 			Build: func(w io.Writer, now time.Time) error {
 				b, err := backup.Prepare(backup.Source{Dir: ac.Dir(),
@@ -208,6 +225,14 @@ func cmdServe(args []string) error {
 	// Values for the reception page: stats.json and receiver.json next to aircraft.json,
 	// status.json at the root of the same server.
 	recvStats := metrics.NewReceiver(func() string { return p.Status().URL })
+	dailyAt = func() daily.Location { // the antenna as in sample(): receiver.json, else the house
+		var l daily.Location
+		l.Lat, l.Lon, l.OK = recvStats.Location()
+		if h := cs.Get().House; !l.OK && h.Lat != nil && h.Lon != nil {
+			l.Lat, l.Lon, l.OK = *h.Lat, *h.Lon, true
+		}
+		return l
+	}
 	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
@@ -237,7 +262,7 @@ func cmdServe(args []string) error {
 					List:        list, Settings: cs.PrepareImport, Free: store.FreeBytes, Logf: log.Printf,
 				})
 			},
-			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) }, MetricsCopy: func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
+			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, Days: wr, Window: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) }, MetricsCopy: func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
 			AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
 			InZone: func() int { return int(inZone.Load()) },
 			ReceiverHost: recvStats.HostInfo,
@@ -297,12 +322,15 @@ func cmdServe(args []string) error {
 					// half a second of slack for the jitter of the ticker
 					if d := now.Sub(sampled); d >= metrics.SampleEvery-500*time.Millisecond || d < 0 {
 						sampled = now
-						sm := sample(now, all, p.Status(), recvStats, cs.Get())
+						sm := sample(now, all, p.Status(), recvStats)
 						temp, load := recvStats.Host(now)
 						snap := sys.Read(now)
 						undervoltage = snap != nil && snap.Power != nil && snap.Power.Now
 						sm.System = addHostValues(systemValues(snap), temp, load)
-						wr.AddMetrics(collector.Add(sm))
+						rec := collector.Add(sm)
+						dc.Apply(rec) // before the write: positions and ranges of the counter
+						wr.AddMetrics(rec)
+						dc.Minute(rec)
 					}
 					eng.Tick(all, now)
 					for _, a := range all { // fills aircraft.db from aircraft.json or in the background
@@ -407,7 +435,10 @@ func cmdServe(args []string) error {
 	refs.Close() // stops a running import; before the databases it works on are closed
 	now := time.Now()
 	wr.Add(machine.CloseAll(now))
-	wr.AddMetrics(collector.Flush()) // the minute begun
+	rec := collector.Flush() // the minute begun
+	dc.Apply(rec)
+	wr.AddMetrics(rec)
+	dc.Minute(rec)
 	if e := ac.Close(now); e != nil {
 		log.Printf("aircraft database on shutdown: %v", e)
 	}
@@ -417,16 +448,11 @@ func cmdServe(args []string) error {
 	return err
 }
 
-// sample puts together what the reception values are made of. The range needs the
-// antenna location: from receiver.json, else the house.
-func sample(now time.Time, all []tracker.Track, st poller.Status, rs *metrics.Receiver, cfg config.Config) metrics.Sample {
+// sample puts together what the reception values are made of.
+func sample(now time.Time, all []tracker.Track, st poller.Status, rs *metrics.Receiver) metrics.Sample {
 	s := metrics.Sample{Now: now, Online: st.Online, MsgPerSec: st.MsgPerSec, Aircraft: all, Stats: rs.TakeStats()}
 	if !st.RateKnown {
 		s.MsgPerSec = math.NaN() // no value, not 0
-	}
-	s.Lat, s.Lon, s.HasLoc = rs.Location()
-	if h := cfg.House; !s.HasLoc && h.Lat != nil && h.Lon != nil {
-		s.Lat, s.Lon, s.HasLoc = *h.Lat, *h.Lon, true
 	}
 	return s
 }

@@ -8,7 +8,7 @@
 (function() {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
-  var RANGES = ["1h", "6h", "24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.pirange";
+  var RANGES = ["1h", "6h", "24h", "7d", "30d", "max"], STORE = "adsbw.pirange";
   var KB = 1024, MB = KB * KB, GB = MB * KB;
   var SPARK_KEYS = "sys_cpu,sys_temp,sys_mem,net_rx,disk_w";
   var CORE_KEYS = ["sys_cpu0", "sys_cpu1", "sys_cpu2", "sys_cpu3"]; // only with more than one core
@@ -367,7 +367,7 @@
     function due() {
       if (!shown || document.hidden) return;
       if (Date.now() - sparkLoaded >= 59000) loadSparks();
-      var every = ["30d", "90d", "1y", "max"].indexOf(range) >= 0 ? 600000 : 60000;
+      var every = ["30d", "max"].indexOf(range) >= 0 ? 600000 : 60000;
       if (open && Date.now() - bigLoaded >= every - 1000) loadBig(false);
     }
     document.addEventListener("visibilitychange", due);

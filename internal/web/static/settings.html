@@ -39,6 +39,7 @@
   #msg ul { margin:4px 0 0; padding-left:18px; }
   button.primary[type=submit] { transition:opacity .15s; }
   button.primary[type=submit]:disabled { opacity:.4; cursor:default; filter:none; }
+  #rlstatus { white-space:pre-line; overflow-wrap:anywhere; } .rlgrid { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 8px; align-items:center; } .rlgrid > * { grid-column:1; } .rlgrid > button { grid-column:2; grid-row:1; } .rlgrid input { width:100%; box-sizing:border-box; min-width:0; }
   .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
   .dbtop { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:6px 0 0; }
   #dbjob { display:inline-flex; align-items:center; gap:6px; font-size:13px; } #dbjob[hidden] { display:none; }
@@ -168,7 +169,12 @@
     <p id="rlstatus" aria-live="polite" data-i18n="common.loading">Loading …</p>
     <p id="rlerr" class="bad" role="alert" hidden></p>
     <label for="rlurl" data-i18n="settings.reflist.url">Address of the aircraft list (CSV, may be gzip)</label>
-    <div class="inl"><input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button></div>
+    <div class="rlgrid">
+      <input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button>
+      <label for="rlurl2" data-i18n="settings.reflist.more">Further lists (optional): fields missing above are taken from these, in this order</label>
+      <input id="rlurl2" inputmode="url" autocomplete="off">
+      <input id="rlurl3" inputmode="url" autocomplete="off">
+    </div>
     <label for="rlfile" data-i18n="settings.reflist.file">or from a file</label>
     <input type="file" id="rlfile" disabled>
     <small data-i18n="settings.reflist.intro">An aircraft list fills in data the receiver does not send, such as the registration.</small>
@@ -345,7 +351,7 @@ $("pwremove").onclick = function() {
   setPassword("").then(function(res) { if (res !== true) setText("pwres", "✘ " + res); });
 };
 // ---- databases (SPEC 8) and aircraft list (SPEC 3a): their buttons act at once, independent of "Save" ----
-var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURL = "", rlSeq = 0;
+var rlTimer = null, rlSending = false, rlWasRunning = false, rlState = null, rlRequestError = "", rlShownURLs = ["", "", ""], rlSeq = 0;
 var dbBusy = false; // a clear or a restore is running
 // The backup job (SPEC 8): one download or restore at a time on the server. bkJob is the one
 // this page shows, null if none: {kind:"download"|"restore"|"other", start:ms of this clock, token}.
@@ -419,22 +425,32 @@ function loadBackupInfo() {
   }).catch(function() {});
 }
 function loadDBs() { loadFiles(); loadOverflights(); loadAC(); loadBackupInfo(); }
-function fillListURL(u) {
-  if ($("rlurl").value === rlShownURL) $("rlurl").value = u; // keep what is being typed
-  rlShownURL = u;
+var RL_IDS = ["rlurl", "rlurl2", "rlurl3"];
+function fillListURL(urls) {
+  RL_IDS.forEach(function(id, i) {
+    var u = (urls && urls[i]) || "";
+    if ($(id).value === rlShownURLs[i]) $(id).value = u; // keep what is being typed
+    rlShownURLs[i] = u;
+  });
 }
 function listStatus(s) {
-  var j = s.job, o = s.origin, text;
+  var j = s.job, o = (s.origins || [])[0] || {}, text;
   if (j.running) {
     if (!j.phase) return t("common.loading");
     text = t("settings.reflist.phase." + j.phase);
+    if (j.parts > 1 && j.phase === "download") text += " (" + I18N.num(j.part) + "/" + I18N.num(j.parts) + ")";
     if (j.total_bytes > 0) text += " " + I18N.num(Math.min(100, Math.floor(j.done_bytes * 100 / j.total_bytes))) + " %";
     else if (j.done_bytes > 0) text += " " + fmtSize(j.done_bytes);
     return text;
   }
   if (!s.loaded) return t("settings.dbs.not_loaded");
-  return t("settings.reflist.loaded", { time:I18N.dateTime(o.time_ms), source:o.source, entries:I18N.num(o.entries),
+  var all = s.origins || [];
+  if (all.length < 2) return t("settings.reflist.loaded", { time:I18N.dateTime(o.time_ms), source:o.source, entries:I18N.num(s.entries),
     skipped:I18N.num(o.skipped), read:I18N.num(o.read) });
+  return [t("settings.reflist.loaded_many", { time:I18N.dateTime(o.time_ms), count:I18N.num(all.length), entries:I18N.num(s.entries) })]
+    .concat(all.map(function(x, i) {
+      return t("settings.reflist.source", { n:I18N.num(i + 1), source:x.source, read:I18N.num(x.read), skipped:I18N.num(x.skipped) });
+    })).join("\n");
 }
 // While a list is imported, nothing else can be cleared or restored (and the other way round).
 function showList() {
@@ -444,6 +460,7 @@ function showList() {
   setText("rlerr", error ? "✘ " + error : "");
   if (s) dot("rldot", error ? "bad" : s.loaded ? "ok" : "");
   $("rlload").disabled = $("rlfile").disabled = busy;
+  $("rlurl2").disabled = $("rlurl3").disabled = busy;
   $("dbrestore").disabled = busy || !!bkJob;
   $("ovclear").disabled = $("acclear").disabled = $("meclear").disabled = busy;
   $("dbdownload").disabled = $("dlgbackup").disabled = !!bkJob;
@@ -620,13 +637,19 @@ $("dbfile").addEventListener("change", function() {
   });
 });
 $("rlload").addEventListener("click", function() {
-  var u = $("rlurl").value.trim(); $("rlurl").value = u;
-  listAction("/api/reflist/load", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ url:u }) });
+  var urls = [];
+  RL_IDS.forEach(function(id) {
+    var u = $(id).value.trim(); $(id).value = u;
+    if (u) urls.push(u);
+  });
+  listAction("/api/reflist/load", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ urls:urls }) });
 });
-$("rlurl").addEventListener("keydown", function(e) {
-  if (e.key !== "Enter") return;
-  e.preventDefault(); // not "Save"
-  if (!$("rlload").disabled) $("rlload").click();
+RL_IDS.forEach(function(id) {
+  $(id).addEventListener("keydown", function(e) {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // not "Save"
+    if (!$("rlload").disabled) $("rlload").click();
+  });
 });
 $("rlfile").addEventListener("change", function() {
   var f = this.files[0], input = this;
@@ -644,7 +667,7 @@ function load() {
       else i.value = i.dataset.t === "list" ? (v || []).join("\n") : i.dataset.t === "pw" ? "" : i.tagName === "SELECT" || i.dataset.t === "str" ? (v == null ? "" : v) : show(v);
       i.classList.remove("err");
     });
-    fillListURL((c.reflist && c.reflist.url) || "");
+    fillListURL(c.reflist && c.reflist.urls);
     zoneTitle();
     var shown = c.language + " " + c.units + " " + c.timezone;
     if (loadedLang && loadedLang !== shown) langChanged = true;

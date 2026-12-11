@@ -3,6 +3,7 @@ package web
 import (
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,9 +45,71 @@ var metricsRanges = map[string]metricsRange{
 	"24h": {24 * time.Hour, 2 * time.Minute, minuteRes},
 	"7d":  {7 * 24 * time.Hour, 15 * time.Minute, refRes},
 	"30d": {30 * 24 * time.Hour, time.Hour, refRes},
-	"90d": {90 * 24 * time.Hour, 3 * time.Hour, hourRes},
-	"1y":  {365 * 24 * time.Hour, dayStep, hourRes},
 	"max": {0, dayStep, hourRes},
+}
+
+// window is a span of whole calendar days chosen by the user (from and to in the query).
+type window struct {
+	first, end time.Time // end is the start of the day after the last one, or now
+	hourly     bool      // made of hourly values: the 5 minute values are gone
+}
+
+const (
+	maxWindowDays = 400
+	// The nightly run keeps 5 minute values for 30 days and minutes for 48 hours; a day of
+	// margin, so that the first step of a window never lacks its first values.
+	fiveMinKept = 29 * 24 * time.Hour
+	minuteKept  = 47 * time.Hour
+)
+
+// parseWindow reads from and to (YYYY-MM-DD) from q if either is given. found is false if
+// neither is; msg is not empty for a bad query. The range returned has no span: its step
+// follows the length of the window and the resolution the age of its first day.
+func parseWindow(q url.Values, now time.Time, loc *time.Location) (rg metricsRange, win *window, found bool, msg string) {
+	if q.Get("from") == "" && q.Get("to") == "" {
+		return rg, nil, false, ""
+	}
+	if q.Get("range") != "" || q.Get("ref7") != "" {
+		return rg, nil, true, "from and to do not go with range or ref7"
+	}
+	from, err1 := time.ParseInLocation("2006-01-02", q.Get("from"), loc)
+	to, err2 := time.ParseInLocation("2006-01-02", q.Get("to"), loc)
+	if err1 != nil || err2 != nil || to.Before(from) {
+		return rg, nil, true, "from and to must be dates (YYYY-MM-DD), from not after to"
+	}
+	if to.AddDate(0, 0, -(maxWindowDays - 1)).After(from) {
+		return rg, nil, true, "at most 400 days"
+	}
+	end := to.AddDate(0, 0, 1)
+	if end.After(now) {
+		end = now
+	}
+	if !from.Before(end) {
+		return rg, nil, true, "from is in the future"
+	}
+	win = &window{first: from, end: end}
+	switch age := now.Sub(from); {
+	case age > fiveMinKept:
+		rg.res, win.hourly = hourRes, true
+	case age > minuteKept:
+		rg.res = refRes
+	default:
+		rg.res = minuteRes
+	}
+	switch span := end.Sub(from); {
+	case span <= 24*time.Hour+time.Hour: // a day, 25 hours long at most
+		rg.step = 2 * time.Minute
+	case span <= 7*24*time.Hour+time.Hour:
+		rg.step = 15 * time.Minute
+	case span <= 30*24*time.Hour+time.Hour:
+		rg.step = time.Hour
+	default:
+		rg.step = dayStep
+	}
+	if floor := time.Duration(rg.res) * time.Second; rg.step < floor {
+		rg.step = floor
+	}
+	return rg, win, true, ""
 }
 
 // stepStart returns the start of the display step containing t.
@@ -87,7 +150,27 @@ func (r metricsRange) firstShown(now time.Time, loc *time.Location) time.Time {
 	if r.step >= dayStep {
 		return stepStart(now, r.step, loc).In(loc).AddDate(0, 0, 1-int(r.span/dayStep))
 	}
-	return stepStart(now, r.step, loc).Add(r.step - r.span)
+	return windowStart(now, r)
+}
+
+// slotLen is the length of the slots the figures of the reception page are counted in.
+const slotLen = 5 * time.Minute
+
+// windowStart returns the start of the window of a range ending now: now minus the span,
+// rounded down to a whole number of display steps and slots (the least common multiple).
+// Graphs and totals both begin here, so they show the same time.
+func windowStart(now time.Time, r metricsRange) time.Time {
+	unit := lcmDuration(r.step, slotLen)
+	ms := now.Add(-r.span).UnixMilli()
+	return time.UnixMilli(ms - ms%unit.Milliseconds())
+}
+
+func lcmDuration(a, b time.Duration) time.Duration {
+	x, y := a, b
+	for y != 0 {
+		x, y = y, x%y
+	}
+	return a / x * b
 }
 
 // jsonValue returns f for JSON with the digits of a float32, nil if there is none.
@@ -120,6 +203,7 @@ type metricsDTO struct {
 	Last   map[string]*float64   `json:"last"`
 	Recent map[string]bool       `json:"recent"` // keys with a value in the last 5 minutes
 	Ref    *seriesDTO            `json:"ref,omitempty"`
+	Hourly bool                  `json:"hourly,omitempty"` // a window of days older than 29 days: hourly values
 	DBOK   bool                  `json:"db_ok"`
 }
 
@@ -134,11 +218,17 @@ func (s *Server) metricsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	name := q.Get("range")
-	rg, ok := metricsRanges[name]
-	if !ok {
-		http.Error(w, "unknown range", http.StatusBadRequest)
+	rg, win, custom, msg := parseWindow(q, s.now(), s.location())
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
 		return
+	}
+	if !custom {
+		var ok bool
+		if rg, ok = metricsRanges[q.Get("range")]; !ok {
+			http.Error(w, "unknown range", http.StatusBadRequest)
+			return
+		}
 	}
 	var keys []metrics.Key
 	for _, n := range strings.Split(q.Get("keys"), ",") {
@@ -162,7 +252,7 @@ func (s *Server) metricsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		ref = k
 	}
-	out, err := s.readSeries(rg, keys, ref, s.now())
+	out, err := s.readSeries(rg, win, keys, ref, s.now())
 	if err != nil {
 		s.dbFail(w, r, err)
 		return
@@ -170,20 +260,22 @@ func (s *Server) metricsAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key, now time.Time) (*metricsDTO, error) {
+func (s *Server) readSeries(rg metricsRange, win *window, keys []metrics.Key, ref metrics.Key, now time.Time) (*metricsDTO, error) {
 	to := now.UnixMilli()
 	step := rg.step
 	loc := s.location()
 	var first time.Time
-	if rg.span > 0 {
+	if win != nil {
+		first, to = win.first, win.end.UnixMilli()-1
+	} else if rg.span > 0 {
 		first = rg.firstShown(now, loc)
 	} else {
 		ts, found, err := s.Metrics.OldestMetric(to)
 		if err != nil {
 			return nil, err
 		}
-		// At least as wide as "1y", further back if there are older values.
-		first = metricsRanges["1y"].firstShown(now, loc)
+		// At least a year wide, further back if there are older values.
+		first = metricsRange{365 * 24 * time.Hour, dayStep, hourRes}.firstShown(now, loc)
 		if oldest := time.UnixMilli(ts); found && oldest.Before(first) {
 			first = oldest
 			if !oldest.After(now.AddDate(-weeksFrom, 0, 0)) {
@@ -191,10 +283,13 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 			}
 		}
 	}
-	starts := stepStarts(first, now, step, loc)
+	starts := stepStarts(first, time.UnixMilli(to), step, loc)
 
 	merged := make([]*metrics.Merger, len(starts))
 	dbOK, err := s.Metrics.ReadMetrics(rg.res, starts[0], to, func(ts int64, v *metrics.Values) {
+		if win != nil && ts < win.first.UnixMilli() {
+			return // the first step may begin before the first day
+		}
 		i := sort.Search(len(starts), func(i int) bool { return starts[i] > ts }) - 1
 		if i < 0 {
 			return
@@ -208,7 +303,7 @@ func (s *Server) readSeries(rg metricsRange, keys []metrics.Key, ref metrics.Key
 		return nil, err
 	}
 	out := &metricsDTO{T: starts, StepS: int64(step / time.Second), Series: map[string]*seriesDTO{},
-		Last: map[string]*float64{}, DBOK: dbOK}
+		Last: map[string]*float64{}, DBOK: dbOK, Hourly: win != nil && win.hourly}
 	for _, k := range keys {
 		out.Series[k.String()] = newSeries(len(starts))
 	}
@@ -258,18 +353,27 @@ func (s *Server) directionsAPI(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
 		return
 	}
-	rg, ok := metricsRanges[r.URL.Query().Get("range")]
-	if !ok {
-		http.Error(w, "unknown range", http.StatusBadRequest)
+	now, loc := s.now(), s.location()
+	rg, win, custom, msg := parseWindow(r.URL.Query(), now, loc)
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
-	now, loc := s.now(), s.location()
-	from := int64(0) // everything
-	if rg.span > 0 {
+	if !custom {
+		var ok bool
+		if rg, ok = metricsRanges[r.URL.Query().Get("range")]; !ok {
+			http.Error(w, "unknown range", http.StatusBadRequest)
+			return
+		}
+	}
+	from, to := int64(0), now.UnixMilli() // everything
+	if win != nil {
+		from, to = win.first.UnixMilli(), win.end.UnixMilli()-1
+	} else if rg.span > 0 {
 		from = stepStart(rg.firstShown(now, loc), rg.step, loc).UnixMilli()
 	}
 	var all metrics.Merger
-	if _, err := s.Metrics.ReadMetrics(rg.res, from, now.UnixMilli(), func(_ int64, v *metrics.Values) {
+	if _, err := s.Metrics.ReadMetrics(rg.res, from, to, func(_ int64, v *metrics.Values) {
 		all.Add(v)
 	}); err != nil {
 		s.dbFail(w, r, err)

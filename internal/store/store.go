@@ -93,6 +93,24 @@ var metricsMigrations = []string{
 	`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID;
 CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT);
 CREATE INDEX events_ts ON events(ts);`,
+	// v2: figures per calendar day (internal/daily). date is JJJJ-MM-TT in the time zone of
+	// the settings. ac_* count the aircraft by best group (0 no position, 1 MLAT, 2 ADS-B),
+	// b0..b5 the ADS-B positions by distance band. day_hex holds each aircraft of a day once:
+	// hex as a number (bit 24 = not an ICAO address), grp as in ac_*; never renumbered.
+	`CREATE TABLE days(date TEXT PRIMARY KEY, messages INTEGER NOT NULL, minutes INTEGER NOT NULL,
+pos_adsb INTEGER NOT NULL, pos_mlat INTEGER NOT NULL,
+ac_nopos INTEGER NOT NULL, ac_mlat INTEGER NOT NULL, ac_adsb INTEGER NOT NULL, range_m REAL NOT NULL,
+b0 INTEGER NOT NULL, b1 INTEGER NOT NULL, b2 INTEGER NOT NULL, b3 INTEGER NOT NULL, b4 INTEGER NOT NULL,
+b5 INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE day_hex(date TEXT, hex INTEGER, grp INTEGER NOT NULL, PRIMARY KEY(date, hex)) WITHOUT ROWID;`,
+	// v3: figures per slot of 5 minutes, counted like the days. ts is the start in UTC seconds,
+	// range_ts the time of the position of range_m. slot_hex holds each aircraft of a slot once.
+	// Kept for 31 days (compactMetrics); days and day_hex stay.
+	`CREATE TABLE slots(ts INTEGER PRIMARY KEY, messages INTEGER NOT NULL, minutes INTEGER NOT NULL,
+pos_adsb INTEGER NOT NULL, pos_mlat INTEGER NOT NULL, range_m REAL NOT NULL, range_ts INTEGER NOT NULL,
+b0 INTEGER NOT NULL, b1 INTEGER NOT NULL, b2 INTEGER NOT NULL, b3 INTEGER NOT NULL, b4 INTEGER NOT NULL,
+b5 INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE slot_hex(ts INTEGER, hex INTEGER, grp INTEGER NOT NULL, PRIMARY KEY(ts, hex)) WITHOUT ROWID;`,
 }
 
 // SchemaVersion is the schema version this build creates and expects.

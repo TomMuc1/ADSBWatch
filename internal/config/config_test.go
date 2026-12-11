@@ -585,3 +585,94 @@ func TestZoneRadiusZero(t *testing.T) {
 		t.Error("rule with radius 0 accepted")
 	}
 }
+
+func TestReflistURLsMigration(t *testing.T) {
+	dir := t.TempDir()
+	write := func(js string) *Store {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, FileName), []byte(js), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	same := func(got []string, want ...string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		}
+	}
+	// 1.11.x: single "url"
+	s := write(`{"language":"en","reflist":{"url":"http://example.com/a.csv"}}`)
+	same(s.Get().Reflist.URLs, "http://example.com/a.csv")
+	// an emptied address stays empty (no list suggested again)
+	same(write(`{"language":"en","reflist":{"url":""}}`).Get().Reflist.URLs)
+	// no reflist at all: the suggestion
+	same(write(`{"language":"en"}`).Get().Reflist.URLs, DefaultReflistURL)
+	// new form, blanks dropped
+	same(write(`{"language":"en","reflist":{"urls":["http://example.com/a.csv","  ","http://example.com/b.csv"]}}`).Get().Reflist.URLs,
+		"http://example.com/a.csv", "http://example.com/b.csv")
+	// only "urls" is written
+	b, _ := os.ReadFile(filepath.Join(dir, FileName))
+	s = write(`{"language":"en","reflist":{"url":"http://example.com/a.csv"}}`)
+	if err := s.Update(s.Get()); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, FileName))
+	if strings.Contains(string(b), `"url": "http://example.com/a.csv"`) || !strings.Contains(string(b), `"urls"`) {
+		t.Errorf("written: %s", b)
+	}
+	// backup from 1.11.x
+	imp, err := s.PrepareImport([]byte(`{"language":"en","reflist":{"url":"http://example.com/old.csv"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := imp(); err != nil {
+		t.Fatal(err)
+	}
+	same(s.Get().Reflist.URLs, "http://example.com/old.csv")
+}
+
+func TestReflistURLsValidate(t *testing.T) {
+	c := Default()
+	c.Reflist.URLs = []string{"http://example.com/1", "http://example.com/2", "http://example.com/3"}
+	if p := c.Validate(); len(p) != 0 {
+		t.Errorf("three addresses: %v", p)
+	}
+	c.Reflist.URLs = append(c.Reflist.URLs, "http://example.com/4")
+	if p := c.Validate(); len(p) != 1 || p[0].(*i18n.Error).Key != "err.cfg.reflist_urls" {
+		t.Errorf("four addresses: %v", p)
+	}
+	c.Reflist.URLs = []string{"ftp://example.com/a"}
+	if p := c.Validate(); len(p) != 1 || p[0].(*i18n.Error).Key != "err.reflist.url" {
+		t.Errorf("ftp: %v", p)
+	}
+}
+
+func TestMaxHeight(t *testing.T) {
+	c := Default()
+	c.Zone.HeightToM = MaxHeightM
+	r := validRule()
+	r.HeightToM = MaxHeightM
+	c.Alarm.Rules = []AlarmRule{r}
+	if p := c.Validate(); len(p) != 0 {
+		t.Fatalf("15240 m must be valid: %v", p)
+	}
+	c.Zone.HeightToM = MaxHeightM + 1
+	if p := c.Validate(); len(p) != 1 {
+		t.Errorf("zone 15241 m: want 1 problem, got %v", p)
+	}
+	c.Zone.HeightToM = 2000
+	c.Alarm.Rules[0].HeightToM = MaxHeightM + 1
+	if p := c.Validate(); len(p) != 1 {
+		t.Errorf("rule 15241 m: want 1 problem, got %v", p)
+	}
+}

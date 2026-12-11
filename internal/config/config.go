@@ -24,6 +24,9 @@ const FileName = "config.json"
 // A storage zone radius of 0 means: store nothing.
 const MaxRadiusKm = 600
 
+// MaxHeightM is the highest altitude (50,000 ft) allowed for the storage zone and an alert rule.
+const MaxHeightM = 15240
+
 type Receiver struct {
 	URL            string  `json:"url"`
 	IntervalSec    float64 `json:"interval_sec"`
@@ -56,10 +59,45 @@ type Database struct {
 	RetentionMonths int    `json:"retention_months"` // track retention, 0 = unlimited; passes are kept forever
 }
 
-// Reflist: URL is the address the aircraft list was last loaded from; the default is a
-// suggestion (SPEC 3a). It is checked when it is used, not here.
+// MaxReflistURLs is the number of addresses the aircraft list can be built from.
+const MaxReflistURLs = 3
+
+// Reflist: URLs are the addresses the aircraft list was last loaded from, in order of
+// precedence; the default is a suggestion (SPEC 3a). Only their form is checked here, they
+// are used when the list is loaded.
 type Reflist struct {
-	URL string `json:"url"`
+	URLs []string `json:"urls"`
+}
+
+// UnmarshalJSON also reads the single "url" of versions before 1.12.0 (config.json and
+// backups) as the first address. Empty addresses are dropped.
+func (r *Reflist) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		URLs *[]string `json:"urls"`
+		URL  *string   `json:"url"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	switch {
+	case raw.URLs != nil:
+		r.URLs = *raw.URLs
+	case raw.URL != nil:
+		r.URLs = []string{*raw.URL}
+	}
+	r.URLs = nonEmpty(r.URLs)
+	return nil
+}
+
+// nonEmpty returns the entries that are not blank, trimmed; never nil.
+func nonEmpty(in []string) []string {
+	out := []string{}
+	for _, u := range in {
+		if u = strings.TrimSpace(u); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // DefaultReflistURL is the suggested address of the aircraft list.
@@ -95,7 +133,7 @@ func Default() Config {
 		Zone:     Zone{RadiusKm: 3, HeightFromM: 0, HeightToM: 2000},
 		Web:      Web{Port: 8090},
 		Database: Database{RetentionMonths: 0},
-		Reflist:  Reflist{URL: DefaultReflistURL},
+		Reflist:  Reflist{URLs: []string{DefaultReflistURL}},
 		Display:  DefaultDisplay(),
 		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
 		Mail:     Mail{Send: true, Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
@@ -148,6 +186,9 @@ func (c Config) Validate() []error {
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {
 		add("err.cfg.zone_height")
 	}
+	if c.Zone.HeightFromM < -MaxHeightM || c.Zone.HeightToM > MaxHeightM {
+		add("err.cfg.zone_height_max")
+	}
 	if c.Web.Port < 1024 || c.Web.Port > 65535 {
 		add("err.cfg.web_port")
 	}
@@ -159,6 +200,15 @@ func (c Config) Validate() []error {
 			add("err.cfg.db_invalid")
 		case strings.HasSuffix(p, "/"):
 			add("err.cfg.db_dir")
+		}
+	}
+	if len(c.Reflist.URLs) > MaxReflistURLs {
+		add("err.cfg.reflist_urls", "max", MaxReflistURLs)
+	}
+	for _, a := range c.Reflist.URLs {
+		if u, err := url.Parse(a); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(a) > 2048 {
+			add("err.reflist.url")
+			break
 		}
 	}
 	if c.Database.RetentionMonths < 0 || c.Database.RetentionMonths > 600 {
@@ -339,6 +389,7 @@ func clone(c Config) Config {
 		c.Alarm.Rules[i].Hex = append([]string{}, c.Alarm.Rules[i].Hex...)
 	}
 	c.Mail.Recipients = append([]string{}, c.Mail.Recipients...)
+	c.Reflist.URLs = append([]string{}, c.Reflist.URLs...)
 	return c
 }
 

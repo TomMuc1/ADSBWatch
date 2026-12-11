@@ -27,20 +27,26 @@ const (
 	PartName = FileName + ".part"
 	// DownloadPartName receives the raw download or upload before the import.
 	DownloadPartName = "reflist-download.part"
+	// downloadPartGlob matches the files of a load from several addresses.
+	downloadPartGlob = "reflist-download-*.part"
 
 	blockRows = 5000
 	// The SQLite driver compiles a statement anew at every Exec, which takes longer
 	// than the insert itself. Many rows per statement make the import much faster.
 	statementRows = 50
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 const schema = `CREATE TABLE list(
   hex TEXT PRIMARY KEY, registration TEXT NOT NULL, type_code TEXT NOT NULL, type_desc TEXT NOT NULL,
   operator TEXT NOT NULL, year INTEGER NOT NULL, military INTEGER NOT NULL, interesting INTEGER NOT NULL,
   pia INTEGER NOT NULL, ladd INTEGER NOT NULL) WITHOUT ROWID;
-CREATE TABLE meta(source TEXT NOT NULL, loaded_ms INTEGER NOT NULL, lines_read INTEGER NOT NULL,
-  lines_accepted INTEGER NOT NULL, lines_skipped INTEGER NOT NULL, entries INTEGER NOT NULL);`
+CREATE TABLE meta(pos INTEGER NOT NULL, source TEXT NOT NULL, loaded_ms INTEGER NOT NULL, lines_read INTEGER NOT NULL,
+  lines_accepted INTEGER NOT NULL, lines_skipped INTEGER NOT NULL);
+CREATE TABLE total(entries INTEGER NOT NULL);`
+
+// schemaV1 is what lists of versions before 1.12.0 have: one source, its entries in meta.
+const schemaV1 = 1
 
 // Lines with the same hex are merged field by field: the first value that is not
 // empty wins, and a "yes" flag in any of them counts.
@@ -65,12 +71,35 @@ func upsert(rows int) string {
 // Entry is a stored aircraft; it has the same fields as a cleaned line.
 type Entry = Row
 
-// Origin says where the loaded list comes from.
-type Origin struct {
+// SourceInfo says what one source (address or file) contributed to the list.
+type SourceInfo struct {
 	Source string `json:"source"` // address or file name
 	TimeMs int64  `json:"time_ms"`
 	Counts
-	Entries int `json:"entries"` // different aircraft
+}
+
+// Source is one input of Build. The order of the sources is their precedence.
+type Source struct {
+	Name string // address or file name
+	R    io.Reader
+}
+
+// Origin says where the loaded list comes from: its sources in order of precedence and
+// the number of different aircraft in the list.
+type Origin struct {
+	Sources []SourceInfo `json:"origins"`
+	Entries int          `json:"entries"`
+}
+
+// TimeMs is the time the list was built.
+func (o Origin) TimeMs() int64 {
+	var t int64
+	for _, s := range o.Sources {
+		if s.TimeMs > t {
+			t = s.TimeMs
+		}
+	}
+	return t
 }
 
 // openFile opens the SQLite file at path with the given URI parameters.
@@ -141,19 +170,20 @@ func (b *builder) commit() error {
 	return err
 }
 
-// Build reads a list from src into a new file at partPath. It sleeps for pause after
-// each block, so that a slow Pi keeps serving. progress (may be nil) gets the number
-// of bytes of src read so far. Only the Source and TimeMs of origin are used, the
-// counts are filled in. After an error partPath is removed.
-func Build(ctx context.Context, src io.Reader, partPath string, origin Origin,
+// Build reads the sources one after the other into a new file at partPath; for each
+// aircraft and field the first source that has a value wins. It sleeps for pause after
+// each block, so that a slow Pi keeps serving. progress (may be nil) gets the number of
+// bytes read so far from all sources. Every source must be usable on its own (Parse). After
+// an error partPath is removed.
+func Build(ctx context.Context, srcs []Source, partPath string, timeMs int64,
 	pause time.Duration, progress func(int64)) (result Origin, err error) {
 	if err = removeDB(partPath); err != nil {
-		return origin, err
+		return result, err
 	}
 	// Create the file first so that only the owner can read it.
 	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return origin, err
+		return result, err
 	}
 	f.Close()
 	defer func() {
@@ -164,7 +194,7 @@ func Build(ctx context.Context, src io.Reader, partPath string, origin Origin,
 	// No journal: a half-built file is thrown away anyway. It is synced at the end.
 	db, err := openFile(partPath, "_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)")
 	if err != nil {
-		return origin, err
+		return result, err
 	}
 	b := &builder{db: db}
 	defer func() {
@@ -174,65 +204,85 @@ func Build(ctx context.Context, src io.Reader, partPath string, origin Origin,
 		db.Close()
 	}()
 	if _, err = db.ExecContext(ctx, schema); err != nil {
-		return origin, err
+		return result, err
 	}
 
-	in := &countingReader{r: src}
+	var before int64 // bytes of the sources already read
+	var in *countingReader
 	report := func() {
 		if progress != nil {
-			progress(in.n)
+			progress(before + in.n)
 		}
 	}
-	origin.Counts, err = Parse(in, func(e Row) error {
-		if err := b.add(ctx, e); err != nil {
-			return err
+	for pos, src := range srcs {
+		in = &countingReader{r: src.R}
+		var counts Counts
+		counts, err = Parse(in, func(e Row) error {
+			if err := b.add(ctx, e); err != nil {
+				return err
+			}
+			if b.pending < blockRows {
+				return nil
+			}
+			if err := b.commit(); err != nil {
+				return err
+			}
+			report()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pause):
+				return nil
+			}
+		})
+		if err != nil {
+			return result, namedSource(err, src.Name, len(srcs))
 		}
-		if b.pending < blockRows {
-			return nil
-		}
-		if err := b.commit(); err != nil {
-			return err
+		if err = b.commit(); err != nil {
+			return result, err
 		}
 		report()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(pause):
-			return nil
+		before += in.n
+		if err = ctx.Err(); err != nil {
+			return result, err
 		}
-	})
-	if err != nil {
-		return origin, err
-	}
-	if err = b.commit(); err != nil {
-		return origin, err
-	}
-	report()
-	if err = ctx.Err(); err != nil {
-		return origin, err
+		if _, err = db.Exec(`INSERT INTO meta VALUES(?,?,?,?,?,?)`, pos, src.Name, timeMs,
+			counts.Read, counts.Accepted, counts.Skipped); err != nil {
+			return result, err
+		}
+		result.Sources = append(result.Sources, SourceInfo{Source: src.Name, TimeMs: timeMs, Counts: counts})
 	}
 
-	if err = db.QueryRow(`SELECT count(*) FROM list`).Scan(&origin.Entries); err != nil {
-		return origin, err
+	if err = db.QueryRow(`SELECT count(*) FROM list`).Scan(&result.Entries); err != nil {
+		return result, err
 	}
-	if _, err = db.Exec(`INSERT INTO meta VALUES(?,?,?,?,?,?)`, origin.Source, origin.TimeMs,
-		origin.Read, origin.Accepted, origin.Skipped, origin.Entries); err != nil {
-		return origin, err
+	if _, err = db.Exec(`INSERT INTO total VALUES(?)`, result.Entries); err != nil {
+		return result, err
 	}
 	if _, err = db.Exec(`PRAGMA user_version = ` + strconv.Itoa(schemaVersion)); err != nil {
-		return origin, err
+		return result, err
 	}
 	var check string
 	if err = db.QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil {
-		return origin, err
+		return result, err
 	}
 	if check != "ok" {
-		return origin, i18n.E("err.reflist.damaged", "error", check)
+		return result, i18n.E("err.reflist.damaged", "error", check)
 	}
 	if err = db.Close(); err != nil {
-		return origin, err
+		return result, err
 	}
-	return origin, syncFile(partPath)
+	return result, syncFile(partPath)
+}
+
+// namedSource says which of several sources failed; with one source the error is as it is.
+// A cancelled job is not about a source.
+func namedSource(err error, name string, n int) error {
+	var ie *i18n.Error
+	if n < 2 || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &ie) {
+		return err
+	}
+	return i18n.E("err.reflist.source", "address", name, "error", err)
 }
 
 func syncFile(path string) error {
@@ -260,7 +310,13 @@ func removeDB(path string) error {
 // CleanParts removes what an interrupted import left in dir. Other .part files are
 // left alone: the database archive uses them too.
 func CleanParts(dir string) error {
-	for _, name := range []string{PartName, DownloadPartName} {
+	names := []string{PartName, DownloadPartName}
+	if more, err := filepath.Glob(filepath.Join(dir, downloadPartGlob)); err == nil {
+		for _, p := range more {
+			names = append(names, filepath.Base(p))
+		}
+	}
+	for _, name := range names {
 		if err := removeDB(filepath.Join(dir, name)); err != nil {
 			return err
 		}
@@ -287,12 +343,17 @@ func Open(path string) (*List, error) {
 	l := &List{db: db}
 	var v int
 	err = db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if err == nil && v != schemaVersion {
-		err = errors.New("unknown version " + strconv.Itoa(v))
-	}
-	if err == nil {
+	switch {
+	case err != nil:
+	case v == schemaV1:
+		var si SourceInfo
 		err = db.QueryRow(`SELECT source, loaded_ms, lines_read, lines_accepted, lines_skipped, entries FROM meta`).
-			Scan(&l.origin.Source, &l.origin.TimeMs, &l.origin.Read, &l.origin.Accepted, &l.origin.Skipped, &l.origin.Entries)
+			Scan(&si.Source, &si.TimeMs, &si.Read, &si.Accepted, &si.Skipped, &l.origin.Entries)
+		l.origin.Sources = []SourceInfo{si}
+	case v == schemaVersion:
+		err = readOrigin(db, &l.origin)
+	default:
+		err = errors.New("unknown version " + strconv.Itoa(v))
 	}
 	if err == nil {
 		l.lookup, err = db.Prepare(`SELECT ` + entryColumns + ` FROM list WHERE hex = ?`)
@@ -302,6 +363,25 @@ func Open(path string) (*List, error) {
 		return nil, i18n.E("err.reflist.damaged", "error", err.Error())
 	}
 	return l, nil
+}
+
+func readOrigin(db *sql.DB, o *Origin) error {
+	if err := db.QueryRow(`SELECT entries FROM total`).Scan(&o.Entries); err != nil {
+		return err
+	}
+	rows, err := db.Query(`SELECT source, loaded_ms, lines_read, lines_accepted, lines_skipped FROM meta ORDER BY pos`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var si SourceInfo
+		if err := rows.Scan(&si.Source, &si.TimeMs, &si.Read, &si.Accepted, &si.Skipped); err != nil {
+			return err
+		}
+		o.Sources = append(o.Sources, si)
+	}
+	return rows.Err()
 }
 
 // Close closes the file.

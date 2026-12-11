@@ -12,7 +12,7 @@ func TestAircraftDTOHasDatabaseFields(t *testing.T) {
 	s := newServer()
 	s.Lookup = func(hex string) acdb.Info {
 		if hex == "3c6444" {
-			return acdb.Info{TypeCode: "A320", ICAODesc: "L2J", WTC: "M", Country: "DE"}
+			return acdb.Info{TypeCode: "A320", ICAODesc: "L2J", WTC: "M", Country: "DE", Operator: "Example Air"}
 		}
 		return acdb.Info{}
 	}
@@ -22,10 +22,10 @@ func TestAircraftDTOHasDatabaseFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range list {
-		if a.Hex == "3c6444" && (a.Type != "A320" || a.ICAODesc != "L2J" || a.WTC != "M" || a.Country != "DE") {
+		if a.Hex == "3c6444" && (a.Type != "A320" || a.ICAODesc != "L2J" || a.WTC != "M" || a.Country != "DE" || a.Operator != "Example Air") {
 			t.Errorf("%+v", a)
 		}
-		if a.Hex == "aaaaaa" && (a.Type != "" || a.Country != "") {
+		if a.Hex == "aaaaaa" && (a.Type != "" || a.Country != "" || a.Operator != "") {
 			t.Errorf("%+v", a)
 		}
 	}

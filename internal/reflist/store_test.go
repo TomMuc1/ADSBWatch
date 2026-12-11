@@ -20,7 +20,7 @@ import (
 func build(t *testing.T, src io.Reader) (*List, Origin) {
 	t.Helper()
 	part := filepath.Join(t.TempDir(), PartName)
-	o, err := Build(context.Background(), src, part, Origin{Source: "test.csv", TimeMs: 1234}, 0, nil)
+	o, err := Build(context.Background(), []Source{{"test.csv", src}}, part, 1234, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +73,8 @@ func TestBuildMergesDuplicates(t *testing.T) {
 	if got := entries(t, l); !reflect.DeepEqual(got, want) {
 		t.Errorf("entries:\n got %+v\nwant %+v", got, want)
 	}
-	wantOrigin := Origin{Source: "test.csv", TimeMs: 1234, Counts: Counts{11, 10, 1}, Entries: 5}
-	if o != wantOrigin || l.Origin() != wantOrigin {
+	wantOrigin := Origin{Sources: []SourceInfo{{Source: "test.csv", TimeMs: 1234, Counts: Counts{11, 10, 1}}}, Entries: 5}
+	if !reflect.DeepEqual(o, wantOrigin) || !reflect.DeepEqual(l.Origin(), wantOrigin) {
 		t.Errorf("origin: built %+v, stored %+v", o, l.Origin())
 	}
 	if e, ok := l.Lookup("f00404"); !ok || !reflect.DeepEqual(e, want[3]) {
@@ -102,15 +102,15 @@ func TestBuildFailureRemovesPart(t *testing.T) {
 	during, stop := context.WithCancel(context.Background())
 	for name, run := range map[string]func() error{
 		"mostly invalid": func() error {
-			_, err := Build(context.Background(), strings.NewReader("f00001;XX-A\nx\ny\n"), part, Origin{}, 0, nil)
+			_, err := Build(context.Background(), []Source{{"x", strings.NewReader("f00001;XX-A\nx\ny\n")}}, part, 0, 0, nil)
 			return err
 		},
 		"cancelled before": func() error {
-			_, err := Build(cancelled, strings.NewReader(many), part, Origin{}, 0, nil)
+			_, err := Build(cancelled, []Source{{"x", strings.NewReader(many)}}, part, 0, 0, nil)
 			return err
 		},
 		"cancelled in a pause": func() error {
-			_, err := Build(during, strings.NewReader(many), part, Origin{}, time.Hour, func(int64) { stop() })
+			_, err := Build(during, []Source{{"x", strings.NewReader(many)}}, part, 0, time.Hour, func(int64) { stop() })
 			return err
 		},
 	} {
@@ -128,7 +128,7 @@ func TestBuildReplacesOldPartAndReportsProgress(t *testing.T) {
 	os.WriteFile(part, []byte("left over"), 0o600)
 	src := strings.Repeat("f00001;XX-A\n", 2*blockRows+1)
 	var steps []int64
-	_, err := Build(context.Background(), strings.NewReader(src), part, Origin{}, time.Millisecond,
+	_, err := Build(context.Background(), []Source{{"x", strings.NewReader(src)}}, part, 0, time.Millisecond,
 		func(n int64) { steps = append(steps, n) })
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestBuildLarge(t *testing.T) {
 	}
 	part := filepath.Join(t.TempDir(), PartName)
 	start := time.Now()
-	o, err := Build(context.Background(), r, part, Origin{}, 0, sample)
+	o, err := Build(context.Background(), []Source{{"x", r}}, part, 0, 0, sample)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,5 +222,89 @@ func TestBuildLarge(t *testing.T) {
 		o.Entries, time.Since(start).Round(100*time.Millisecond), blocks, float64(peak)/(1<<20), float64(fi.Size())/(1<<20))
 	if o.Entries != lines || peak > 40<<20 {
 		t.Errorf("entries %d, heap peak %d bytes", o.Entries, peak)
+	}
+}
+
+func TestBuildTwoSources(t *testing.T) {
+	first := "f00001;XX-A;A320\nf00002;;;0000\nf00003;XX-C;C172\n"
+	second := "f00001;YY-A;B738;0100;Boeing 737;;Op Two\nf00002;YY-B;PC12\nf00004;YY-D;E190\nbad\n"
+	part := filepath.Join(t.TempDir(), PartName)
+	o, err := Build(context.Background(), []Source{{"one.csv", strings.NewReader(first)}, {"two.csv", strings.NewReader(second)}},
+		part, 99, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if o.Entries != 4 || len(o.Sources) != 2 || o.Sources[0].Source != "one.csv" || o.Sources[1].Source != "two.csv" ||
+		o.Sources[0].Read != 3 || o.Sources[1].Read != 4 || o.Sources[1].Skipped != 1 || o.TimeMs() != 99 {
+		t.Errorf("origin: %+v", o)
+	}
+	if !reflect.DeepEqual(l.Origin(), o) {
+		t.Errorf("stored %+v, built %+v", l.Origin(), o)
+	}
+	// the field of the first list wins, an empty field is filled from the second list,
+	// a flag "yes" from any list counts
+	e, _ := l.Lookup("f00001")
+	if e.Registration != "XX-A" || e.TypeCode != "A320" || e.TypeDesc != "Boeing 737" || e.Operator != "Op Two" || !e.Interesting {
+		t.Errorf("f00001: %+v", e)
+	}
+	if e, _ := l.Lookup("f00002"); e.Registration != "YY-B" || e.TypeCode != "PC12" {
+		t.Errorf("f00002: %+v", e)
+	}
+	if _, ok := l.Lookup("f00004"); !ok {
+		t.Error("f00004 from the second list missing")
+	}
+}
+
+func TestBuildSecondSourceUnusableRemovesPart(t *testing.T) {
+	dir := t.TempDir()
+	part := filepath.Join(dir, PartName)
+	_, err := Build(context.Background(), []Source{{"one.csv", strings.NewReader("f00001;XX-A\n")},
+		{"two.csv", strings.NewReader("f00001;XX-A\nx\ny\n")}}, part, 0, 0, nil)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+// A list built by version 1.11.x (schema 1) still opens.
+func TestOpenSchema1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	db, err := openFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE list(hex TEXT PRIMARY KEY, registration TEXT NOT NULL, type_code TEXT NOT NULL, type_desc TEXT NOT NULL,
+  operator TEXT NOT NULL, year INTEGER NOT NULL, military INTEGER NOT NULL, interesting INTEGER NOT NULL,
+  pia INTEGER NOT NULL, ladd INTEGER NOT NULL) WITHOUT ROWID`,
+		`CREATE TABLE meta(source TEXT NOT NULL, loaded_ms INTEGER NOT NULL, lines_read INTEGER NOT NULL,
+  lines_accepted INTEGER NOT NULL, lines_skipped INTEGER NOT NULL, entries INTEGER NOT NULL)`,
+		`INSERT INTO list VALUES('f00001','XX-A','A320','','',0,0,0,0,0)`,
+		`INSERT INTO meta VALUES('http://example.com/a.csv',5,3,2,1,1)`,
+		`PRAGMA user_version = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	want := Origin{Sources: []SourceInfo{{Source: "http://example.com/a.csv", TimeMs: 5, Counts: Counts{3, 2, 1}}}, Entries: 1}
+	if !reflect.DeepEqual(l.Origin(), want) {
+		t.Errorf("origin %+v", l.Origin())
+	}
+	if e, ok := l.Lookup("f00001"); !ok || e.Registration != "XX-A" {
+		t.Errorf("lookup %+v %v", e, ok)
 	}
 }

@@ -1,6 +1,6 @@
 package backup
 
-// The automatic backup (SPEC 8): which of the weekly and monthly ZIPs are due, writing them
+// The automatic backup (SPEC 8): which of the weekly, monthly and yearly ZIPs are due, writing them
 // and removing old ones. The folder holds only these files; others are never touched.
 
 import (
@@ -17,13 +17,14 @@ import (
 )
 
 const (
-	weeklyKeep = 4
+	// One weekly and one monthly backup stay; yearly backups stay until space runs short.
 	// weeklyAge is a little less than a week, so that a run at the same time of night counts.
 	weeklyAge = 6*24*time.Hour + 20*time.Hour
-	// autoMinFree must be free before a backup is written; below autoWantFree old monthly
-	// backups are removed afterwards.
-	autoMinFree  = 1 << 30
-	autoWantFree = 2 << 30
+	// autoMinFree must be free before a backup is written. Afterwards the free space should be at
+	// least autoWantShare of the file system and autoMinFree: otherwise the oldest yearly
+	// backups are removed (the newest one never).
+	autoMinFree   = 1 << 30
+	autoWantShare = 0.10
 	// autoMode lets the group of the installing user read the backups.
 	autoMode = 0o640
 )
@@ -35,8 +36,10 @@ type Auto struct {
 	State *StateFile
 	// Build writes the backup ZIP to w.
 	Build func(w io.Writer, now time.Time) error
-	// Free reports the free bytes in a folder; nil = not checked.
-	Free func(dir string) (uint64, error)
+	// Free reports the free bytes in a folder; nil = not checked. Total is the size of its file
+	// system (nil = only autoMinFree counts).
+	Free  func(dir string) (uint64, error)
+	Total func(dir string) (uint64, error)
 	// Event records a system event (level "info" or "warn", packed message).
 	Event func(now time.Time, level, msg string)
 	Logf  func(format string, args ...interface{})
@@ -48,7 +51,7 @@ func (a *Auto) Run(ctx context.Context, now time.Time) {
 	if a == nil {
 		return
 	}
-	written, size, err := runAuto(a.Dir, now, a.Free, func(w io.Writer) error {
+	written, size, err := runAuto(a.Dir, now, a.Free, a.Total, func(w io.Writer) error {
 		return a.Build(ctxWriter{ctx, w}, now)
 	})
 	if ctx.Err() != nil {
@@ -82,7 +85,8 @@ func (c ctxWriter) Write(p []byte) (int, error) {
 var (
 	weeklyName  = regexp.MustCompile(`^adsbwatch-weekly-\d{4}-\d{2}-\d{2}\.zip$`)
 	monthlyName = regexp.MustCompile(`^adsbwatch-monthly-\d{4}-\d{2}\.zip$`)
-	restName    = regexp.MustCompile(`^adsbwatch-(weekly-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2})\.zip\.tmp$`)
+	yearlyName  = regexp.MustCompile(`^adsbwatch-yearly-\d{4}\.zip$`)
+	restName    = regexp.MustCompile(`^adsbwatch-(weekly-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2}|yearly-\d{4})\.zip\.tmp$`)
 )
 
 // AutoFile is one automatic backup.
@@ -92,11 +96,11 @@ type AutoFile struct {
 	ModTime time.Time
 }
 
-// listAuto returns the backups in dir, weekly and monthly, each oldest first.
-func listAuto(dir string) (weekly, monthly []AutoFile, err error) {
+// listAuto returns the backups in dir, weekly, monthly and yearly, each oldest first.
+func listAuto(dir string) (weekly, monthly, yearly []AutoFile, err error) {
 	ents, err := os.ReadDir(dir) // sorted by name, and the names sort by date
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, e := range ents {
 		fi, err := e.Info()
@@ -109,9 +113,11 @@ func listAuto(dir string) (weekly, monthly []AutoFile, err error) {
 			weekly = append(weekly, f)
 		case monthlyName.MatchString(f.Name):
 			monthly = append(monthly, f)
+		case yearlyName.MatchString(f.Name):
+			yearly = append(yearly, f)
 		}
 	}
-	return weekly, monthly, nil
+	return weekly, monthly, yearly, nil
 }
 
 // AutoSummary describes the automatic backups there are.
@@ -124,11 +130,11 @@ type AutoSummary struct {
 // Summary reads the folder.
 func Summary(dir string) (AutoSummary, error) {
 	var s AutoSummary
-	weekly, monthly, err := listAuto(dir)
+	weekly, monthly, yearly, err := listAuto(dir)
 	if err != nil {
 		return s, err
 	}
-	files := append(weekly, monthly...)
+	files := append(append(weekly, monthly...), yearly...)
 	sort.Slice(files, func(i, j int) bool { return files[i].ModTime.Before(files[j].ModTime) })
 	for _, f := range files {
 		s.Count++
@@ -140,7 +146,7 @@ func Summary(dir string) (AutoSummary, error) {
 
 // runAuto writes what is due in dir and removes what is too much. build writes the ZIP and is
 // called at most once. The names carry the date of now in its zone. written are the names of the new files and size that of one of them.
-func runAuto(dir string, now time.Time, free func(string) (uint64, error), build func(io.Writer) error) (written []string, size int64, err error) {
+func runAuto(dir string, now time.Time, free, total func(string) (uint64, error), build func(io.Writer) error) (written []string, size int64, err error) {
 	writeErr := func(err error) error { return i18n.E("err.autobackup.write", "error", err.Error()) }
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -153,7 +159,10 @@ func runAuto(dir string, now time.Time, free func(string) (uint64, error), build
 			}
 		}
 	}
-	weekly, monthly, err := listAuto(dir)
+	if err := convertMonthly(dir, now); err != nil {
+		return nil, 0, writeErr(err)
+	}
+	weekly, monthly, yearly, err := listAuto(dir)
 	if err != nil {
 		return nil, 0, writeErr(err)
 	}
@@ -165,8 +174,12 @@ func runAuto(dir string, now time.Time, free func(string) (uint64, error), build
 	if n := len(monthly); n == 0 || monthly[n-1].Name < month {
 		due = append(due, month)
 	}
+	year := "adsbwatch-yearly-" + now.Format("2006") + ".zip"
+	if n := len(yearly); n == 0 || yearly[n-1].Name < year {
+		due = append(due, year)
+	}
 	if len(due) == 0 {
-		return nil, 0, nil
+		return nil, 0, trim(dir, nil, nil)
 	}
 	if free != nil {
 		n, err := free(dir)
@@ -199,28 +212,72 @@ func runAuto(dir string, now time.Time, free func(string) (uint64, error), build
 		first, size = path, n
 		written = append(written, name)
 	}
-
-	if weekly, monthly, err = listAuto(dir); err != nil {
+	if err := trim(dir, free, total); err != nil {
 		return written, size, writeErr(err)
 	}
-	for ; len(weekly) > weeklyKeep; weekly = weekly[1:] {
-		if err := os.Remove(filepath.Join(dir, weekly[0].Name)); err != nil {
-			return written, size, writeErr(err)
+	return written, size, nil
+}
+
+// convertMonthly turns the newest monthly backup of every earlier year that has no yearly backup
+// into that year's yearly backup (backups of versions before the yearly ones).
+func convertMonthly(dir string, now time.Time) error {
+	_, monthly, yearly, err := listAuto(dir)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, y := range yearly {
+		have[strings.TrimSuffix(strings.TrimPrefix(y.Name, "adsbwatch-yearly-"), ".zip")] = true
+	}
+	thisYear := now.Format("2006")
+	newest := map[string]string{} // year -> newest monthly name (the list is oldest first)
+	for _, m := range monthly {
+		newest[strings.TrimPrefix(m.Name, "adsbwatch-monthly-")[:4]] = m.Name
+	}
+	for year, name := range newest {
+		if year >= thisYear || have[year] {
+			continue
+		}
+		if err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, "adsbwatch-yearly-"+year+".zip")); err != nil {
+			return err
 		}
 	}
-	for ; free != nil && len(monthly) > 1; monthly = monthly[1:] {
+	return nil
+}
+
+// trim keeps the newest weekly and monthly backup, removes the others and then, while the free
+// space is below the target and there is more than one yearly backup, the oldest yearly one.
+func trim(dir string, free, total func(string) (uint64, error)) error {
+	weekly, monthly, yearly, err := listAuto(dir)
+	if err != nil {
+		return err
+	}
+	for _, list := range [][]AutoFile{weekly, monthly} {
+		for ; len(list) > 1; list = list[1:] {
+			if err := os.Remove(filepath.Join(dir, list[0].Name)); err != nil {
+				return err
+			}
+		}
+	}
+	for ; free != nil && len(yearly) > 1; yearly = yearly[1:] {
 		n, err := free(dir)
 		if err != nil {
-			return written, size, writeErr(err)
+			return err
 		}
-		if n >= autoWantFree {
+		want := uint64(autoMinFree)
+		if total != nil {
+			if t, err := total(dir); err == nil && uint64(float64(t)*autoWantShare) > want {
+				want = uint64(float64(t) * autoWantShare)
+			}
+		}
+		if n >= want {
 			break
 		}
-		if err := os.Remove(filepath.Join(dir, monthly[0].Name)); err != nil {
-			return written, size, writeErr(err)
+		if err := os.Remove(filepath.Join(dir, yearly[0].Name)); err != nil {
+			return err
 		}
 	}
-	return written, size, nil
+	return nil
 }
 
 // writeFile fills a temporary file next to path and renames it when it is complete.

@@ -50,6 +50,10 @@ type Server struct {
 	DB func() (*store.DB, error)
 	// Metrics serves /api/metrics; nil = not available.
 	Metrics MetricsSource
+	// Days serves /api/reception/days; nil = not available.
+	Days DaysSource
+	// Window serves /api/reception/window; nil = not available.
+	Window WindowSource
 	// DBCopy copies the running database to a new file (backup); nil = not available.
 	DBCopy func(dst string) error
 	// MetricsCopy copies the running metrics.db to a new file (backup); nil = left out.
@@ -97,6 +101,7 @@ type Server struct {
 	ReceiverHost func(now time.Time) *adsb.Host
 
 	statsCache statsCache
+	winCache   windowCache
 	jobs       backupJobs // one backup download or restore at a time
 
 	mailTestMu   sync.Mutex
@@ -152,6 +157,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/system", s.system)
 	mux.HandleFunc("/api/metrics", s.metricsAPI)
 	mux.HandleFunc("/api/metrics/directions", s.directionsAPI)
+	mux.HandleFunc("/api/reception/days", s.receptionDays)
+	mux.HandleFunc("/api/reception/window", s.receptionWindow)
 	mux.HandleFunc("/api/passes/", s.passItem)
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
@@ -332,6 +339,7 @@ type AircraftDTO struct {
 
 	// From the aircraft database (empty until looked up; registration/operator only if the source has them).
 	Reg      string `json:"reg"`
+	Operator string `json:"operator"`
 	Type     string `json:"type"`
 	TypeDesc string `json:"type_desc"`
 	ICAODesc string `json:"icao_desc"` // e.g. L2J
@@ -432,6 +440,7 @@ func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
 		if s.Lookup != nil {
 			in := s.Lookup(d.Hex)
 			d.Reg, d.Type, d.TypeDesc, d.ICAODesc, d.WTC, d.Country = in.Registration, in.TypeCode, in.TypeDesc, in.ICAODesc, in.WTC, in.Country
+			d.Operator = in.Operator
 			ei.Registration, ei.Operator, ei.Flags = in.Registration, in.Operator, in.MissionFlags()
 		}
 		d.Einsatz, d.EinsatzGrund = einsatz.Classify(ei)

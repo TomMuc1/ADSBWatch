@@ -6,8 +6,10 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"strings"
 
 	"adsbwatch/internal/config"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
 )
 
@@ -16,21 +18,24 @@ type reflistJobDTO struct {
 	Phase   string `json:"phase,omitempty"` // download, import, apply
 	Done    int64  `json:"done_bytes"`
 	Total   int64  `json:"total_bytes"` // 0 = unknown
+	Part    int    `json:"part,omitempty"` // address being loaded of parts
+	Parts   int    `json:"parts,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
 type reflistDTO struct {
-	Loaded bool            `json:"loaded"`
-	Origin *reflist.Origin `json:"origin,omitempty"`
-	Job    reflistJobDTO   `json:"job"`
+	Loaded  bool                 `json:"loaded"`
+	Origins []reflist.SourceInfo `json:"origins,omitempty"`
+	Entries int                  `json:"entries,omitempty"` // different aircraft in the list
+	Job     reflistJobDTO        `json:"job"`
 }
 
 func (s *Server) reflistState(r *http.Request) reflistDTO {
 	st := s.RefList.State()
 	d := reflistDTO{Loaded: st.Loaded, Job: reflistJobDTO{Running: st.Job.Running, Phase: st.Job.Phase,
-		Done: st.Job.Done, Total: st.Job.Total}}
+		Done: st.Job.Done, Total: st.Job.Total, Part: st.Job.Part, Parts: st.Job.Parts}}
 	if st.Loaded {
-		d.Origin = &st.Origin
+		d.Origins, d.Entries = st.Origin.Sources, st.Origin.Entries
 	}
 	if st.Job.Err != nil {
 		d.Job.Error = s.msg(r, st.Job.Err)
@@ -64,11 +69,11 @@ func (s *Server) reflistReply(w http.ResponseWriter, r *http.Request, err error)
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
-// reflistLoad serves POST /api/reflist/load {"url"}: the address is saved in the
-// settings, then the list is loaded in the background.
+// reflistLoad serves POST /api/reflist/load {"urls"}: up to three addresses, in order of
+// precedence. They are saved in the settings, then the list is loaded in the background.
 func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		URL string `json:"url"`
+		URLs []string `json:"urls"`
 	}
 	if !s.postJSON(w, r, &req) {
 		return
@@ -77,21 +82,33 @@ func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, http.StatusNotFound, "err.reflist.not_available")
 		return
 	}
-	if err := reflist.CheckAddress(req.URL); err != nil {
-		s.reflistReply(w, r, err)
+	urls := make([]string, 0, len(req.URLs))
+	for _, u := range req.URLs {
+		if u = strings.TrimSpace(u); u != "" {
+			urls = append(urls, u)
+		}
+	}
+	if len(urls) == 0 || len(urls) > reflist.MaxAddresses {
+		s.reflistReply(w, r, i18n.E("err.cfg.reflist_urls", "max", reflist.MaxAddresses))
 		return
+	}
+	for _, u := range urls {
+		if err := reflist.CheckAddress(u); err != nil {
+			s.reflistReply(w, r, err)
+			return
+		}
 	}
 	if s.RefList.State().Job.Running {
 		s.reflistReply(w, r, reflist.ErrBusy)
 		return
 	}
 	c := s.Config.Get()
-	c.Reflist = config.Reflist{URL: req.URL}
+	c.Reflist = config.Reflist{URLs: urls}
 	if err := s.Config.Update(c); err != nil {
 		s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
 		return
 	}
-	s.reflistReply(w, r, s.RefList.LoadURL(req.URL))
+	s.reflistReply(w, r, s.RefList.LoadURLs(urls))
 }
 
 // reflistUpload serves POST /api/reflist/upload?name=<file>; the body is the file.

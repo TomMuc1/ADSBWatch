@@ -11,6 +11,10 @@ const (
 	MaxBuffered = 2000000
 	// FlushEvery is how often the buffer is written in one transaction.
 	FlushEvery = 60 * time.Minute
+	// EarlyFlushAt: write before FlushEvery once this many positions wait (a big station
+	// would otherwise fill the memory within the hour), but not more often than EarlyFlushGap.
+	EarlyFlushAt  = 100000
+	EarlyFlushGap = time.Minute
 	// FlushOnRead: pages that query the database (search, detail, statistics, alarm log)
 	// write pending data first, at most once per this interval.
 	FlushOnRead = time.Minute

@@ -2,11 +2,9 @@ package metrics
 
 import (
 	"math"
-	"sort"
 	"time"
 
 	"adsbwatch/internal/adsb"
-	"adsbwatch/internal/geo"
 	"adsbwatch/internal/tracker"
 )
 
@@ -17,13 +15,6 @@ const (
 	heardWithin    = 60 * time.Second // an aircraft counts this long after its last message
 	minStatsWindow = 30.0             // s; shorter statistics windows are dropped
 	rssiAfter      = 3 * time.Minute  // without a signal from stats.json: use the aircraft's rssi
-
-	// A position counts for the range only if it fits to the one before.
-	maxRangeM     = 740_000.0
-	maxPrevAge    = 60 * time.Second
-	maxSpeedMS    = 500.0
-	speedMarginM  = 2000.0
-	samePosWithin = time.Second // the same position reported again
 )
 
 // Sample is the state of the receiver and the computer at one moment.
@@ -34,9 +25,6 @@ type Sample struct {
 	Aircraft  []tracker.Track
 	Stats     *adsb.Stats // statistics not seen before, or nil
 
-	Lat, Lon float64 // antenna location
-	HasLoc   bool
-
 	System map[Key]float64 // values of this computer, also kept while offline
 }
 
@@ -45,23 +33,16 @@ type accumulator struct {
 	n             int
 }
 
-type position struct {
-	lat, lon float64
-	ts       time.Time
-	ok       bool // fits to the position before
-}
-
 // Collector turns samples into one record per minute. It is not safe for
 // concurrent use.
 type Collector struct {
 	start      time.Time // start of the current minute; zero if none
 	acc        [NumKeys]accumulator
-	last       map[string]position // by hex
-	signalFrom time.Time           // when stats.json last delivered a signal
+	signalFrom time.Time // when stats.json last delivered a signal
 }
 
 // NewCollector creates an empty Collector.
-func NewCollector() *Collector { return &Collector{last: map[string]position{}} }
+func NewCollector() *Collector { return &Collector{} }
 
 // Add takes over a sample. When it belongs to another minute than the one
 // before, the finished record of that minute is returned, else nil.
@@ -95,11 +76,7 @@ func (c *Collector) Flush() *Record {
 			continue
 		}
 		found = true
-		v := Value{float32(a.sum / float64(a.n)), float32(a.min), float32(a.max)}
-		if Key(k) == RangeMax || Key(k) >= RangeDir && Key(k) < RangeDir+Sectors { // the value of the minute is its maximum
-			v.Avg, v.Min = v.Max, v.Max
-		}
-		r.Values[k] = v
+		r.Values[k] = Value{float32(a.sum / float64(a.n)), float32(a.min), float32(a.max)}
 	}
 	c.start, c.acc = time.Time{}, [NumKeys]accumulator{}
 	if !found {
@@ -126,8 +103,6 @@ func (c *Collector) put(k Key, v float64) {
 func (c *Collector) reception(s Sample) {
 	heard, withPos, rssiN := 0, 0, 0
 	rssiSum := 0.0
-	var ranges []float64
-	var dirs [Sectors]float64 // largest range per direction, 0 = none
 	for i := range s.Aircraft {
 		a := &s.Aircraft[i]
 		if s.Now.Sub(a.LastSeen) > heardWithin {
@@ -138,22 +113,8 @@ func (c *Collector) reception(s Sample) {
 			rssiSum += *a.RSSI
 			rssiN++
 		}
-		if !a.PosFresh(s.Now) {
-			continue
-		}
-		withPos++
-		if a.MLAT || a.TISB || !c.plausible(a) || !s.HasLoc {
-			continue
-		}
-		if d := geo.Haversine(s.Lat, s.Lon, *a.Lat, *a.Lon); d <= maxRangeM {
-			ranges = append(ranges, d)
-			n := Sector(geo.Bearing(s.Lat, s.Lon, *a.Lat, *a.Lon))
-			dirs[n] = math.Max(dirs[n], d)
-		}
-	}
-	for hex, p := range c.last {
-		if age := s.Now.Sub(p.ts); age > maxPrevAge || age < -maxPrevAge {
-			delete(c.last, hex)
+		if a.PosFresh(s.Now) {
+			withPos++
 		}
 	}
 	c.put(Msgs, s.MsgPerSec)
@@ -162,37 +123,12 @@ func (c *Collector) reception(s Sample) {
 	if heard > 0 {
 		c.put(MsgsPerAc, s.MsgPerSec/float64(heard))
 	}
-	if n := len(ranges); n > 0 {
-		sort.Float64s(ranges)
-		c.put(RangeMax, ranges[n-1])
-		c.put(RangeMed, (ranges[(n-1)/2]+ranges[n/2])/2)
-	}
-	for i, d := range dirs {
-		if d > 0 {
-			c.put(RangeDir+Key(i), d)
-		}
-	}
 	c.statistics(s)
 	// Without stats.json the signal is the mean over the aircraft. Both are never
 	// mixed within a minute.
 	if since := s.Now.Sub(c.signalFrom); rssiN > 0 && (c.signalFrom.IsZero() || since > rssiAfter || since < -rssiAfter) {
 		c.put(Signal, rssiSum/float64(rssiN))
 	}
-}
-
-// plausible remembers the position of a and reports whether it can follow the
-// one before. A single position never counts.
-func (c *Collector) plausible(a *tracker.Track) bool {
-	prev, known := c.last[a.Hex]
-	p := position{lat: *a.Lat, lon: *a.Lon, ts: a.PosTime}
-	dt := p.ts.Sub(prev.ts)
-	if known && p.lat == prev.lat && p.lon == prev.lon && dt > -samePosWithin && dt < samePosWithin {
-		return prev.ok
-	}
-	p.ok = known && dt > 0 && dt <= maxPrevAge &&
-		geo.Haversine(prev.lat, prev.lon, p.lat, p.lon) <= maxSpeedMS*dt.Seconds()+speedMarginM
-	c.last[a.Hex] = p
-	return p.ok
 }
 
 func (c *Collector) statistics(s Sample) {
@@ -219,7 +155,6 @@ func (c *Collector) statistics(s Sample) {
 	}
 	put(Peak, st.PeakSignal, 1)
 	put(Noise, st.Noise, 1)
-	put(Positions, st.PositionsOK, 1/w)
 	if st.StrongSignals != nil && st.Accepted != nil && *st.Accepted > 0 {
 		c.put(Strong, *st.StrongSignals / *st.Accepted * 100)
 	}

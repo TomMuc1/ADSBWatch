@@ -17,7 +17,37 @@
 <style>
   main { padding:14px; max-width:1100px; }
   .bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
-  #ranges { display:flex; flex-wrap:wrap; gap:6px; }
+  #ranges, #dates { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .pick { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:3px; border:1px solid transparent; border-radius:6px; }
+  .pick.on { border-color:var(--acc); }
+  .pick:not(.on) input { color:var(--mut); }
+  .pick input { width:auto; }
+  #tiles { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:12px; }
+  @media (max-width:900px) { #tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+  .tile { border:1px solid var(--line); border-radius:6px; padding:10px 12px; min-width:0; }
+  .tile .k { color:var(--mut); }
+  .tile .v { font-size:24px; font-weight:700; margin:4px 0; }
+  .tile .s { color:var(--mut); }
+  #p-totals h2 .now { font-weight:400; color:var(--mut); }
+  #dayswrap { overflow-x:auto; margin-top:12px; }
+  #days { border-collapse:collapse; width:100%; white-space:nowrap; }
+  #days th, #days td { padding:5px 10px; text-align:right; border-bottom:1px solid var(--line); }
+  #days th { background:var(--hd); font-weight:600; }
+  #days thead tr.grp th { border-bottom:0; text-align:center; }
+  #days th:first-child, #days td:first-child { text-align:left; }
+  #days .sep { border-left:1px solid var(--line); }
+  #days td.low { color:var(--bad); }
+  #days td.tot { font-weight:600; }
+  #days .mut { font-weight:400; }
+  #bandsbox { margin-top:14px; }
+  #bandsbox h3 { font-size:13px; margin:0 0 8px; }
+  #bands { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:8px; }
+  @media (max-width:900px) { #bands { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+  .band { border:1px solid var(--line); border-radius:6px; padding:8px 10px; min-width:0; }
+  .band .bar1 { height:6px; border-radius:3px; background:var(--c1); margin:6px 0; min-width:2px; }
+  .band .n { font-weight:700; }
+  .band .p { color:var(--mut); white-space:nowrap; }
+  .quick { display:flex; flex-wrap:wrap; gap:6px; }
   .grid2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:12px; }
   .grid2 .wide { grid-column:1 / -1; }
   @media (max-width:900px) { .grid2 { grid-template-columns:minmax(0, 1fr); } }
@@ -45,15 +75,18 @@
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="rcv"></span></div>
+<div class="bar"><div id="dates"><div class="pick" id="pick"><input type="date" id="d-from" data-i18n-aria="reception.date_from"><span>–</span><input type="date" id="d-to" data-i18n-aria="reception.date_to"></div><div class="quick"><button type="button" id="q-yest" data-i18n="reception.yesterday">Yesterday</button><button type="button" id="q-week" data-i18n="reception.last_week">Last week</button></div></div></div>
+<div class="panel" id="p-totals"><h2><span id="totalsTitle"></span><span class="now" id="totalsNote"></span></h2><div class="pb"><div id="tiles"></div><p class="mut" id="totalsSince"></p><div id="bandsbox"><h3 data-i18n="reception.bands">ADS-B positions by distance</h3><div id="bands"></div></div><div id="dayswrap"><table id="days"></table></div></div></div>
 <p id="err" role="alert"></p>
 <p id="dbdown" data-i18n="reception.db_down" hidden>Database unreachable: only values still in memory are shown.</p>
+<p class="mut" id="hourlyNote" data-i18n="reception.hourly" hidden></p>
 <div class="grid2" id="panels">
   <div class="panel wide" id="p-msgs"><h2><span data-i18n="reception.msgs">Messages</span><span class="now"></span></h2><div class="pb">
     <div id="c-msgs"></div>
     <div id="b-positions"><div class="sub" data-i18n="reception.positions">Positions per second</div><div id="c-positions"></div></div>
     <div id="l-msgs"></div></div></div>
   <div class="panel" id="p-aircraft"><h2><span data-i18n="reception.aircraft">Aircraft</span><span class="now"></span></h2><div class="pb"><div id="c-aircraft"></div><div id="l-aircraft"></div></div></div>
-  <div class="panel" id="p-new"><h2><span data-i18n="reception.new_ac">New aircraft per hour</span><span class="now"></span></h2><div class="pb"><div id="c-new"></div><div id="l-new"></div></div></div>
+  <div class="panel" id="p-new"><h2><span data-i18n="reception.new_ac">New tracks per hour (decoder)</span><span class="now"></span></h2><div class="pb"><div id="c-new"></div><div id="l-new"></div></div></div>
   <div class="panel" id="p-range"><h2><span data-i18n="reception.distance" data-i18n-unit="dist">Range (km)</span><span class="now"></span></h2><div class="pb"><div id="c-range"></div><div id="l-range"></div></div></div>
   <div class="panel" id="p-dirs"><h2><span data-i18n="reception.directions" data-i18n-unit="dist">Range by direction (km)</span></h2><div class="pb"><div id="c-dirs"></div><div id="l-dirs"></div></div></div>
   <div class="panel" id="p-signal"><h2><span id="signalTitle"></span><span class="now"></span></h2><div class="pb"><div id="c-signal"></div><div id="l-signal"></div></div></div>
@@ -74,11 +107,17 @@
 "use strict";
 I18N.ready.then(function() {
 function $(id) { return document.getElementById(id); }
-var RANGES = ["1h", "6h", "24h", "7d", "30d", "90d", "1y", "max"], STORE = "adsbw.range";
-var KEYS = "msgs,aircraft,with_pos,msgs_per_ac,range_max,range_med,signal,peak,noise,positions,strong,gain,new_ac,new_single,dec_cpu,rcv_temp,rcv_cpu";
+var RANGES = ["1h", "6h", "24h", "7d", "30d", "max"], STORE = "adsbw.range";
+var KEYS = "msgs,aircraft,with_pos,msgs_per_ac,range_max,range_med,signal,peak,noise,pos_adsb,pos_mlat,strong,gain,new_ac,new_single,dec_cpu,rcv_temp,rcv_cpu";
 var LIMIT_DBFS = -3;
-var range = "24h";
-try { if (RANGES.indexOf(localStorage.getItem(STORE)) >= 0) range = localStorage.getItem(STORE); } catch (e) {}
+// range: a name of RANGES, or "dates" with the whole days win = { from, to } (YYYY-MM-DD, in the configured zone).
+// An old choice (3 months, 1 year) is not known any more: 24 h.
+var range = "24h", win = null, STORE_WIN = "adsbw.window";
+try {
+  var saved = localStorage.getItem(STORE), days = (localStorage.getItem(STORE_WIN) || "").split("|");
+  if (RANGES.indexOf(saved) >= 0) range = saved;
+  else if (saved === "dates" && /^\d{4}-\d\d-\d\d$/.test(days[0]) && /^\d{4}-\d\d-\d\d$/.test(days[1]) && days[0] <= days[1]) { range = "dates"; win = { from: days[0], to: days[1] }; }
+} catch (e) {}
 
 function whole(n) { return I18N.num(n); }
 function fixed(digits, suffix) { return function(v) { return I18N.num(v, digits) + (suffix || ""); }; }
@@ -105,7 +144,8 @@ chart("msgs", [null, null, "msgs"], [
   { name: t("reception.ref_band"), color: color(1), format: count, line: false },
   { name: t("reception.ref_avg"), color: color(2), format: count },
   line(t("reception.msgs_per_s"), 1, count)], { height: 200 });
-chart("positions", ["positions"], [line(t("reception.positions"), 3, fixed(1))], { height: 90 });
+// the positions ADSBWatch counts itself (the ones of the totals): ADS-B and MLAT
+chart("positions", ["pos_adsb", "pos_mlat"], [line("ADS-B", 1, fixed(1)), line("MLAT", 3, fixed(1))], { height: 90 });
 chart("aircraft", ["aircraft", "with_pos"], [line(t("reception.all"), 1, count), line(t("reception.with_pos"), 2, count)]);
 chart("new", ["new_ac", "new_single"], [line(t("reception.all"), 1, count), line(t("reception.single"), 2, count)]);
 // higher than usual: the diagram by direction beside it takes the same height
@@ -352,7 +392,7 @@ function render(data, around, name) {
   // known about that, so everything stays.
   var heard = filled(data.series.msgs.avg);
   function gone(keys) { return heard && data.recent.msgs && !keys.some(function(k) { return data.recent[k]; }); }
-  [["b-positions", ["positions"]], ["p-new", ["new_ac", "new_single"]], ["p-signal", ["signal", "peak", "noise"]],
+  [["b-positions", ["pos_adsb", "pos_mlat"]], ["p-new", ["new_ac", "new_single"]], ["p-signal", ["signal", "peak", "noise"]],
     ["p-strong", ["strong", "gain"]], ["b-gain", ["gain"]], ["p-temp", ["rcv_temp"]], ["p-devcpu", ["rcv_cpu"]], ["p-cpu", ["dec_cpu"]]].forEach(function(x) {
     $(x[0]).hidden = gone(x[1]);
   });
@@ -395,7 +435,7 @@ function render(data, around, name) {
   else now("aircraft", t("reception.now_aircraft", { total: whole(last.aircraft), pos: whole(last.with_pos) }));
   nowValue("new", last.new_ac, whole);
   now("range", peak == null ? "" : name === "max" ? t("reception.peak_all", { value: dist(peak) })
-    : t("reception.peak_in", { period: t("reception.range." + name), value: dist(peak) }));
+    : t("reception.peak_in", { period: name === "dates" ? periodText() : t("reception.range." + name), value: dist(peak) }));
   nowValue("signal", last.signal, dbfs);
   nowValue("strong", last.strong, fixed(1, " %"));
   nowValue("perac", last.msgs_per_ac, fixed(1, "/s"));
@@ -404,6 +444,7 @@ function render(data, around, name) {
   now("cpu", last.dec_cpu == null ? "" : t("reception.now_cpu", { value: whole(last.dec_cpu) }));
 
   $("dbdown").hidden = data.db_ok;
+  $("hourlyNote").hidden = !data.hourly;
   $("hint").hidden = data.step_s <= 60;
   fit();
 }
@@ -426,7 +467,14 @@ if (window.ResizeObserver) {
 } else window.addEventListener("resize", fit);
 
 // Long ranges change slowly and are costly to read.
-function interval() { return ["30d", "90d", "1y", "max"].indexOf(range) >= 0 ? 600000 : 60000; }
+function interval() { return ["30d", "max"].indexOf(range) >= 0 || (range === "dates" && win.to < today()) ? 600000 : 60000; }
+// Today's date in the configured zone (the browser's if none is set).
+function today() { return new Intl.DateTimeFormat("en-CA", { timeZone: I18N.tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()); }
+function shift(date, days) { var d = new Date(date + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); }
+function dateText(date) {
+  return new Intl.DateTimeFormat(I18N.locale, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(new Date(date + "T12:00:00Z"));
+}
+function periodText() { return win.from === win.to ? dateText(win.from) : dateText(win.from) + " – " + dateText(win.to); }
 var loaded = 0, request = 0;
 function get(path) {
   return fetch(I18N.url(path)).then(function(r) {
@@ -436,18 +484,148 @@ function get(path) {
 }
 function load() {
   var id = ++request, name = range, ref = ["1h", "6h", "24h"].indexOf(name) >= 0;
+  var sel = name === "dates" ? "from=" + win.from + "&to=" + win.to : "range=" + name;
   loaded = Date.now();
   Promise.all([
-    get("/api/metrics?range=" + name + "&keys=" + KEYS + (ref ? "&ref7=msgs" : "")),
-    get("/api/metrics/directions?range=" + name)
+    get("/api/metrics?" + sel + "&keys=" + KEYS + (ref ? "&ref7=msgs" : "")),
+    get("/api/metrics/directions?" + sel),
+    name === "dates" ? get("/api/reception/days?from=" + win.from + "&to=" + win.to)
+      : name === "max" ? get("/api/reception/days?from=" + shift(today(), -399) + "&to=" + today())
+      : get("/api/reception/window?range=" + name)
   ]).then(function(got) {
     if (id !== request) return; // another range has been chosen meanwhile
     $("err").textContent = "";
     render(got[0], got[1], name);
+    totals(got[2], name);
   }).catch(function(e) {
     if (id === request) $("err").textContent = e.message;
   });
   status();
+}
+// Block "Totals": five tiles of the figures of exactly the time the graphs show.
+function big(v) { return v >= 1e6 ? I18N.short(v / 1e6) + " M" : whole(Math.round(v)); }
+function tile(k, v, lines) {
+  var e = document.createElement("div"), x;
+  e.className = "tile";
+  [["k", k], ["v", v]].concat(lines.map(function(l) { return ["s", l]; })).forEach(function(p) {
+    x = document.createElement("div"); x.className = p[0]; x.textContent = p[1]; e.appendChild(x);
+  });
+  $("tiles").appendChild(e);
+}
+// Table of the days: groups are separated by vertical lines, today is marked "so far".
+function dayLabel(date) {
+  return new Intl.DateTimeFormat(I18N.locale, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date + "T12:00:00Z"));
+}
+function daysTable(days) {
+  var tb = $("days");
+  tb.textContent = "";
+  $("dayswrap").hidden = !days.length;
+  function row(parent, cells, tag) {
+    var tr = document.createElement("tr");
+    cells.forEach(function(c) {
+      var e = document.createElement(tag || "td");
+      e.textContent = c.text;
+      if (c.cls) e.className = c.cls;
+      if (c.span) e.colSpan = c.span;
+      tr.appendChild(e);
+    });
+    parent.appendChild(tr);
+    return tr;
+  }
+  var head = document.createElement("thead");
+  row(head, [{ text: "" }, { text: "", cls: "sep" }, { text: t("reception.aircraft"), span: 4, cls: "sep" },
+    { text: t("reception.tile_positions"), span: 3, cls: "sep" }, { text: "", span: 2, cls: "sep" }], "th").className = "grp";
+  row(head, [{ text: t("reception.col_day") }, { text: t("reception.msgs"), cls: "sep" },
+    { text: "ADS-B", cls: "sep" }, { text: "MLAT" }, { text: t("reception.col_nopos") }, { text: t("reception.col_total") },
+    { text: "ADS-B", cls: "sep" }, { text: "MLAT" }, { text: t("reception.col_total") },
+    { text: t("reception.tile_avail"), cls: "sep" }, { text: t("reception.tile_range") }], "th");
+  tb.appendChild(head);
+  var body = document.createElement("tbody");
+  days.forEach(function(d) {
+    var pct = Math.floor(d.availability * 1000) / 10, a = d.aircraft;
+    var tr = row(body, [
+      { text: dayLabel(d.date) + (d.today ? " (" + t("reception.so_far") + ")" : "") },
+      { text: big(d.messages), cls: "sep" },
+      { text: whole(a.adsb), cls: "sep" }, { text: whole(a.mlat) }, { text: whole(a.nopos) }, { text: whole(a.total), cls: "tot" },
+      { text: big(d.pos_adsb), cls: "sep" }, { text: big(d.pos_mlat) }, { text: big(d.pos_adsb + d.pos_mlat), cls: "tot" },
+      { text: I18N.num(pct, 1) + " %", cls: pct < 100 ? "sep low" : "sep" },
+      { text: d.range_m ? dist(d.range_m / 1000 / U.size("dist")) : "–" }]);
+    tr.firstChild.title = d.date;
+  });
+  tb.appendChild(body);
+}
+// Distance bands: fixed in km (80 ... 400), named in the unit chosen, rounded.
+var BAND_KM = [80, 160, 240, 320, 400];
+function bandsView(bands) {
+  var box = $("bands"), sum = 0, top = 0, unit = U.sym("dist");
+  box.textContent = "";
+  bands.forEach(function(n) { sum += n; if (n > top) top = n; });
+  $("bandsbox").hidden = !sum;
+  if (!sum) return;
+  var lim = BAND_KM.map(function(km) { return whole(Math.round(km / U.size("dist"))); });
+  bands.forEach(function(n, i) {
+    var name = i === 0 ? t("reception.band_lt", { a: lim[0], unit: unit })
+      : i === bands.length - 1 ? t("reception.band_gt", { a: lim[i - 1], unit: unit })
+      : t("reception.band_mid", { a: lim[i - 1], b: lim[i], unit: unit });
+    var e = document.createElement("div"), x;
+    e.className = "band";
+    x = document.createElement("div"); x.textContent = name; e.appendChild(x);
+    x = document.createElement("div"); x.className = "bar1"; x.style.width = (n / top * 100) + "%"; e.appendChild(x);
+    x = document.createElement("div");
+    var a = document.createElement("span"), b = document.createElement("span");
+    a.className = "n"; a.textContent = big(n);
+    b.className = "p"; b.textContent = I18N.num(n / sum * 100, 1) + " %";
+    x.appendChild(a); e.appendChild(x); e.appendChild(b);
+    box.appendChild(e);
+  });
+}
+// Date and time of a moment (UTC ms) in the configured zone; the day alone as YYYY-MM-DD.
+function stamp(ms, onlyTime) {
+  var o = onlyTime ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+  o.timeZone = I18N.tz;
+  return new Intl.DateTimeFormat(I18N.locale, o).format(new Date(ms));
+}
+function dayOf(ms) { return new Intl.DateTimeFormat("en-CA", { timeZone: I18N.tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms)); }
+function rangeName(name) { return t("reception.range." + name); }
+// What the block shows, from the answer of /api/reception/days (chosen days, Max) or /api/reception/window (buttons).
+function ofDays(d, name) {
+  var T = d.totals, none = !T.days, since = "";
+  if (name === "dates") since = none ? t("reception.no_days") : d.since > win.from ? t("reception.since", { date: dateText(d.since) }) : "";
+  else if (none) since = t("reception.no_days");
+  var avg = name === "dates" || T.avg_days >= 7;
+  return { none: none, title: name === "dates" ? t("reception.totals", { period: periodText() })
+      : d.since ? t("reception.totals_window", { range: rangeName(name), start: dateText(d.since) }) : t("reception.totals", { period: rangeName(name) }),
+    note: t("reception.totals_note", { zone: d.zone }), since: since, days: d.days, T: T,
+    avgMsgs: avg ? T.avg_messages : null, avgAC: avg ? T.avg_aircraft : null, avgPos: avg ? T.avg_pos_adsb + T.avg_pos_mlat : null,
+    rangeDay: T.range_m ? dateText(T.range_date) : "", avail: d.since ? T.availability : null, missing: T.missing_minutes,
+    from: name === "dates" ? win.from : d.since || today(), to: today() };
+}
+function ofWindow(d, name) {
+  var T = d.totals, none = !d.since, first = d.partial ? d.since : d.start;
+  var long = T.expected >= 7 * 1440, f = long ? 1440 / T.expected : 0;
+  return { none: none, title: t("reception.totals_window", { range: rangeName(name), start: stamp(first) }), note: "",
+    since: d.partial ? t("reception.since_window", { date: stamp(d.since) }) : none ? t("reception.no_days") : "", days: [], T: T,
+    avgMsgs: long ? T.messages * f : null, avgAC: null, avgPos: long ? (T.pos_adsb + T.pos_mlat) * f : null,
+    rangeDay: T.range_m ? (long ? dateText(dayOf(T.range_ts)) : stamp(T.range_ts, dayOf(T.range_ts) === dayOf(d.end))) : "",
+    avail: none ? null : T.availability, missing: T.missing_minutes, from: dayOf(first), to: dayOf(d.end) };
+}
+function totals(d, name) {
+  var m = name === "dates" || name === "max" ? ofDays(d, name) : ofWindow(d, name), T = m.T, none = m.none, dash = "–";
+  $("totalsTitle").textContent = m.title;
+  $("totalsNote").textContent = m.note;
+  if (name !== "dates") { $("d-from").value = m.from; $("d-to").value = m.to; } // the days the buttons touch, grey
+  $("tiles").textContent = "";
+  var perDay = function(v) { return v == null ? [] : [t("reception.per_day", { value: big(v) })]; };
+  tile(t("reception.msgs"), none ? dash : big(T.messages), none ? [] : perDay(m.avgMsgs));
+  tile(t("reception.tile_aircraft"), none ? dash : whole(T.aircraft.total), none ? [] : [
+    t("reception.ac_split", { adsb: whole(T.aircraft.adsb), mlat: whole(T.aircraft.mlat), nopos: whole(T.aircraft.nopos) })].concat(perDay(m.avgAC)));
+  tile(t("reception.tile_positions"), none ? dash : big(T.pos_adsb + T.pos_mlat), none ? [] : [
+    t("reception.pos_split", { adsb: big(T.pos_adsb), mlat: big(T.pos_mlat) })].concat(perDay(m.avgPos)));
+  tile(t("reception.tile_range"), T.range_m ? dist(T.range_m / 1000 / U.size("dist")) : dash, T.range_m ? [t("reception.adsb_only", { day: m.rangeDay })] : []);
+  tile(t("reception.tile_avail"), m.avail != null ? I18N.num(m.avail * 100, 1) + " %" : dash, m.avail != null ? [t("reception.missing", { n: whole(m.missing) })] : []);
+  daysTable(m.days);
+  bandsView(T.bands);
+  $("totalsSince").textContent = m.since;
 }
 function status() {
   fetch(I18N.url("/api/status")).then(function(r) { return r.json(); }).then(function(st) {
@@ -461,10 +639,7 @@ var buttons = RANGES.map(function(name) {
   b.type = "button";
   b.textContent = t("reception.range." + name);
   b.onclick = function() {
-    range = name;
-    try { localStorage.setItem(STORE, name); } catch (e) {}
-    mark();
-    load();
+    choose(name);
   };
   $("ranges").appendChild(b);
   return b;
@@ -474,7 +649,34 @@ function mark() {
     b.className = RANGES[i] === range ? "primary" : "";
     b.setAttribute("aria-pressed", String(RANGES[i] === range));
   });
+  $("pick").className = range === "dates" ? "pick on" : "pick";
+  if (range === "dates" && win) { $("d-from").value = win.from; $("d-to").value = win.to; }
 }
+function choose(name, days) {
+  range = name;
+  if (days) win = days;
+  try {
+    localStorage.setItem(STORE, name);
+    if (name === "dates") localStorage.setItem(STORE_WIN, win.from + "|" + win.to);
+  } catch (e) {}
+  mark();
+  load();
+}
+// Date fields: the days count as soon as both are filled and in order. The latest day is today.
+function picked() {
+  var from = $("d-from").value, to = $("d-to").value;
+  if (!from || !to) return;
+  if (to < from) { if (this === $("d-from")) to = from; else from = to; }
+  choose("dates", { from: from, to: to });
+}
+$("d-from").max = $("d-to").max = today();
+$("d-from").onchange = $("d-to").onchange = picked;
+$("q-yest").onclick = function() { var d = shift(today(), -1); choose("dates", { from: d, to: d }); };
+// Monday to Sunday of the week before this one
+$("q-week").onclick = function() {
+  var now = today(), wd = new Date(now + "T12:00:00Z").getUTCDay(), monday = shift(now, -((wd + 6) % 7) - 7);
+  choose("dates", { from: monday, to: shift(monday, 6) });
+};
 
 // Updated only while the page can be seen.
 function due() { if (!document.hidden && Date.now() - loaded >= interval() - 1000) load(); }

@@ -2,6 +2,7 @@ package reflist
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,7 +110,7 @@ func TestJobLoadURL(t *testing.T) {
 		return f.State()
 	}
 	s := load("/moved")
-	if s.Job.Err != nil || s.Job.Running || !s.Loaded || s.Origin.Entries != 2 || s.Origin.Source != srv.URL+"/moved" {
+	if s.Job.Err != nil || s.Job.Running || !s.Loaded || s.Origin.Entries != 2 || s.Origin.Sources[0].Source != srv.URL+"/moved" {
 		t.Fatalf("redirect: %+v", s)
 	}
 	for path, want := range map[string]string{
@@ -147,7 +148,7 @@ func TestJobUploadRemoveAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Wait()
-	if s := f.State(); !s.Loaded || s.Origin.Source != "my list.csv" || s.Job.Err != nil {
+	if s := f.State(); !s.Loaded || s.Origin.Sources[0].Source != "my list.csv" || s.Job.Err != nil {
 		t.Fatalf("upload: %+v", s)
 	}
 	noParts(t, f.dir)
@@ -245,4 +246,66 @@ func TestJobUploadProblems(t *testing.T) {
 	check("declared size", "err.reflist.file_too_large", f.Upload("a.csv", strings.NewReader(goodList), 1001))
 	check("real size", "err.reflist.file_too_large", f.Upload("a.csv", strings.NewReader(strings.Repeat("x", 1001)), -1))
 	check("read error", "err.reflist.upload", f.Upload("a.csv", failingReader{}, -1))
+}
+
+func TestJobLoadURLs(t *testing.T) {
+	srv := listServer(t)
+	f := newFixture(t, Options{})
+	other := "f00001;WW-OTH;B738;;Other plane\nf00099;WW-NEW;C172\n"
+	srv.Config.Handler.(*http.ServeMux).HandleFunc("/other.csv", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, other) })
+
+	if err := f.LoadURLs([]string{srv.URL + "/good.csv", srv.URL + "/other.csv"}); err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
+	s := f.State()
+	if s.Job.Err != nil || !s.Loaded || len(s.Origin.Sources) != 2 || s.Origin.Sources[0].Source != srv.URL+"/good.csv" ||
+		s.Origin.Sources[1].Source != srv.URL+"/other.csv" {
+		t.Fatalf("two lists: %+v", s)
+	}
+	// first list wins, the second one adds
+	if e, _ := f.Lookup("f00001"); e.Registration != "ZZ-AAA" {
+		t.Errorf("f00001: %+v", e)
+	}
+	if e, ok := f.Lookup("f00099"); !ok || e.Registration != "WW-NEW" {
+		t.Errorf("f00099: %+v %v", e, ok)
+	}
+	noParts(t, f.dir)
+	if left, _ := filepath.Glob(filepath.Join(f.dir, downloadPartGlob)); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+
+	// the second address fails: the old list stays, the message names the address
+	bad := srv.URL + "/missing"
+	if err := f.LoadURLs([]string{srv.URL + "/good.csv", bad}); err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
+	s = f.State()
+	var ie *i18n.Error
+	if !errors.As(s.Job.Err, &ie) || ie.Key != "err.reflist.source" || !strings.Contains(s.Job.Err.Error(), bad) {
+		t.Errorf("error: %v", s.Job.Err)
+	}
+	if _, ok := f.Lookup("f00099"); !s.Loaded || !ok || len(s.Origin.Sources) != 2 {
+		t.Errorf("old list gone: %+v", s)
+	}
+	// an unusable second list is named too
+	if err := f.LoadURLs([]string{srv.URL + "/good.csv", srv.URL + "/broken.csv"}); err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
+	if s = f.State(); !strings.Contains(fmt.Sprint(s.Job.Err), "/broken.csv") || len(s.Origin.Sources) != 2 {
+		t.Errorf("broken: %v", s.Job.Err)
+	}
+	noParts(t, f.dir)
+	if left, _ := filepath.Glob(filepath.Join(f.dir, downloadPartGlob)); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+
+	for _, bad := range [][]string{nil, {}, {"http://example.com/1", "http://example.com/2", "http://example.com/3", "http://example.com/4"},
+		{srv.URL + "/good.csv", "ftp://example.com/a"}} {
+		if err := f.LoadURLs(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
 }

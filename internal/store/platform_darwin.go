@@ -10,6 +10,9 @@ const (
 	MaxBuffered = 50000
 	// FlushEvery is how often the buffer is written in one transaction.
 	FlushEvery = 5 * time.Second
+	// EarlyFlushAt = 0: no early write (FlushEvery is short anyway).
+	EarlyFlushAt  = 0
+	EarlyFlushGap = time.Minute
 	// FlushOnRead: 0 = reading pages never triggers an extra write.
 	FlushOnRead = time.Duration(0)
 )

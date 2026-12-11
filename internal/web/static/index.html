@@ -105,7 +105,9 @@
   .ac .lbl { position:absolute; left:16px; top:-8px; white-space:nowrap; font-size:11px; font-weight:600; color:#111; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; }
   .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
   #info { position:absolute; right:10px; bottom:24px; z-index:1000; max-width:200px; display:none; }
-  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; }
+  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; table-layout:fixed; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; }
+  .opc { display:inline-block; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+  #info .op { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #info .x { float:right; cursor:pointer; padding:0 4px; }
   tbody tr { cursor:pointer; } tr.sel td { background:rgba(255,215,0,.25); }
   table { border-collapse:collapse; width:100%; white-space:nowrap; }
@@ -192,6 +194,8 @@ var COLS = [
   { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
   { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(ids(a)) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
+  { k:"operator", title:t("list.col.operator"), v:function(a){return a.operator||"";}, node:function(a){
+      if (!a.operator) return null; var s = document.createElement("span"); s.className = "opc"; s.textContent = a.operator; s.title = a.operator; return s; } },
   { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), full:t("list.col.altitude_full", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
   { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : "FL"+String(a.fl).padStart(3,"0");} },
@@ -321,6 +325,7 @@ function render() {
   var body = $("body"); body.textContent = "";
   rows.forEach(function(a) {
     var tr = document.createElement("tr");
+    tr.dataset.hex = a.hex;
     tr.onclick = function() { selectAc(a.hex, true); };
     if (a.hex===selected) tr.className = "sel ";
     if (a.emergency) tr.className += "emerg"; else if (a.has_pos && !a.pos_fresh) tr.className += "stale";
@@ -435,7 +440,7 @@ map.on("click", function(e) {
     var d = map.latLngToContainerPoint(markers[h].getLatLng()).distanceTo(e.containerPoint);
     if (d <= bestD) { bestD = d; best = h; }
   });
-  selectAc(best);
+  selectAc(best); scrollListTo(selected);
 });
 
 function bandColor(h) { // flight altitude in m, null = unknown or on the ground
@@ -575,7 +580,7 @@ function labelFor(a) {
 function makeMarker(a) {
   var m = L.marker([a.lat, a.lon], { icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ac"><svg viewBox="0 0 32 32"></svg><span class="lbl"></span></div>' }), keyboard:false });
   if (!COARSE) m.bindTooltip("", { direction:"top", offset:[0,-14] });   // no mouse-over on touch devices
-  m.on("click", function(e) { L.DomEvent.stopPropagation(e); selectAc(a.hex); });
+  m.on("click", function(e) { L.DomEvent.stopPropagation(e); selectAc(a.hex); scrollListTo(selected); });
   m.addTo(map); return m;
 }
 function updateMap() {
@@ -656,6 +661,19 @@ function selectAc(hex, center) {
   if (center && selected && markers[selected]) map.setView(markers[selected].getLatLng(), Math.max(map.getZoom(), 9));
   showInfo(); render(); updateMap();
 }
+/* After a click on the map: bring the aircraft's list row into view, only when the list has its own scroll area
+   (not when the whole page scrolls), only if the row is out of sight, and only as far as the edge. Called from map
+   clicks only (not from render()), so it happens once per click. Sets the list's scrollTop itself (no scrollIntoView). */
+function scrollListTo(hex) {
+  var wrap = document.querySelector(".wrap"), th = wrap && wrap.querySelector("thead");
+  if (!hex || !wrap || !th || wrap.scrollHeight <= wrap.clientHeight || getComputedStyle(wrap).overflowY === "visible") return;
+  var row = null; wrap.querySelectorAll("tbody tr").forEach(function(r) { if (r.dataset.hex === hex) row = r; });
+  if (!row) return; // filtered out
+  var w = wrap.getBoundingClientRect(), r = row.getBoundingClientRect(), head = th.getBoundingClientRect().height;
+  var top = r.top - w.top, bottom = r.bottom - w.top; // relative to the visible area
+  if (top < head) wrap.scrollTop += top - head;
+  else if (bottom > wrap.clientHeight) wrap.scrollTop += bottom - wrap.clientHeight;
+}
 /* the details add the aviation units in brackets, unless they already are the displayed ones */
 function altText(a) {
   var fl = a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "";
@@ -684,6 +702,10 @@ function showInfo() {
     [t("map.info.category"), a.category || "–"], [t("map.info.source"), a.source],
     [t("map.info.position"), a.has_pos ? fmt(a.lat,4) + (I18N.num(1.5, 1).indexOf(",") < 0 ? ", " : "; ") + fmt(a.lon,4) + (a.pos_fresh ? "" : " " + t("map.info.pos_stale")) : t("map.info.pos_none")],
     [t("map.info.signal"), a.rssi == null ? "–" : fmt(a.rssi,1) + " dBFS"], [t("map.info.last_seen"), fmt(a.seen_s,0) + " s"] ];
+  if (a.operator) { // only when known; one line with "…", full name as tooltip
+    var op = document.createElement("span"); op.className = "op"; op.textContent = a.operator; op.title = a.operator;
+    rows.splice(2, 0, [null, op]);
+  }
   var tb = document.createElement("table");
   rows.forEach(function(r) { var tr = document.createElement("tr"), c = document.createElement("td"); c.append(r[1]); tr.appendChild(c); tb.appendChild(tr); });
   box.appendChild(tb); box.style.display = "block";

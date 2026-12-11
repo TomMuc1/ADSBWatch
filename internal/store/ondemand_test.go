@@ -140,3 +140,39 @@ func TestFlushOnReadWebVisibility(t *testing.T) {
 		t.Fatalf("pass not found: %d", n)
 	}
 }
+
+func TestTickWritesEarlyWhenManyPositionsWait(t *testing.T) {
+	w, _ := newW(t)
+	w.FlushEvery = time.Hour
+	w.EarlyFlushAt, w.EarlyFlushGap = 100000, time.Minute
+	if err := w.Flush(t0); err != nil {
+		t.Fatal(err)
+	}
+	ss := make([]zone.Sample, 100000)
+	for i := range ss {
+		ss[i] = sample(i, 900)
+	}
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "abc123", 1), Samples: ss}})
+	if err := w.Tick(t0.Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w.db, `SELECT COUNT(*) FROM passes`); n != 0 {
+		t.Fatalf("written before the gap: %d", n)
+	}
+	if err := w.Tick(t0.Add(61 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w.db, `SELECT COUNT(*) FROM passes`); n != 1 {
+		t.Fatalf("not written early: %d", n)
+	}
+	// below the limit: only after FlushEvery
+	addPass(w, 2, "def456")
+	w.Tick(t0.Add(10 * time.Minute))
+	if n := count(t, w.db, `SELECT COUNT(*) FROM passes`); n != 1 {
+		t.Fatalf("small buffer written early: %d", n)
+	}
+	w.Tick(t0.Add(62 * time.Minute))
+	if n := count(t, w.db, `SELECT COUNT(*) FROM passes`); n != 2 {
+		t.Fatalf("not written after FlushEvery: %d", n)
+	}
+}

@@ -21,7 +21,7 @@ const (
 	Signal               // dBFS
 	Peak                 // dBFS
 	Noise                // dBFS
-	Positions            // positions per second
+	Positions            // positions per second; not recorded since 1.12.0
 	Strong               // % of messages with a strong signal
 	Gain                 // dB
 	NewAc                // new aircraft per hour
@@ -50,7 +50,12 @@ const (
 	SysCPU0 = RangeDir + Sectors
 	WLAN    = SysCPU0 + Cores // dBm, signal of the connected WLAN
 
-	NumKeys = int(WLAN) + 1
+	// PosADSB and PosMLAT are the new ADS-B and MLAT positions per second counted by
+	// internal/daily, the same positions the day and slot figures count.
+	PosADSB = WLAN + 1
+	PosMLAT = WLAN + 2
+
+	NumKeys = int(PosMLAT) + 1
 )
 
 // Cores is the number of cores with their own key; further cores are left out.
@@ -72,6 +77,8 @@ func init() {
 		keyNames[int(SysCPU0)+i] = fmt.Sprintf("sys_cpu%d", i)
 	}
 	keyNames[WLAN] = "wlan"
+	keyNames[PosADSB] = "pos_adsb"
+	keyNames[PosMLAT] = "pos_mlat"
 }
 
 var keyNames = [NumKeys]string{

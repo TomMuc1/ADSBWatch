@@ -17,6 +17,18 @@ var readersWait = 15 * time.Second
 // freeBytes reports the space available in dir (replaceable in tests).
 var freeBytes = FreeBytes
 
+// totalBytes reports the size of the file system of dir (replaceable in tests).
+var totalBytes = TotalBytes
+
+// TotalBytes returns the size of the file system that holds dir.
+func TotalBytes(dir string) (uint64, error) {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dir, &fs); err != nil {
+		return 0, err
+	}
+	return uint64(fs.Blocks) * uint64(fs.Bsize), nil
+}
+
 // FreeBytes returns the space available in dir to this user.
 func FreeBytes(dir string) (uint64, error) {
 	var fs syscall.Statfs_t
@@ -77,6 +89,12 @@ func (w *Writer) ReplaceMetrics(now time.Time, src string) (old string, err erro
 		return "", err
 	}
 	w.m.moveTry = time.Time{}
+	if w.Daily != nil && w.mdb != nil {
+		// The counter continues with the day of the file now in use, or starts empty.
+		if err := w.restoreDaily(now); err != nil {
+			w.logf("daily figures: %v", err)
+		}
+	}
 	return old, nil
 }
 

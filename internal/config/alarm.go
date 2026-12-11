@@ -97,6 +97,9 @@ func (a Alarm) validate(add func(string, ...interface{})) {
 		if r.HeightFromM >= r.HeightToM {
 			add("err.rule.height", "rule", n)
 		}
+		if r.HeightFromM < -MaxHeightM || r.HeightToM > MaxHeightM {
+			add("err.rule.height_max", "rule", n)
+		}
 		if r.Category != "" && !categoryRe.MatchString(strings.ToUpper(r.Category)) {
 			add("err.rule.category", "rule", n)
 		}

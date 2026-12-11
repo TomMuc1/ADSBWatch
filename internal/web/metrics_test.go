@@ -103,8 +103,8 @@ func TestMetricsAllRanges(t *testing.T) {
 		points int
 		step   int64
 	}{
-		{"1h", 60, 60}, {"6h", 360, 60}, {"24h", 720, 120}, {"7d", 672, 900}, {"30d", 720, 3600},
-		{"90d", 720, 10800}, {"1y", 365, 86400},
+		// the first step begins at the window start (windowStart), the last one holds now
+		{"1h", 61, 60}, {"6h", 361, 60}, {"24h", 721, 120}, {"7d", 673, 900}, {"30d", 721, 3600},
 	} {
 		code, d := getMetrics(t, s, "range="+c.rg+"&keys=msgs,noise")
 		if code != 200 {
@@ -181,9 +181,8 @@ func TestMetricsMaxIsAtLeastAYearWide(t *testing.T) {
 	metricsDB(t, p, 3600, metricsNow.AddDate(0, -3, 0), metricsNow.AddDate(0, -3, 1), 3)
 	s, _ := metricsServer(t, p)
 	_, d := getMetrics(t, s, "range=max&keys=msgs")
-	_, year := getMetrics(t, s, "range=1y&keys=msgs")
-	if d.StepS != 86400 || len(d.T) != len(year.T) || d.T[0] != year.T[0] || filled(d.Series["msgs"].Avg) == 0 {
-		t.Errorf("max: %d points from %d, step %d; 1y: %d from %d", len(d.T), d.T[0], d.StepS, len(year.T), year.T[0])
+	if d.StepS != 86400 || len(d.T) != 365 || filled(d.Series["msgs"].Avg) == 0 {
+		t.Errorf("max: %d points from %d, step %d", len(d.T), d.T[0], d.StepS)
 	}
 }
 
@@ -233,7 +232,7 @@ func TestMetricsWithoutDatabase(t *testing.T) {
 	w.Flush(metricsNow)
 	w.AddMetrics(msgsRecord(metricsNow.Truncate(time.Minute).Add(-time.Minute), 8))
 	s := &Server{Metrics: w, Now: func() time.Time { return metricsNow }}
-	for _, rg := range []string{"1h", "24h", "30d", "1y", "max"} {
+	for _, rg := range []string{"1h", "24h", "30d", "max"} {
 		code, d := getMetrics(t, s, "range="+rg+"&keys=msgs")
 		if code != 200 || d.DBOK || filled(d.Series["msgs"].Avg) != 1 || d.Last["msgs"] == nil {
 			t.Errorf("%s: %d %+v", rg, code, d)
@@ -311,7 +310,7 @@ func TestMetricsSpeed(t *testing.T) {
 	metricsDB(t, p, 300, metricsNow.AddDate(0, 0, -30), metricsNow.Add(-5*time.Minute), 10)
 	metricsDB(t, p, 60, metricsNow.Add(-48*time.Hour), metricsNow.Add(-time.Minute), 10)
 	s, _ := metricsServer(t, p)
-	for _, rg := range []string{"24h", "30d", "1y", "max"} {
+	for _, rg := range []string{"24h", "30d", "max"} {
 		start := time.Now()
 		if code, _ := getMetrics(t, s, "range="+rg+"&keys=msgs,aircraft,with_pos,range_max,signal,noise"); code != 200 {
 			t.Fatal(rg, code)
@@ -428,14 +427,94 @@ func TestDirectionsAPI(t *testing.T) {
 	if d.Max[1] != nil || d.Typical[1] != nil {
 		t.Error("value in an empty direction")
 	}
-	for _, name := range []string{"6h", "24h", "7d", "30d", "90d", "1y", "max"} {
+	for _, name := range []string{"6h", "24h", "7d", "30d", "max"} {
 		code, d := get("range=" + name)
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d", name, code)
 		}
 		check(name+" max east", d.Max[9], 90_000)
 	}
+	code, d = get("from=2026-10-31&to=2026-11-02")
+	if code != http.StatusOK {
+		t.Fatalf("window: %d", code)
+	}
+	check("window max east", d.Max[9], 90_000)
+	for _, gone := range []string{"90d", "1y"} {
+		if code, _ := get("range=" + gone); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", gone, code)
+		}
+	}
 	if code, _ := get("range=2h"); code != http.StatusBadRequest {
 		t.Errorf("unknown range: %d", code)
+	}
+}
+
+// Windows of whole days (from and to): the step follows the length, the resolution the age.
+func TestMetricsWindow(t *testing.T) {
+	t.Setenv("TZ", "Europe/Berlin")
+	p := filepath.Join(t.TempDir(), "m.db")
+	metricsDB(t, p, 3600, metricsNow.AddDate(0, -14, 0), metricsNow.Add(-48*time.Hour), 10)
+	metricsDB(t, p, 300, metricsNow.AddDate(0, 0, -30), metricsNow.Add(-48*time.Hour), 20)
+	metricsDB(t, p, 60, metricsNow.Add(-48*time.Hour), metricsNow.Add(-time.Minute), 30)
+	s, _ := metricsServer(t, p)
+	for _, c := range []struct {
+		q      string
+		points int
+		step   int64
+		hourly bool
+		value  float64 // msgs in the middle of the window
+	}{
+		{"from=2026-11-02&to=2026-11-02", 361, 120, false, 30}, // today: up to the step of 12:00
+		{"from=2026-11-01&to=2026-11-01", 720, 120, false, 30}, // yesterday: minutes still there
+		{"from=2026-10-20&to=2026-10-20", 288, 300, false, 20}, // 13 days ago: 5 minute values
+		{"from=2026-10-20&to=2026-10-24", 480, 900, false, 20}, // five days, 15 minutes
+		{"from=2026-10-10&to=2026-10-30", 505, 3600, false, 20}, // 21 days, one of them 25 hours
+		{"from=2026-08-01&to=2026-08-31", 31, 86400, true, 10}, // 31 days, older than 29: hourly
+		{"from=2026-08-04&to=2026-08-04", 24, 3600, true, 10},
+	} {
+		code, d := getMetrics(t, s, c.q+"&keys=msgs")
+		if code != 200 {
+			t.Fatalf("%s: %d", c.q, code)
+		}
+		m := d.Series["msgs"]
+		if len(d.T) != c.points || d.StepS != c.step || d.Hourly != c.hourly {
+			t.Errorf("%s: %d points, step %d, hourly %v", c.q, len(d.T), d.StepS, d.Hourly)
+			continue
+		}
+		mid := m.Avg[len(m.Avg)/2]
+		if mid == nil || *mid != c.value {
+			t.Errorf("%s: middle value %v, want %v", c.q, mid, c.value)
+		}
+		// Exactly the days asked for: the series starts at midnight of the first day.
+		first := time.UnixMilli(d.T[0]).In(berlin)
+		if want := c.q[5:15]; first.Format("2006-01-02") != want {
+			t.Errorf("%s: begins %s", c.q, first)
+		}
+	}
+}
+
+func TestMetricsWindowBadQuery(t *testing.T) {
+	t.Setenv("TZ", "Europe/Berlin")
+	s, _ := metricsServer(t, filepath.Join(t.TempDir(), "m.db"))
+	for _, q := range []string{"from=2026-11-01", "to=2026-11-01", "from=x&to=y", "from=2026-11-02&to=2026-11-01",
+		"from=2025-01-01&to=2026-11-01", "from=2026-11-03&to=2026-11-04", "from=2026-11-01&to=2026-11-02&range=24h",
+		"from=2026-11-01&to=2026-11-02&ref7=msgs"} {
+		if code, _ := getMetrics(t, s, q+"&keys=msgs"); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/metrics/directions?from=2026-11-02&to=2026-11-01", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Errorf("directions: %d", res.Code)
+	}
+	// 400 days are fine, 401 are not.
+	if code, _ := getMetrics(t, s, "from=2025-09-29&to=2026-11-02&keys=msgs"); code != 200 {
+		t.Errorf("400 days: %d", code)
+	}
+	if code, _ := getMetrics(t, s, "from=2025-09-28&to=2026-11-02&keys=msgs"); code != http.StatusBadRequest {
+		t.Errorf("401 days: %d", code)
 	}
 }

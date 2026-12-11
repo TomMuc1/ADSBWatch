@@ -92,7 +92,7 @@ type Kind int
 const (
 	Started Kind = iota + 1 // new pass; Samples holds the flight so far up to the first position in the zone
 	Updated                 // new samples for an open pass, or its summary changed
-	Closed                  // pass finished; no samples
+	Closed                  // pass finished; Samples holds at most the newest position when thinning left it out
 )
 
 func (k Kind) String() string {
@@ -118,11 +118,14 @@ type active struct {
 	ph       phase
 	zoneN    int // samples inside the zone (key figures)
 	lastSeen time.Time
+	th       thinner // which received samples are stored
 }
 
 // pendingFlight collects the positions of an aircraft that has not been in the zone yet.
 type pendingFlight struct {
-	samples  []Sample
+	samples  []Sample // thinned, as they will be stored
+	agg      active   // key figures of all received samples
+	th       thinner
 	lastTS   time.Time // newest sample
 	lastSeen time.Time
 }
@@ -324,8 +327,9 @@ func (m *Machine) Tick(tracks []tracker.Track, now time.Time, p Params) []Event 
 			ss = append(ss, cur)
 		}
 		a.absorb(t, ss)
+		stored := a.th.filter(ss)
 		if len(ss) > 0 || a.pass.ZoneLeaveTS != before.ZoneLeaveTS || a.pass.Callsign != before.Callsign {
-			ev = append(ev, Event{Kind: Updated, Pass: snapshot(a.pass), Samples: ss})
+			ev = append(ev, Event{Kind: Updated, Pass: snapshot(a.pass), Samples: stored})
 		}
 	}
 	ev = append(ev, m.timers(now)...)
@@ -363,12 +367,15 @@ func (m *Machine) collect(t *tracker.Track, now time.Time, p Params) (Event, boo
 	if has && (pf.lastTS.IsZero() || cur.TS.After(pf.lastTS)) {
 		ss = append(ss, cur)
 	}
+	var fresh []Sample
 	for _, s := range ss {
 		if pf.lastTS.IsZero() || s.TS.After(pf.lastTS) {
-			pf.samples = append(pf.samples, s)
+			fresh = append(fresh, s)
 			pf.lastTS = s.TS
 		}
 	}
+	pf.agg.absorb(t, fresh) // key figures from all received samples
+	pf.samples = append(pf.samples, pf.th.filter(fresh)...)
 	// At most MaxHistory before now; older positions fall away.
 	cut := now.Add(-MaxHistory)
 	i := 0
@@ -381,8 +388,13 @@ func (m *Machine) collect(t *tracker.Track, now time.Time, p Params) (Event, boo
 	}
 	delete(m.pending, t.Hex)
 	m.seq++
-	a := &active{pass: Pass{Key: m.seq, Hex: t.Hex, ZoneEnterTS: cur.TS}, ph: inZone, lastSeen: t.LastSeen}
-	a.absorb(t, pf.samples)
+	a := &active{}
+	*a = pf.agg
+	a.pass.Key, a.pass.Hex, a.pass.ZoneEnterTS = m.seq, t.Hex, cur.TS
+	a.ph, a.lastSeen, a.th = inZone, t.LastSeen, pf.th
+	if len(pf.samples) > 0 && a.pass.FirstTS.Before(pf.samples[0].TS) {
+		a.pass.FirstTS = pf.samples[0].TS // history older than MaxHistory fell away
+	}
 	m.active[t.Hex] = a
 	return Event{Kind: Started, Pass: snapshot(a.pass), Samples: pf.samples}, true
 }
@@ -410,7 +422,7 @@ func (m *Machine) close(hex string) Event {
 	}
 	a.pass.Closed = true
 	delete(m.active, hex)
-	return Event{Kind: Closed, Pass: snapshot(a.pass)}
+	return Event{Kind: Closed, Pass: snapshot(a.pass), Samples: a.th.flush()}
 }
 
 // CloseAll ends all open passes (service shutdown) and returns the Closed events.

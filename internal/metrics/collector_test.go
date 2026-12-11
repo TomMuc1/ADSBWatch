@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"adsbwatch/internal/adsb"
-	"adsbwatch/internal/geo"
 	"adsbwatch/internal/tracker"
 )
 
@@ -19,7 +18,7 @@ func plane(hex string, now time.Time, lat, lon float64) tracker.Track {
 }
 
 func online(now time.Time, msgs float64, ac ...tracker.Track) Sample {
-	return Sample{Now: now, Online: true, MsgPerSec: msgs, Aircraft: ac, Lat: 50, Lon: 8, HasLoc: true}
+	return Sample{Now: now, Online: true, MsgPerSec: msgs, Aircraft: ac}
 }
 
 func want(t *testing.T, r *Record, k Key, avg, min, max float64) {
@@ -101,49 +100,20 @@ func TestCollectorOffline(t *testing.T) {
 	missing(t, r, Msgs, Aircraft, WithPos)
 }
 
-// metersNorth returns the latitude d metres north of 50 degrees.
-func metersNorth(d float64) float64 { return 50 + d/geo.EarthRadiusM*180/math.Pi }
-
-func TestCollectorRange(t *testing.T) {
-	c := NewCollector()
-	at := func(i int) time.Time { return t0.Add(time.Duration(i) * SampleEvery) }
-	sample := func(i int, ac ...tracker.Track) { c.Add(online(at(i), 1, ac...)) }
-	p := func(i int, hex string, m float64) tracker.Track { return plane(hex, at(i), metersNorth(m), 8) }
-	mlat := func(i int) tracker.Track { x := p(i, "mlat", 600_000); x.MLAT = true; return x }
-	tisb := func(i int) tracker.Track { x := p(i, "tisb", 600_000); x.TISB = true; return x }
-	// first positions alone never count
-	sample(0, p(0, "a", 100_000), p(0, "b", 200_000), p(0, "c", 300_000), p(0, "far", 800_000), mlat(0), tisb(0))
-	sample(1, p(1, "a", 101_000), p(1, "b", 201_000), p(1, "c", 301_000), p(1, "far", 800_500), mlat(1), tisb(1))
-	// c jumps (outlier), the others fly on; a single new aircraft does not count
-	sample(2, p(2, "a", 102_000), p(2, "b", 202_000), p(2, "c", 500_000), p(2, "new", 700_000))
-	r := c.Flush()
-	want(t, r, RangeMax, 301_000, 301_000, 301_000)
-	// medians per sample: 201 km (101, 201, 301) and 152 km (102, 202)
-	want(t, r, RangeMed, 176_500, 152_000, 201_000)
-}
-
-func TestCollectorRangeOldAndRepeatedPositions(t *testing.T) {
-	c := NewCollector()
-	c.Add(online(t0, 1, plane("a", t0, metersNorth(100_000), 8)))
-	later := t0.Add(61 * time.Second) // the position before is too old
-	c.Add(online(later, 1, plane("a", later, metersNorth(110_000), 8)))
-	// the same position reported again stays unconfirmed
-	same := plane("a", later, metersNorth(110_000), 8)
-	c.Add(online(later.Add(SampleEvery), 1, same))
-	if r := c.Flush(); r.Values[RangeMax].OK() {
-		t.Errorf("unconfirmed position counted: %v", r.Values[RangeMax])
-	}
-}
-
-func TestCollectorWithoutLocation(t *testing.T) {
+// Counted values (positions, ranges) come from the counter in internal/daily, not from here.
+func TestCollectorHasNoCountedPositionValues(t *testing.T) {
 	c := NewCollector()
 	for i := 0; i < 3; i++ {
 		now := t0.Add(time.Duration(i) * SampleEvery)
-		s := online(now, 1, plane("a", now, 50.1, 8))
-		s.HasLoc = false
-		c.Add(s)
+		c.Add(online(now, 1, plane("a", now, 50.5+0.001*float64(i), 8)))
 	}
-	missing(t, c.Flush(), RangeMax, RangeMed)
+	r := c.Flush()
+	want(t, r, Aircraft, 1, 1, 1)
+	want(t, r, WithPos, 1, 1, 1)
+	missing(t, r, Positions, PosADSB, PosMLAT, RangeMax, RangeMed)
+	for i := 0; i < Sectors; i++ {
+		missing(t, r, RangeDir+Key(i))
+	}
 }
 
 func fullStats(end, window float64) *adsb.Stats {
@@ -158,7 +128,7 @@ func TestCollectorStatistics(t *testing.T) {
 	s.Stats = fullStats(1000, 60)
 	c.Add(s)
 	r := c.Flush()
-	for k, v := range map[Key]float64{Signal: -12, Peak: -2, Noise: -31, Positions: 80, Strong: 1,
+	for k, v := range map[Key]float64{Signal: -12, Peak: -2, Noise: -31, Strong: 1,
 		Gain: 43.9, NewAc: 2400, NewSingle: 600, DecCPU: 20} {
 		want(t, r, k, v, v, v)
 	}
@@ -186,7 +156,7 @@ func TestCollectorDecoderRestart(t *testing.T) {
 		r := c.Flush()
 		if x.used {
 			want(t, r, Peak, -2, -2, -2)
-			want(t, r, Positions, 80, 80, 80)
+			missing(t, r, Positions)
 		} else {
 			missing(t, r, Signal, Peak, Noise, Positions, Strong, Gain, NewAc, NewSingle, DecCPU)
 		}
@@ -246,9 +216,9 @@ func TestEncodeDecode(t *testing.T) {
 
 func TestKeyNames(t *testing.T) {
 	// The order is part of the stored format.
-	if NumKeys != 66 || RangeDir != 25 || (RangeDir+35).String() != "range_dir_35" || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
+	if NumKeys != 68 || RangeDir != 25 || (RangeDir+35).String() != "range_dir_35" || Msgs.String() != "msgs" || Signal.String() != "signal" || DiskWrite.String() != "disk_w" ||
 		RcvTemp != 23 || RcvTemp.String() != "rcv_temp" || RcvCPU.String() != "rcv_cpu" ||
-		SysCPU0 != 61 || SysCPU0.String() != "sys_cpu0" || (SysCPU0+3).String() != "sys_cpu3" || WLAN != 65 || WLAN.String() != "wlan" {
+		SysCPU0 != 61 || SysCPU0.String() != "sys_cpu0" || (SysCPU0+3).String() != "sys_cpu3" || WLAN != 65 || WLAN.String() != "wlan" || PosADSB != 66 || PosMLAT != 67 {
 		t.Errorf("keys changed: %d", NumKeys)
 	}
 	for k := 0; k < NumKeys; k++ {
@@ -271,7 +241,7 @@ func TestCollectorStatisticsWhileOffline(t *testing.T) {
 		t.Fatal("no record")
 	}
 	want(t, r, Noise, -30, -30, -30)
-	want(t, r, Positions, 10, 10, 10)
+	missing(t, r, Positions)
 	missing(t, r, Msgs, Aircraft, WithPos)
 }
 
@@ -321,25 +291,6 @@ func TestSector(t *testing.T) {
 	}
 }
 
-// The value of a minute is the largest range per direction; a direction without
-// a position has none.
-func TestCollectorRangeByDirection(t *testing.T) {
-	c := NewCollector()
-	for i, north := range []float64{50.5, 50.52, 50.51} {
-		now := t0.Add(time.Duration(i) * SampleEvery)
-		c.Add(online(now, 1, plane("n", now, north, 8), plane("e", now, 50, 8.5), plane("s", now, 49.8, 8)))
-	}
-	r := c.Flush()
-	// The first position of an aircraft is not confirmed yet.
-	n := geo.Haversine(50, 8, 50.52, 8)
-	want(t, r, RangeDir+0, n, n, n)
-	e := geo.Haversine(50, 8, 50, 8.5)
-	want(t, r, RangeDir+9, e, e, e)
-	so := geo.Haversine(50, 8, 49.8, 8)
-	want(t, r, RangeDir+18, so, so, so)
-	missing(t, r, RangeDir+1, RangeDir+27, RangeDir+35)
-}
-
 // A record of an older version has no values per direction.
 func TestDecodeShortRecordHasNoDirections(t *testing.T) {
 	v := NoValues()
@@ -378,4 +329,29 @@ func TestCollectorCoresAndWLAN(t *testing.T) {
 	want(t, r, SysCPU0+3, 60, 50, 70)
 	want(t, r, WLAN, -58, -60, -56)
 	missing(t, r, SysCPU0+1, SysCPU0+2)
+}
+
+func TestPositionKeysAreAppendedAndOldRecordsHaveNone(t *testing.T) {
+	if PosADSB != WLAN+1 || PosMLAT != WLAN+2 || NumKeys != int(PosMLAT)+1 {
+		t.Fatalf("keys moved: %d %d %d", PosADSB, PosMLAT, NumKeys)
+	}
+	for k, n := range map[Key]string{PosADSB: "pos_adsb", PosMLAT: "pos_mlat"} {
+		if k.String() != n {
+			t.Errorf("%d is %q", k, k.String())
+		}
+		if got, ok := KeyByName(n); !ok || got != k {
+			t.Errorf("%s: %d %v", n, got, ok)
+		}
+	}
+	v := NoValues()
+	v[Msgs] = Value{1, 1, 1}
+	v[PosADSB] = Value{2, 2, 2}
+	b := v.Encode()
+	old := Decode(b[:int(WLAN+1)*valueSize]) // written before the update
+	if !old[Msgs].OK() || old[PosADSB].OK() || old[PosMLAT].OK() {
+		t.Errorf("old record: %+v %+v", old[PosADSB], old[PosMLAT])
+	}
+	if got := Decode(b); got[PosADSB].Avg != 2 {
+		t.Errorf("new record: %+v", got[PosADSB])
+	}
 }

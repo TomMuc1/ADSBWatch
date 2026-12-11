@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"adsbwatch/internal/daily"
 	"adsbwatch/internal/einsatz"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/safe"
 	"adsbwatch/internal/zone"
-
-	"adsbwatch/internal/i18n"
 )
 
 const (
@@ -43,10 +43,10 @@ type idRec struct {
 // fileState is the write state of metrics.db.
 type fileState struct {
 	lastTry, lastOK, since time.Time
-	failing            bool
-	err                string // packed
-	errV               error
-	moveTry            time.Time // last attempt to finish a pending move (DB.MoveErr)
+	failing                bool
+	err                    string // packed
+	errV                   error
+	moveTry                time.Time // last attempt to finish a pending move (DB.MoveErr)
 }
 
 type sysEvent struct {
@@ -74,16 +74,27 @@ type Writer struct {
 	Peek        func(hex string) (reg, op, flags string)
 	FlushEvery  time.Duration
 	FlushOnRead time.Duration
-	Now         func() time.Time // nil = time.Now (injectable for tests)
+	// EarlyFlushAt (0 = off) and EarlyFlushGap: the overflight file is also due when that many
+	// positions wait and the last write attempt is at least EarlyFlushGap ago.
+	EarlyFlushAt  int
+	EarlyFlushGap time.Duration
+	Now           func() time.Time // nil = time.Now (injectable for tests)
+	// Daily is the counter of the figures per day; its changes are written to metrics.db
+	// with the reception values and it is reset when metrics.db is cleared. Optional.
+	Daily *daily.Counter
 
 	mu          sync.Mutex
 	db          *DB
 	mdb         *DB       // metrics.db: reception values and system events
 	m           fileState // state of metrics.db; that of the overflight database is in the fields below
 	queue       []zone.Event
-	alarms      []AlarmRec  // alarm log entries waiting for the next write
-	metrics     []metricRow // reception values waiting for the next write
-	weight      int         // sum of (samples+1) over queue
+	alarms      []AlarmRec           // alarm log entries waiting for the next write
+	metrics     []metricRow          // reception values waiting for the next write
+	dayq        map[string]daily.Day // daily figures waiting for the next write, by date
+	hexq        []daily.HexEntry     // aircraft of a day waiting for the next write
+	slotq       map[int64]daily.Slot // slot figures waiting for the next write, by start (UTC seconds)
+	slothexq    []daily.SlotHex      // aircraft of a slot waiting for the next write
+	weight      int                  // sum of (samples+1) over queue
 	dropped     int64
 	droppedNew  int64 // dropped since last event entry
 	ids         map[uint64]idRec
@@ -103,7 +114,8 @@ type Writer struct {
 
 // NewWriter creates a Writer; call Flush once at start to open the database.
 func NewWriter(path func() string) *Writer {
-	return &Writer{Path: path, ids: map[uint64]idRec{}, FlushEvery: FlushEvery, FlushOnRead: FlushOnRead}
+	return &Writer{Path: path, ids: map[uint64]idRec{}, FlushEvery: FlushEvery, FlushOnRead: FlushOnRead,
+		EarlyFlushAt: EarlyFlushAt, EarlyFlushGap: EarlyFlushGap}
 }
 
 // TickInterval is how often the owner should call Tick: often enough to retry after a
@@ -127,7 +139,8 @@ func (w *Writer) now() time.Time {
 // metrics.db are due independently, so an outage of one does not make the other write more often.
 func (w *Writer) Tick(now time.Time) error {
 	w.mu.Lock()
-	main := w.failing || w.db == nil || now.Sub(w.lastOK) >= w.FlushEvery
+	main := w.failing || w.db == nil || now.Sub(w.lastOK) >= w.FlushEvery ||
+		(w.EarlyFlushAt > 0 && w.weight >= w.EarlyFlushAt && now.Sub(w.lastAttempt) >= w.EarlyFlushGap)
 	met := w.m.failing || w.mdb == nil || now.Sub(w.m.lastOK) >= w.FlushEvery
 	w.mu.Unlock()
 	if !main && !met {
@@ -593,7 +606,9 @@ func (w *Writer) writeMain(now time.Time) error {
 // writeMetrics stores the waiting reception values and system events in one transaction on
 // metrics.db. On success they are removed from the queue; on error nothing is changed.
 func (w *Writer) writeMetrics() error {
-	if len(w.metrics) == 0 && len(w.sys) == 0 {
+	w.takeDaily()
+	if len(w.metrics) == 0 && len(w.sys) == 0 && len(w.dayq) == 0 && len(w.hexq) == 0 &&
+		len(w.slotq) == 0 && len(w.slothexq) == 0 {
 		return nil
 	}
 	tx, err := w.mdb.SQL.Begin()
@@ -607,10 +622,14 @@ func (w *Writer) writeMetrics() error {
 	if err := w.writeSysTx(tx); err != nil {
 		return err
 	}
+	if err := w.writeDailyTx(tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	w.metrics, w.sys = nil, nil
+	w.metrics, w.sys, w.dayq, w.hexq = nil, nil, nil, nil
+	w.slotq, w.slothexq = nil, nil
 	return nil
 }
 

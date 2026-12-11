@@ -6,6 +6,7 @@ package reflist
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -51,6 +52,8 @@ var ErrNotLoaded = i18n.E("err.reflist.not_loaded")
 type Job struct {
 	Running bool
 	Phase   string
+	Part    int   // address being loaded (1-based) of Parts, 0 = not a load from addresses
+	Parts   int
 	Done    int64 // bytes of the current phase
 	Total   int64 // 0 = unknown
 	Err     error // why the last job failed
@@ -284,9 +287,21 @@ func (m *Manager) run(what string, fn func() error) {
 }
 
 // LoadURL starts loading a list from an http or https address.
-func (m *Manager) LoadURL(address string) error {
-	if err := CheckAddress(address); err != nil {
-		return err
+func (m *Manager) LoadURL(address string) error { return m.LoadURLs([]string{address}) }
+
+// MaxAddresses is the number of addresses a list can be built from.
+const MaxAddresses = 3
+
+// LoadURLs starts loading a list from up to MaxAddresses addresses, in order of precedence.
+// All are downloaded completely before the list is built; if one fails the old list stays.
+func (m *Manager) LoadURLs(addresses []string) error {
+	if len(addresses) == 0 || len(addresses) > MaxAddresses {
+		return i18n.E("err.cfg.reflist_urls", "max", MaxAddresses)
+	}
+	for _, a := range addresses {
+		if err := CheckAddress(a); err != nil {
+			return err
+		}
 	}
 	if err := m.begin(PhaseDownload); err != nil {
 		return err
@@ -296,14 +311,37 @@ func (m *Manager) LoadURL(address string) error {
 		if err := m.checkSpace(dir); err != nil {
 			return err
 		}
-		part := filepath.Join(dir, DownloadPartName)
-		defer os.Remove(part)
-		if err := m.download(address, part); err != nil {
-			return err
+		n := len(addresses)
+		files := make([]source, n)
+		for i, a := range addresses {
+			files[i] = source{path: filepath.Join(dir, fmt.Sprintf("reflist-download-%d.part", i+1)), name: a}
 		}
-		return m.install(dir, part, address)
+		defer func() {
+			for _, f := range files {
+				os.Remove(f.path)
+			}
+		}()
+		for i, f := range files {
+			if n > 1 {
+				m.setPart(i+1, n)
+			}
+			m.phase(PhaseDownload, 0)
+			if err := m.download(f.name, f.path); err != nil {
+				return namedSource(err, f.name, n)
+			}
+		}
+		return m.install(dir, files)
 	})
 	return nil
+}
+
+// source is a downloaded or uploaded file waiting to be imported.
+type source struct{ path, name string }
+
+func (m *Manager) setPart(part, parts int) {
+	m.mu.Lock()
+	m.job.Part, m.job.Parts = part, parts
+	m.mu.Unlock()
 }
 
 // Upload receives a list from src (size < 0 = unknown), then imports it in the
@@ -336,7 +374,7 @@ func (m *Manager) Upload(name string, src io.Reader, size int64) (err error) {
 	received = true
 	m.run("import", func() error {
 		defer os.Remove(part)
-		return m.install(dir, part, sourceName(name))
+		return m.install(dir, []source{{part, sourceName(name)}})
 	})
 	return nil
 }
@@ -498,18 +536,23 @@ func (m *Manager) save(src io.Reader, part, readKey string) error {
 	return nil
 }
 
-// install builds a list from the file at srcPath and puts it in place of the old one.
+// install builds a list from the files and puts it in place of the old one.
 // Until the new file is complete, the old list stays.
-func (m *Manager) install(dir, srcPath, source string) (err error) {
-	src, err := os.Open(srcPath)
-	if err != nil {
-		return i18n.E("err.reflist.write", "error", err.Error())
-	}
-	defer src.Close()
+func (m *Manager) install(dir string, files []source) (err error) {
+	srcs := make([]Source, len(files))
 	var size int64
-	if st, err := src.Stat(); err == nil {
-		size = st.Size()
+	for i, f := range files {
+		file, err := os.Open(f.path)
+		if err != nil {
+			return i18n.E("err.reflist.write", "error", err.Error())
+		}
+		defer file.Close()
+		if st, err := file.Stat(); err == nil {
+			size += st.Size()
+		}
+		srcs[i] = Source{Name: f.name, R: file}
 	}
+	m.setPart(0, 0)
 	m.phase(PhaseImport, size)
 	part, final := filepath.Join(dir, PartName), filepath.Join(dir, FileName)
 	defer func() {
@@ -517,7 +560,7 @@ func (m *Manager) install(dir, srcPath, source string) (err error) {
 			removeDB(part)
 		}
 	}()
-	_, err = Build(m.ctx, src, part, Origin{Source: source, TimeMs: time.Now().UnixMilli()}, importPause, m.progress)
+	_, err = Build(m.ctx, srcs, part, time.Now().UnixMilli(), importPause, m.progress)
 	if err != nil {
 		var ie *i18n.Error
 		if errors.As(err, &ie) {

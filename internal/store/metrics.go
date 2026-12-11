@@ -88,7 +88,15 @@ func (w *Writer) compactMetrics(now time.Time) error {
 	if err := deleteMetrics(w.mdb.SQL, resMinute, floorMs(del, resHour)); err != nil {
 		return err
 	}
-	return deleteMetrics(w.mdb.SQL, res5Min, now.Add(-keep5Min).UnixMilli())
+	if err := deleteMetrics(w.mdb.SQL, res5Min, now.Add(-keep5Min).UnixMilli()); err != nil {
+		return err
+	}
+	cut := now.Add(-keepSlots).Unix()
+	if _, err := w.mdb.SQL.Exec(`DELETE FROM slot_hex WHERE ts < ?`, cut); err != nil {
+		return err
+	}
+	_, err := w.mdb.SQL.Exec(`DELETE FROM slots WHERE ts < ?`, cut)
+	return err
 }
 
 // floorMs returns the start of the period of res seconds containing ts (UTC ms).

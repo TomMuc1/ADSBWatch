@@ -28,6 +28,8 @@ type Aircraft struct {
 	RSSI      *float64
 	MLAT      bool // any field derived from MLAT
 	TISB      bool // any field derived from TIS-B
+	MLATPos   bool // the position is derived from MLAT ("lat" in "mlat")
+	TISBPos   bool // the position is derived from TIS-B ("lat" in "tisb")
 
 	// Aircraft database fields, only sent by readsb running with a database.
 	Registration string // "r"
@@ -78,9 +80,22 @@ func str(m map[string]json.RawMessage, k string) string {
 }
 
 func nonEmptyList(m map[string]json.RawMessage, k string) bool {
+	return len(list(m, k)) > 0
+}
+
+func list(m map[string]json.RawMessage, k string) []string {
 	var l []string
 	if raw, ok := m[k]; ok && json.Unmarshal(raw, &l) == nil {
-		return len(l) > 0
+		return l
+	}
+	return nil
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
 	}
 	return false
 }
@@ -128,6 +143,8 @@ func Parse(data []byte) (*Snapshot, error) {
 			RSSI:      num(m, "rssi"),
 			MLAT:      nonEmptyList(m, "mlat"),
 			TISB:      nonEmptyList(m, "tisb"),
+			MLATPos:   contains(list(m, "mlat"), "lat"),
+			TISBPos:   contains(list(m, "tisb"), "lat"),
 
 			Registration: str(m, "r"),
 			TypeCode:     str(m, "t"),

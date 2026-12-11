@@ -458,7 +458,7 @@ func (s *Server) files(path string) dbFiles {
 		List:     listFile{dbFile: statFile(filepath.Join(dir, reflist.FileName))}}
 	if s.RefList != nil {
 		if st := s.RefList.State(); st.Loaded {
-			f.List.Loaded, f.List.TimeMs, f.List.Entries = true, st.Origin.TimeMs, st.Origin.Entries
+			f.List.Loaded, f.List.TimeMs, f.List.Entries = true, st.Origin.TimeMs(), st.Origin.Entries
 		}
 	}
 	return f
