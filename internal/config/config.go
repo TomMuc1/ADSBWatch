@@ -144,73 +144,98 @@ func (c Config) HouseSet() bool {
 
 // Validate returns all problems found, one per entry. The errors are *i18n.Error:
 // Error() is English, i18n.Msg translates them.
-func (c Config) Validate() []error {
+func (c Config) Validate() []error { return c.check(false) }
+
+// problemFunc reports a problem and, when repairing, applies its correction.
+type problemFunc func(fix func(), key string, a ...interface{})
+
+// check holds every rule of the settings together with its correction. With repair the
+// invalid values are replaced (SPEC 4); without it nothing is changed.
+func (c *Config) check(repair bool) []error {
 	var e []error
-	add := func(key string, a ...interface{}) { e = append(e, i18n.E(key, a...)) }
+	add := problemFunc(func(fix func(), key string, a ...interface{}) {
+		e = append(e, i18n.E(key, a...))
+		if repair {
+			fix()
+		}
+	})
+	def := Default()
+	noHouse := func() { c.House.Lat, c.House.Lon = nil, nil }
 	if !i18n.Valid(c.Language) {
-		add("err.cfg.language")
+		add(func() { c.Language = def.Language }, "err.cfg.language")
 	}
 	if !units.Valid(c.Units) {
-		add("err.cfg.units")
+		add(func() { c.Units = def.Units }, "err.cfg.units")
 	}
 	if c.Timezone != "" && !validZone(c.Timezone) {
-		add("err.timezone")
+		add(func() { c.Timezone = def.Timezone }, "err.timezone")
 	}
 	if u, err := url.Parse(c.Receiver.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		add("err.cfg.receiver_url")
+		add(func() { c.Receiver.URL = def.Receiver.URL }, "err.cfg.receiver_url")
 	}
 	if c.Receiver.IntervalSec < 0.2 || c.Receiver.IntervalSec > 60 {
-		add("err.cfg.interval")
+		add(func() { c.Receiver.IntervalSec = def.Receiver.IntervalSec }, "err.cfg.interval")
 	}
 	if c.Receiver.OfflineMinutes < 1 || c.Receiver.OfflineMinutes > 1440 {
-		add("err.cfg.offline")
+		add(func() { c.Receiver.OfflineMinutes = def.Receiver.OfflineMinutes }, "err.cfg.offline")
 	}
 	if (c.House.Lat == nil) != (c.House.Lon == nil) {
-		add("err.cfg.house_both")
+		add(noHouse, "err.cfg.house_both")
 	}
 	if c.House.Lat != nil && (*c.House.Lat < -90 || *c.House.Lat > 90) {
-		add("err.cfg.house_lat")
+		add(noHouse, "err.cfg.house_lat")
 	}
 	if c.House.ElevationM != nil && (*c.House.ElevationM < -500 || *c.House.ElevationM > 9000) {
-		add("err.cfg.house_elevation")
+		add(func() { c.House.ElevationM = nil }, "err.cfg.house_elevation")
 	}
 	if c.House.Lon != nil && (*c.House.Lon < -180 || *c.House.Lon > 180) {
-		add("err.cfg.house_lon")
+		add(noHouse, "err.cfg.house_lon")
 	}
 	if c.Zone.RadiusKm < 0 || c.Zone.RadiusKm > MaxRadiusKm {
-		add("err.cfg.zone_radius")
+		add(func() { c.Zone.RadiusKm = def.Zone.RadiusKm }, "err.cfg.zone_radius")
 	}
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {
-		add("err.cfg.zone_height")
+		add(func() { c.Zone.HeightFromM, c.Zone.HeightToM = def.Zone.HeightFromM, def.Zone.HeightToM }, "err.cfg.zone_height")
 	}
 	if c.Web.Port < 1024 || c.Web.Port > 65535 {
-		add("err.cfg.web_port")
+		add(func() { c.Web.Port = def.Web.Port }, "err.cfg.web_port")
 	}
 	if p := c.Database.Path; p != "" {
+		noPath := func() { c.Database.Path = def.Database.Path }
 		switch {
 		case !filepath.IsAbs(p):
-			add("err.cfg.db_abs")
+			add(noPath, "err.cfg.db_abs")
 		case len(p) > 1024 || strings.ContainsAny(p, "\x00\r\n"):
-			add("err.cfg.db_invalid")
+			add(noPath, "err.cfg.db_invalid")
 		case strings.HasSuffix(p, "/"):
-			add("err.cfg.db_dir")
+			add(noPath, "err.cfg.db_dir")
 		}
+	}
+	good := []string{}
+	for _, a := range c.Reflist.URLs {
+		if u, err := url.Parse(a); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(a) <= 2048 {
+			good = append(good, a)
+		}
+	}
+	badURL := len(good) < len(c.Reflist.URLs)
+	keepURLs := func() {
+		if len(good) > MaxReflistURLs {
+			good = good[:MaxReflistURLs]
+		}
+		c.Reflist.URLs = good
 	}
 	if len(c.Reflist.URLs) > MaxReflistURLs {
-		add("err.cfg.reflist_urls", "max", MaxReflistURLs)
+		add(keepURLs, "err.cfg.reflist_urls", "max", MaxReflistURLs)
 	}
-	for _, a := range c.Reflist.URLs {
-		if u, err := url.Parse(a); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(a) > 2048 {
-			add("err.reflist.url")
-			break
-		}
+	if badURL {
+		add(keepURLs, "err.reflist.url")
 	}
 	if c.Database.RetentionMonths < 0 || c.Database.RetentionMonths > 600 {
-		add("err.cfg.retention")
+		add(func() { c.Database.RetentionMonths = def.Database.RetentionMonths }, "err.cfg.retention")
 	}
-	c.Alarm.validate(add)
-	c.Mail.validate(add)
-	c.Display.validate(add)
+	c.Alarm.check(add)
+	c.Mail.check(add)
+	c.Display.check(add)
 	return e
 }
 
@@ -243,10 +268,14 @@ type Store struct {
 	// Settings lock (lock.go), stored the same way.
 	lockHash, lockSecret string
 	subs                 []func(old, new Config)
+	// What Open had to replace; empty after the next successful Update.
+	problems []error
 }
 
 // Open loads dir/config.json. A missing file yields the defaults and is created.
-// Missing fields in an existing file keep their default values. An old
+// Missing fields in an existing file keep their default values. Invalid values are
+// replaced in memory only and reported by Problems; the file stays as it is. Only a
+// file that is not JSON fails. An old
 // secrets.json next to it is merged in and deleted (see migrateSecrets).
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -263,7 +292,8 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	default:
 		fd := fileData{Config: s.cur}
-		if err := json.Unmarshal(b, &fd); err != nil {
+		problems, err := decodeLenient(b, &fd)
+		if err != nil {
 			return nil, fmt.Errorf("%s is not a valid JSON file: %v", s.path, err)
 		}
 		s.cur, s.pw = fd.Config, fd.MailPassword
@@ -275,8 +305,17 @@ func Open(dir string) (*Store, error) {
 		if !hasField(b, "timezone") {
 			s.cur.Timezone = legacyZone
 		}
-		if p := s.cur.Validate(); len(p) > 0 {
-			return nil, &ValidationError{p}
+		oldLinks := fd.LinksVersion < linksVersion
+		if oldLinks {
+			s.cur.Display.Links = DefaultDisplay().Links
+		}
+		s.problems = append(problems, s.cur.check(true)...)
+		// Written at once, so that it happens only once. Not with problems: the file
+		// stays untouched until the settings are saved.
+		if oldLinks && len(s.problems) == 0 {
+			if err := s.write(s.cur); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := s.migrateSecrets(); err != nil {
@@ -307,6 +346,13 @@ func (s *Store) Get() Config {
 	return clone(s.cur)
 }
 
+// Problems returns what Open found wrong in config.json and replaced.
+func (s *Store) Problems() []error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]error(nil), s.problems...)
+}
+
 // Subscribe registers a callback invoked after each successful Update.
 func (s *Store) Subscribe(f func(old, new Config)) {
 	s.mu.Lock()
@@ -326,6 +372,7 @@ func (s *Store) Update(c Config) error {
 		return err
 	}
 	s.cur = clone(c)
+	s.problems = nil
 	subs := append([]func(old, new Config){}, s.subs...)
 	s.mu.Unlock()
 	for _, f := range subs {

@@ -48,7 +48,8 @@ type Image struct {
 }
 
 // Message is one mail. Without HTML it is sent as text/plain; with HTML as
-// multipart/alternative (Text, then multipart/related with HTML and Images).
+// multipart/alternative: Text, then HTML, the latter in a multipart/related with the
+// Images if there are any.
 type Message struct {
 	Subject string
 	Text    string
@@ -181,6 +182,11 @@ func buildMessage(from *mail.Address, to []string, m Message, now time.Time) []b
 	b.WriteString("Content-Type: multipart/alternative;\r\n boundary=\"" + alt.Boundary() + "\"\r\n\r\n")
 	writePart(alt, "text/plain; charset=\"utf-8\"", nil, []byte(crlf(m.Text)))
 
+	if len(m.Images) == 0 {
+		writePart(alt, "text/html; charset=\"utf-8\"", nil, []byte(crlf(m.HTML)))
+		alt.Close()
+		return []byte(b.String())
+	}
 	var rel strings.Builder
 	relW := multipart.NewWriter(&rel)
 	writePart(relW, "text/html; charset=\"utf-8\"", nil, []byte(crlf(m.HTML)))

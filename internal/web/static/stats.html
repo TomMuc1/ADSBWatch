@@ -10,6 +10,7 @@
 <title data-i18n="title.stats">ADSBWatch – Statistics</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="cells.js"></script>
 <script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
@@ -61,15 +62,14 @@
   .pb th.num, .pb td.num { text-align:right; }
   /* long names end with "…"; the full text is the tooltip */
   .cut { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  td .cut { max-width:200px; }
   .track { display:block; height:4px; border-radius:2px; background:color-mix(in srgb, var(--line) 60%, transparent); }
   .track i { display:block; height:100%; border-radius:2px; background:var(--c1); opacity:.7; }
   .ranks .row { display:grid; grid-template-columns:minmax(0, 4fr) minmax(40px, 5fr) 52px 52px; align-items:center; gap:0 10px; min-height:25px; }
   .ranks .row .num, .ranks .row .share { text-align:right; }
   .share { color:var(--mut); }
-  #regulars table { min-width:700px; table-layout:fixed; }
+  #regulars table { min-width:700px; }
   #regulars td { border-bottom:0; padding:3px 6px; }
-  #regulars td .cut { max-width:none; }
+  #regulars td.graph { width:22%; min-width:80px; }
   @media (max-width:700px) { .records { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
   @media (max-width:480px) { .ranks .row { grid-template-columns:minmax(0, 1fr) 48px 36px 48px; gap:0 8px; } }
   #err { color:var(--bad); }
@@ -315,8 +315,11 @@ function bar(n, max, parent) {
   node("i", null, null, node("span", "track", null, parent)).style.width = (n * 100 / max) + "%";
 }
 function detailLink(id, text, parent) {
-  node("a", null, text, parent).href = "detail.html?id=" + id;
+  var a = node("a", null, text, parent);
+  a.href = "detail.html?id=" + id;
+  return a;
 }
+function cell(tr, field, content, cls) { tr.appendChild(Cells.td(field, content, cls)); }
 // The best name of an aircraft: the hex only if nothing else is known.
 function aircraftName(p) { return p.registration || p.callsign || p.hex.toUpperCase(); }
 
@@ -378,20 +381,16 @@ function notable() {
   var body = node("tbody", null, null, table);
   passes.forEach(function(p) {
     var tr = node("tr", null, null, body);
-    node("td", null, dayTime(p.first_ts), tr);
     var ids = { call:p.callsign, reg:p.registration, hex:p.hex };
-    node("td", null, null, tr).append(!p.callsign && !p.registration ? ExtLink.hex(ids) : ExtLink.call(ids));
-    node("td", null, null, tr).append(ExtLink.reg(ids));
-    cut(p.type_desc || p.type_code, node("td", null, null, tr));
-    cut(p.operator, node("td", null, null, tr));
-    if (missions) {
-      var cell = node("td", null, null, tr), badge = einsatzNode(p.einsatz, p.einsatz_grund);
-      if (badge) cell.appendChild(badge);
-      else cell.textContent = "–";
-    }
-    node("td", "num", U.num("alt", p.min_height_m), tr);
-    node("td", "num", U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), tr);
-    detailLink(p.id, t("common.details"), node("td", null, null, tr));
+    cell(tr, "time", dayTime(p.first_ts));
+    cell(tr, "flight", !p.callsign && !p.registration ? ExtLink.hex(ids) : ExtLink.call(ids));
+    cell(tr, "reg", ExtLink.reg(ids));
+    cell(tr, "typefull", p.type_desc || p.type_code || "–");
+    cell(tr, "operator", p.operator || "–");
+    if (missions) cell(tr, "einsatz", einsatzNode(p.einsatz, p.einsatz_grund) || "–");
+    cell(tr, "min_height", U.num("alt", p.min_height_m), "num");
+    cell(tr, "min_dist", U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), "num");
+    cell(tr, "details", detailLink(p.id, t("common.details")));
   });
 }
 
@@ -415,21 +414,18 @@ function regulars() {
     node("p", "mut", t("chart.no_data"), root);
     return;
   }
-  var table = node("table", null, null, root), columns = node("colgroup", null, null, table);
-  ["11%", "17%", "19%", "21%", "18%", "6%", "8%"].forEach(function(w) { node("col", null, null, columns).style.width = w; });
-  var body = node("tbody", null, null, table);
+  var table = node("table", null, null, root), body = node("tbody", null, null, table);
   entries.forEach(function(r) {
     var tr = node("tr", null, null, body);
-    var name = cut(r.registration || r.hex.toUpperCase(), node("td", null, null, tr));
-    name.textContent = "";
     var ids = { reg:r.registration, hex:r.hex };
-    name.append(r.registration ? ExtLink.reg(ids) : ExtLink.hex(ids));
-    cut(r.type, node("td", null, null, tr));
-    cut(r.operator, node("td", null, null, tr));
-    cut(t("stats.last_seen", { time: dayTime(r.last_ts) }), node("td", "mut", null, tr));
-    bar(r.count, entries[0].count, node("td", null, null, tr));
-    node("td", "num", I18N.num(r.count), tr);
-    node("td", "num share", percent(r.count), tr);
+    cell(tr, "reg", r.registration ? ExtLink.reg(ids) : ExtLink.hex(ids));
+    cell(tr, "typefull", r.type || "–");
+    cell(tr, "operator", r.operator || "–");
+    cell(tr, "last_seen", t("stats.last_seen", { time: dayTime(r.last_ts) }), "mut");
+    var graph = tr.appendChild(Cells.free(null, "graph"));
+    bar(r.count, entries[0].count, graph);
+    cell(tr, "count", I18N.num(r.count), "num");
+    cell(tr, "share", percent(r.count), "num share");
   });
 }
 

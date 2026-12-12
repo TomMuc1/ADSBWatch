@@ -33,6 +33,27 @@ func (s *Server) configResp(c config.Config) configResponse {
 	return configResponse{Config: c, HouseSet: c.HouseSet(), MailPasswordSet: s.Config.MailPasswordSet()}
 }
 
+// configProblems serves GET /api/config/problems: what was wrong in config.json at the
+// start and is replaced until the settings are saved (SPEC 4). While the settings are
+// locked only the number: the messages may name mail addresses.
+func (s *Server) configProblems(w http.ResponseWriter, r *http.Request) {
+	if s.Config == nil {
+		s.httpError(w, r, http.StatusNotFound, "err.web.no_settings")
+		return
+	}
+	problems := s.Config.Problems()
+	resp := struct {
+		Count    int      `json:"count"`
+		Problems []string `json:"problems"`
+	}{len(problems), []string{}}
+	if !s.locked(r) {
+		for _, p := range problems {
+			resp.Problems = append(resp.Problems, s.msg(r, p))
+		}
+	}
+	writeJSON(w, resp)
+}
+
 // configAPI serves GET/PUT /api/config.
 func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 	if s.Config == nil {

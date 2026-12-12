@@ -78,75 +78,98 @@ var categoryRe = regexp.MustCompile(`^[A-D][0-7]$`)
 // NormalizeHex lower-cases and trims a hex code.
 func NormalizeHex(h string) string { return strings.ToLower(strings.TrimSpace(h)) }
 
-func (a Alarm) validate(add func(string, ...interface{})) {
+// check tests the enabled rules; a rule that is switched off may hold anything until it
+// is switched on. The correction of an invalid rule is to switch it off.
+func (a *Alarm) check(add problemFunc) {
 	seen := map[string]bool{}
 	for i, r := range a.Rules {
+		if !r.Enabled {
+			continue
+		}
+		i := i
+		off := func() { a.Rules[i].Enabled = false }
 		n := i18n.E("err.rule.number", "n", i+1)
 		if strings.TrimSpace(r.Name) == "" {
-			add("err.rule.name_missing", "rule", n)
+			add(off, "err.rule.name_missing", "rule", n)
 		} else {
 			n = i18n.E("err.rule.named", "name", r.Name)
 			if seen[strings.ToLower(r.Name)] {
-				add("err.rule.name_twice", "rule", n)
+				add(off, "err.rule.name_twice", "rule", n)
 			}
 			seen[strings.ToLower(r.Name)] = true
 		}
 		if r.RadiusKm < 0 || r.RadiusKm > MaxRadiusKm {
-			add("err.rule.radius", "rule", n)
+			add(off, "err.rule.radius", "rule", n)
 		}
 		if r.HeightFromM >= r.HeightToM {
-			add("err.rule.height", "rule", n)
+			add(off, "err.rule.height", "rule", n)
 		}
 		if r.Category != "" && !categoryRe.MatchString(strings.ToUpper(r.Category)) {
-			add("err.rule.category", "rule", n)
+			add(off, "err.rule.category", "rule", n)
 		}
 		for _, h := range r.Hex {
 			if !hexRe.MatchString(NormalizeHex(h)) {
-				add("err.rule.hex", "rule", n, "hex", h)
+				add(off, "err.rule.hex", "rule", n, "hex", h)
 			}
 		}
 		switch r.Einsatz {
 		case "", EinsatzMil, EinsatzGov, EinsatzAny:
 		default:
-			add("err.rule.einsatz", "rule", n)
+			add(off, "err.rule.einsatz", "rule", n)
 		}
 		if len(r.Callsign) > 8 {
-			add("err.rule.callsign", "rule", n)
+			add(off, "err.rule.callsign", "rule", n)
 		}
 		if r.LockoutMin < 0 || r.LockoutMin > 1440 {
-			add("err.rule.lockout", "rule", n)
+			add(off, "err.rule.lockout", "rule", n)
 		}
 	}
 }
 
-func (m Mail) validate(add func(string, ...interface{})) {
+// check reports invalid mail settings. If it is unclear where or how to send, mails are
+// switched off, so that the password never goes to a wrong server.
+func (m *Mail) check(add problemFunc) {
+	def := Default().Mail
+	send := func(fix func()) func() {
+		return func() {
+			fix()
+			m.Send = false
+		}
+	}
 	switch m.Preset {
 	case "web.de", "gmx", "custom":
 	default:
-		add("err.mail.preset")
+		add(send(func() { m.Preset = def.Preset }), "err.mail.preset")
 	}
 	if strings.TrimSpace(m.Server) == "" || strings.ContainsAny(m.Server, " /:") {
-		add("err.mail.server")
+		add(send(func() { m.Server = def.Server }), "err.mail.server")
 	}
 	if m.Port < 1 || m.Port > 65535 {
-		add("err.mail.port")
+		add(send(func() { m.Port = def.Port }), "err.mail.port")
 	}
 	switch m.Security {
 	case "none", "starttls", "tls":
 	default:
-		add("err.mail.security")
+		add(send(func() { m.Security = def.Security }), "err.mail.security")
 	}
 	if m.From != "" {
 		if _, err := mail.ParseAddress(m.From); err != nil {
-			add("err.mail.from")
+			add(send(func() { m.From = def.From }), "err.mail.from")
 		}
 	}
+	good := []string{}
+	var bad []string
 	for _, r := range m.Recipients {
 		if a, err := mail.ParseAddress(r); err != nil || a.Address != strings.TrimSpace(r) {
-			add("err.mail.recipient", "address", r)
+			bad = append(bad, r)
+		} else {
+			good = append(good, r)
 		}
 	}
+	for _, r := range bad {
+		add(func() { m.Recipients = good }, "err.mail.recipient", "address", r)
+	}
 	if m.MaxPerHour < 1 || m.MaxPerHour > 1000 {
-		add("err.mail.max_per_hour")
+		add(func() { m.MaxPerHour = def.MaxPerHour }, "err.mail.max_per_hour")
 	}
 }

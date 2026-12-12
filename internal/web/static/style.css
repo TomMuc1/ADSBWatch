@@ -117,6 +117,11 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .chart-legend i.dash { height:0; border-radius:0; border-top:2px dashed var(--mut); }
 .chart-live { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 
+/* the whole value of a shortened table cell on touch devices (cells.js) */
+/* the pointer makes iOS send clicks for these cells at all */
+@media (pointer:coarse) { td[data-full] { cursor:pointer; } }
+.cellbubble { position:fixed; z-index:3000; max-width:min(320px, calc(100vw - 16px)); padding:6px 10px; background:var(--hd); color:var(--fg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); font-size:13px; overflow-wrap:anywhere; white-space:pre-line; }
+
 /* reminder to download a backup (backuphint.js) */
 .panel.bkhint { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 12px; border-color:var(--bad); flex:none; font-size:12px; }
 .bkhint .txt { flex:1 1 220px; min-width:0; }

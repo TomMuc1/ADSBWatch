@@ -3,11 +3,14 @@ package alarm
 
 import (
 	"fmt"
+	"html/template"
 	"math"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/units"
@@ -95,11 +98,63 @@ func Subject(lang, system string, i Info) string {
 	return i18n.T(lang, "mail.subject", "name", i.Name(), "alt", h, "dist", d)
 }
 
-// Body returns the plain-text mail body. The aviation units (ft, FL, kt) follow in
-// brackets unless they already are the units of the system.
-func Body(lang, system string, i Info) string {
-	var rows [][2]string
-	line := func(k, v string) { rows = append(rows, [2]string{k + ":", v}) }
+// mailRow is one line of the alarm mail; Href is empty without a link.
+type mailRow struct{ Label, Value, Href string }
+
+// What a placeholder of a link template may be filled with, as in the web interface
+// (static/extlinks.js). A hex code with a leading "~" is not an ICAO address.
+var (
+	linkCallRe = regexp.MustCompile(`^[A-Z0-9]{1,8}$`)
+	linkRegRe  = regexp.MustCompile(`^[A-Za-z0-9-]{1,10}$`)
+	linkHexRe  = regexp.MustCompile(`^[0-9a-fA-F]{6}$`)
+	linkPartRe = regexp.MustCompile(`\{(call|reg|hex|HEX)\}`)
+)
+
+// linkAddress fills a link template (display.links); "" if it is empty, lacks a value or
+// is not http(s).
+func linkAddress(tpl string, i Info) string {
+	valid := func(re *regexp.Regexp, v string) string {
+		if re.MatchString(v) {
+			return v
+		}
+		return ""
+	}
+	hex := valid(linkHexRe, i.Hex)
+	values := map[string]string{
+		"{call}": valid(linkCallRe, strings.ToUpper(strings.TrimSpace(i.Callsign))),
+		"{reg}":  valid(linkRegRe, i.Reg),
+		"{hex}":  strings.ToLower(hex),
+		"{HEX}":  strings.ToUpper(hex),
+	}
+	missing := false
+	out := linkPartRe.ReplaceAllStringFunc(tpl, func(m string) string {
+		if values[m] == "" {
+			missing = true
+		}
+		return url.QueryEscape(values[m])
+	})
+	if out == "" || missing {
+		return ""
+	}
+	if u, err := url.Parse(out); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return out
+}
+
+// mailRows is the content of the alarm mail, the same for text and HTML. The aviation
+// units (ft, FL, kt) follow in brackets unless they already are the units of the system.
+func mailRows(lang, system string, i Info, links config.Links) []mailRow {
+	var rows []mailRow
+	line := func(k, v string) { rows = append(rows, mailRow{Label: k, Value: v}) }
+	// A value that is not known is never a link.
+	linked := func(k, v, tpl string) {
+		if v == "" {
+			line(k, i18n.T(lang, "mail.unknown"))
+			return
+		}
+		rows = append(rows, mailRow{Label: k, Value: v, Href: linkAddress(tpl, i)})
+	}
 	orUnknown := func(s string) string {
 		if s == "" {
 			return i18n.T(lang, "mail.unknown")
@@ -108,8 +163,8 @@ func Body(lang, system string, i Info) string {
 	}
 	line(i18n.T(lang, "mail.rule"), i.RuleName)
 	line(i18n.T(lang, "mail.time"), stamp(lang, i.Time)+" "+i.Time.Format("MST"))
-	line(i18n.T(lang, "mail.callsign"), orUnknown(i.Callsign))
-	line(i18n.T(lang, "mail.registration"), orUnknown(i.Reg))
+	linked(i18n.T(lang, "mail.callsign"), i.Callsign, links.Call)
+	linked(i18n.T(lang, "mail.registration"), i.Reg, links.Reg)
 	if i.Type != "" {
 		line(i18n.T(lang, "mail.type"), i.Type)
 	}
@@ -119,7 +174,7 @@ func Body(lang, system string, i Info) string {
 	if k := missionKeys[i.Einsatz]; k != "" {
 		line(i18n.T(lang, "mail.mission"), i18n.T(lang, k))
 	}
-	line(i18n.T(lang, "mail.hex"), strings.ToUpper(i.Hex))
+	linked(i18n.T(lang, "mail.hex"), strings.ToUpper(i.Hex), links.Hex)
 	alt := ""
 	if i.HeightM != nil {
 		ft := *i.HeightM / 0.3048
@@ -163,21 +218,62 @@ func Body(lang, system string, i Info) string {
 	}
 	line(i18n.T(lang, "mail.squawk"), orUnknown(i.Squawk))
 
-	// The label column is as wide as the longest label of this mail plus two.
-	width := 0
-	for _, r := range rows {
-		if n := utf8.RuneCountInString(r[0]); n > width {
-			width = n
+	return rows
+}
+
+// detailURL is the address of the details page on this device; "" without one.
+func detailURL(i Info) string {
+	if i.BaseURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s/detail.html?hex=%s&ts=%d", strings.TrimRight(i.BaseURL, "/"), strings.ToLower(i.Hex), i.Time.UnixMilli())
+}
+
+// Body returns the plain-text mail body.
+func Body(lang, system string, i Info) string {
+	var b strings.Builder
+	for _, r := range mailRows(lang, system, i, config.Links{}) {
+		b.WriteString(r.Label + ": " + r.Value + "\n")
+	}
+	b.WriteString("\n")
+	if u := detailURL(i); u != "" {
+		b.WriteString(i18n.T(lang, "mail.detail_link", "url", u) + "\n")
+	}
+	return b.String()
+}
+
+// The HTML version looks like the text mail: no colours, frames or pictures, only an
+// invisible table that puts the values below each other.
+var alarmHTML = template.Must(template.New("alarm").Parse(`<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font-family:sans-serif">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+{{range .Rows}}<tr><td style="padding:0 16px 0 0;vertical-align:top;white-space:nowrap">{{.Label}}:</td><td style="vertical-align:top">{{if .Href}}<a href="{{.Href}}">{{.Value}}</a>{{else}}{{.Value}}{{end}}</td></tr>
+{{end}}</table>
+{{if .Detail}}<p>{{.Before}}<a href="{{.Detail}}">{{.Detail}}</a>{{.After}}</p>
+{{end}}</body>
+</html>
+`))
+
+// HTML returns the HTML mail body: the same lines as Body, with the external links of
+// the settings behind callsign, registration and hex code.
+func HTML(lang, system string, i Info, links config.Links) string {
+	data := struct {
+		Lang                  string
+		Rows                  []mailRow
+		Detail, Before, After string
+	}{Lang: lang, Rows: mailRows(lang, system, i, links), Detail: detailURL(i)}
+	if data.Detail != "" { // the text around the address, split at a mark
+		parts := strings.SplitN(i18n.T(lang, "mail.detail_link", "url", "\x00"), "\x00", 2)
+		data.Before = parts[0]
+		if len(parts) == 2 {
+			data.After = parts[1]
 		}
 	}
 	var b strings.Builder
-	for _, r := range rows {
-		fmt.Fprintf(&b, "%-*s %s\n", width+2, r[0], r[1])
-	}
-	b.WriteString("\n")
-	if i.BaseURL != "" {
-		url := fmt.Sprintf("%s/detail.html?hex=%s&ts=%d", strings.TrimRight(i.BaseURL, "/"), strings.ToLower(i.Hex), i.Time.UnixMilli())
-		b.WriteString(i18n.T(lang, "mail.detail_link", "url", url) + "\n")
+	if err := alarmHTML.Execute(&b, data); err != nil {
+		return "" // the mail then goes out as text only
 	}
 	return b.String()
 }

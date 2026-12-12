@@ -353,6 +353,33 @@ func TestHTMLMessageStructure(t *testing.T) {
 	}
 }
 
+// Without pictures the HTML part sits directly in multipart/alternative.
+func TestHTMLWithoutImages(t *testing.T) {
+	from, _ := mail.ParseAddress("a@example.com")
+	msg := buildMessage(from, []string{"c@example.com"}, Message{Subject: "s", Text: "t", HTML: "<p>h</p>"}, time.Now())
+	m, err := mail.ReadMessage(strings.NewReader(string(msg)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, params, _ := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if mt != "multipart/alternative" || strings.Contains(string(msg), "multipart/related") {
+		t.Fatalf("top: %q", mt)
+	}
+	alt := multipart.NewReader(m.Body, params["boundary"])
+	for _, want := range []string{"text/plain", "text/html"} {
+		p, err := alt.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ct, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type")); ct != want {
+			t.Errorf("part %q, want %q", ct, want)
+		}
+	}
+	if _, err := alt.NextPart(); err != io.EOF {
+		t.Errorf("extra part: %v", err)
+	}
+}
+
 func TestRandomBoundaries(t *testing.T) {
 	from, _ := mail.ParseAddress("a@b.de")
 	m := Message{Subject: "s", Text: "t", HTML: "<p>t</p>"}

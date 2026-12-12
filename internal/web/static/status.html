@@ -10,6 +10,7 @@
 <title data-i18n="title.status">ADSBWatch – Status</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="cells.js"></script>
 <script src="backuphint.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
@@ -102,8 +103,8 @@ function decoder(source) { return source === "readsb" ? "readsb/tar1090" : sourc
 function rows(table, list) {
   table.textContent = "";
   list.forEach(function(r) {
-    var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
-    a.textContent = r[0]; b.textContent = r[1]; if (r[2]) b.className = r[2]; tr.appendChild(a); tr.appendChild(b); table.appendChild(tr);
+    var tr = document.createElement("tr");
+    tr.appendChild(Cells.free(r[0])); tr.appendChild(Cells.free(r[1], r[2])); table.appendChild(tr);
   });
 }
 // A cell has one line for the file (name and size, "–" if it does not exist) and one for its contents.
@@ -199,7 +200,7 @@ function showEvents() {
   var box = $("evbox"), top = box.scrollTop, tb = document.querySelector("#ev tbody"); tb.textContent = "";
   list.forEach(function(e) {
     var tr = document.createElement("tr"), c = [I18N.dateTime(e.ts), e.level === "error" ? t("status.level.error") : e.level === "warn" ? t("status.level.warn") : t("status.level.info"), e.message];
-    c.forEach(function(text, i) { var td = document.createElement("td"); td.textContent = text; if (i === 1 && e.level !== "info") td.className = e.level === "error" ? "bad" : "warn"; tr.appendChild(td); });
+    c.forEach(function(text, i) { tr.appendChild(Cells.td(["time", "level", "event"][i], text, i === 1 && e.level !== "info" ? (e.level === "error" ? "bad" : "warn") : "")); });
     tb.appendChild(tr);
   });
   box.hidden = !list.length; box.scrollTop = top;

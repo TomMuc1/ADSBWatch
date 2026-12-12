@@ -168,8 +168,8 @@
       list.forEach(function(x) {
         if (x[1] == null || x[1] === "") return;
         var tr = make("tr", "", table);
-        make("td", "", tr, x[0]);
-        var td = make("td", "", tr);
+        tr.appendChild(Cells.free(x[0]));
+        var td = tr.appendChild(Cells.free());
         if (typeof x[1] === "function") x[1](td); else td.textContent = x[1];
       });
       return table.rows.length;

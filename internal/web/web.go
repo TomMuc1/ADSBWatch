@@ -131,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/aircraft/", s.aircraftTrail)
 	mux.HandleFunc("/api/stream", s.stream)
 	mux.HandleFunc("/api/config", s.guard(s.configAPI))
+	mux.HandleFunc("/api/config/problems", s.configProblems)
 	mux.HandleFunc("/api/auth", s.authState)
 	mux.HandleFunc("/api/auth/unlock", s.authUnlock)
 	mux.HandleFunc("/api/auth/lock", s.authLock)

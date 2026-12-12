@@ -1,5 +1,6 @@
-/* Reminder to download a backup (SPEC 9), on all pages except the manual. Asked once when
-   the page is loaded; load after i18n.js. */
+/* The hints above all pages except the manual: a reminder to download a backup (SPEC 9) and,
+   above it, invalid settings replaced at the start (SPEC 4). Asked when the page is loaded;
+   load after i18n.js. */
 (function() {
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -16,6 +17,12 @@
     if (main && !document.getElementById("main")) { main.prepend(box); return; }
     box.classList.add("alone"); // detail page: its main element is a two-column layout
     if (head) head.after(box);
+  }
+  // The answers arrive in any order; the settings hint stays the upper one.
+  function add(box) {
+    place(box);
+    var bad = document.querySelector(".setproblems"), backup = document.querySelector(".bkhint:not(.setproblems)");
+    if (bad && backup) backup.before(bad);
   }
   // backupDownload starts a download of the backup under a new token and returns the token.
   // The browser does not tell the page when the server is done preparing or has failed, so the
@@ -46,8 +53,33 @@
       el("div", "mut", t("hint.backup.why")));
     btns.append(get, no);
     box.append(text, btns);
-    place(box);
+    add(box);
   }
+  function showProblems(r) {
+    var box = el("div", "panel bkhint setproblems"), text = el("div", "txt"), btns = el("div", "btns");
+    text.append(el("b", "bad", t("hint.settings.title")));
+    r.problems.forEach(function(p) { text.append(el("div", "mut", p)); });
+    var a = el("a", "", t("nav.settings"));
+    a.href = "settings.html";
+    btns.append(a);
+    box.append(text, btns);
+    add(box);
+  }
+  // refreshSettingsHint asks again, on load and after the settings were saved. The settings
+  // page learns the number by the event "settingsproblems".
+  window.refreshSettingsHint = function() {
+    return I18N.ready.then(function() {
+      return fetch("/api/config/problems").then(function(r) { return r.ok ? r.json() : null; });
+    }).then(function(r) {
+      if (!r) return;
+      var old = document.querySelector(".setproblems");
+      if (old) old.remove();
+      window.settingsProblemCount = r.count;
+      if (r.count) showProblems(r);
+      document.dispatchEvent(new CustomEvent("settingsproblems"));
+    }).catch(function(e) { console.error(e); });
+  };
+  window.refreshSettingsHint();
   I18N.ready.then(function() {
     return fetch("/api/backup/reminder").then(function(r) { return r.ok ? r.json() : null; });
   }).then(function(r) { if (r && r.due) show(r); }).catch(function(e) { console.error(e); });

@@ -230,6 +230,8 @@ lose up to one hour of data. A large station writes more often: as soon as 100,0
 <div class="chapter"><span class="n">3</span><h2 id="pages">The pages</h2></div>
 <p>The links at the top lead to all pages, <b>ADSBWatch</b> leads back to the Live page; ☀/☾ switches between a light and a dark interface. All pictures show
 simulated data.</p>
+<p>In tables, long texts are shortened and end with “…”. Move the mouse over such a cell to read the whole text; on a
+phone or tablet, tap it.</p>
 
 <h3 id="pages-live">Live</h3>
 <figure class="shot">
@@ -253,12 +255,14 @@ all; what they show is set under <a href="#settings-display">Display</a>), dista
 radius and the altitude range, for an alert rule also its name. Circles of the same size have their labels stacked.</span></li>
 <li><span class="num">4</span><span>The selected aircraft with its track since first reception (up to 4 hours), coloured
 by altitude.</span></li>
-<li><span class="num">5</span><span>Its details. Click an aircraft on the map or in the list to select it.</span></li>
+<li><span class="num">5</span><span>Its details. Click an aircraft on the map or in the list to select it. Close them with ✕
+or with a click on the free map.</span></li>
 <li><span class="num">6</span><span>Colour = altitude as sent by the transponder; grey = on the ground, unknown altitude
 or position older than 15 s; red = emergency. Click to fold.</span></li>
 <li><span class="num">7</span><span>Status: aircraft and messages per second, then receiver and database, each with a
 dot: green = OK, red = problem; the database has a grey dot if there is none.</span></li>
-<li><span class="num">8</span><span>The aircraft list (below the map on narrow screens). Click a header to sort;
+<li><span class="num">8</span><span>The aircraft list (below the map on narrow screens). Click a header to sort (the list
+jumps to its top, empty values are always at the end);
 <b>Reg.</b> and <b>Alt.</b> stand for registration and altitude (the full name appears when you move the mouse over
 them). <b>Columns</b> chooses and orders them (the optional <b>Operator</b> column shows the operator from the aircraft data or the
 <a href="#settings-aircraft-list">aircraft list</a>; the information window shows it too), <b>Filter</b> limits to the storage zone or one alert rule, radius and
@@ -266,7 +270,7 @@ altitude, <b>?</b> explains the colours. Orange background = inside an alert zon
 scrolls just far enough to show it (only where the list has its own scroll area next to the map, not when it sits below
 the map). Here and on the other pages a click
 on a registration, a callsign or a hex code shown instead of both opens a website in a new tab (by default
-planespotters.net, FlightAware and ADS-B Exchange; see <a href="#settings-display">Display</a>); nothing is sent there
+Flightradar24, FlightAware and ADS-B Exchange; see <a href="#settings-display">Display</a>); nothing is sent there
 before the click.</span></li>
 <li><span class="num">9</span><span>Shows or hides the list; drag the divider to change its width. These choices are
 remembered in each browser.</span></li>
@@ -410,6 +414,10 @@ than Linux the whole card is hidden.</p>
 <p>The fields are described in the order of the Settings page. <b>Save</b> at the bottom stores them; it is pale until
 you change something, and <b>Reset</b> loads the stored values again. If a value is not allowed, nothing is saved and
 the page says what to correct.</p>
+<p>If the stored settings contain a value that is not allowed (for example after editing <code>config.json</code> by
+hand), ADSBWatch still starts and uses a safe value instead: usually the default; an invalid alert rule is switched off,
+and an invalid mail server also switches <b>Send mails</b> off. A box at the top of the pages lists what was replaced.
+Check the values here and <b>Save</b>; until then the file stays as it is.</p>
 <p>Numbers may use a decimal point or comma. Defaults and limits are given in metric units; the fields use the units
 you choose. Buttons are shown <span class="btn">like this</span>; a few act at once.</p>
 </div>
@@ -496,12 +504,14 @@ minute and is reachable again. <span class="def">Default: on</span></td></tr>
 </tbody></table>
 
 <h3 id="settings-mail-alert-mails">Mail (alert mails)</h3>
-<p>Mails are in the chosen language and units. An alert mail contains callsign, registration and, if known,
-type, operator and mission, along with altitude, distance, direction and a link to the overflight in your network.
+<p>Mails are in the chosen language and units. An alert mail lists the rule, time, callsign, registration and, if known,
+type, operator and mission, along with hex code, altitude, distance, direction, speed, climb rate and squawk, and ends with a link to the
+overflight in your network. In mail programs that show HTML, callsign, registration and hex code are links to the
+websites set under <a href="#settings-display">External links</a>.
 The subject names the aircraft by callsign and registration. If the registration is not known yet when the alert
 fires, the mail is sent without it.</p>
-<p>Alert and system mails are plain text. The weekly summary is a light HTML mail with a plain text version for mail
-programs that show only text. It covers the previous week, Monday to Sunday, mostly compared with the week before:
+<p>Alert mails and the weekly summary are light HTML mails with a plain text version for mail
+programs that show only text; system mails are plain text. The weekly summary It covers the previous week, Monday to Sunday, mostly compared with the week before:
 overflights, different aircraft, missions and alerts, overflights per day, up to five missions and alerts, reception
 (largest and typical range, messages per second, how long the receiver was reachable) and the state of this Raspberry
 Pi and, if it reports values, of the receiver. A value is shown in red only if it needs attention: temperature from
@@ -635,11 +645,11 @@ registration is often missing, so the callsign appears instead. With <b>Labels: 
 <p>Where a click on a callsign, a registration or a hex code leads, on all pages. Each field is an address starting
 with <code>http://</code> or <code>https://</code> with placeholders: <code>{call}</code> callsign, <code>{reg}</code>
 registration, <code>{hex}</code> hex code in lower case, <code>{HEX}</code> in upper case. For example
-<code>https://www.flightradar24.com/data/flights/{call}</code>. If a value used in the address is missing, the text is
+<code>https://www.flightradar24.com/{call}</code>. If a value used in the address is missing, the text is
 shown without a link. An empty field means no link. Nothing is sent to these sites before the click.</p>
 <table class="fields"><tbody>
-<tr data-field="display.links.call"><td>Callsign</td><td>Link behind a callsign. <span class="def">Default: FlightAware</span></td></tr>
-<tr data-field="display.links.reg"><td>Registration</td><td>Link behind a registration. <span class="def">Default: planespotters.net</span></td></tr>
+<tr data-field="display.links.call"><td>Callsign</td><td>Link behind a callsign. <span class="def">Default: Flightradar24</span></td></tr>
+<tr data-field="display.links.reg"><td>Registration</td><td>Link behind a registration. <span class="def">Default: FlightAware</span></td></tr>
 <tr data-field="display.links.hex"><td>Hex code</td><td>Link behind a hex code shown instead of callsign and registration. <span class="def">Default: ADS-B Exchange</span></td></tr>
 <tr data-field="linkdefault.call linkdefault.reg linkdefault.hex"><td>Default</td><td>Puts the built-in address back into the field; <b>Save</b> applies it.</td></tr>
 </tbody></table>

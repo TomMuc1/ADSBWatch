@@ -10,6 +10,7 @@
 <title data-i18n="title.reception">ADSBWatch – Reception</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="cells.js"></script>
 <script src="backuphint.js"></script>
 <script src="units.js"></script>
 <script src="theme.js"></script>
@@ -520,12 +521,16 @@ function daysTable(days) {
   var tb = $("days");
   tb.textContent = "";
   $("dayswrap").hidden = !days.length;
+  // Without a tag the cells of a day: the first is the day, the others are numbers.
   function row(parent, cells, tag) {
     var tr = document.createElement("tr");
-    cells.forEach(function(c) {
-      var e = document.createElement(tag || "td");
-      e.textContent = c.text;
-      if (c.cls) e.className = c.cls;
+    cells.forEach(function(c, i) {
+      var e;
+      if (tag) {
+        e = document.createElement(tag);
+        e.textContent = c.text;
+        if (c.cls) e.className = c.cls;
+      } else e = Cells.td(i ? "number" : "day", c.text, c.cls);
       if (c.span) e.colSpan = c.span;
       tr.appendChild(e);
     });
@@ -550,7 +555,8 @@ function daysTable(days) {
       { text: big(d.pos_adsb), cls: "sep" }, { text: big(d.pos_mlat) }, { text: big(d.pos_adsb + d.pos_mlat), cls: "tot" },
       { text: I18N.num(pct, 1) + " %", cls: pct < 100 ? "sep low" : "sep" },
       { text: d.range_m ? dist(d.range_m / 1000 / U.size("dist")) : "–" }]);
-    tr.firstChild.title = d.date;
+    var first = tr.firstChild;
+    first.title = first.dataset.full ? first.dataset.full + "\n" + d.date : d.date;
   });
   tb.appendChild(body);
 }

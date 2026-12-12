@@ -30,8 +30,8 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   weekly summary. One switch turns all mails off. The alert log is
   sortable, shows 100 entries per page and lists the lowest altitude and closest distance of each overflight.
 - **Backup and restore:** download all databases and the settings (without passwords) as one ZIP file, restore
-  from it or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes weekly backups (the last 4 are
-  kept) and monthly backups (kept while there is room) to the hidden folder `~/.adsbwatch-backups`. These are on the
+  from it or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes a weekly and a monthly backup (the
+  newest of each is kept) and a yearly one (kept while there is room) to the hidden folder `~/.adsbwatch-backups`. These are on the
   same SD card, so the pages remind you after 30 days without a download.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
   receiver does not send, such as the registration.

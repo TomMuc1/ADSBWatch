@@ -12,8 +12,9 @@ import (
 func (s *Store) Export() ([]byte, error) {
 	b, err := json.MarshalIndent(struct {
 		Config
+		LinksVersion int    `json:"links_version"`
 		MailPassword string `json:"mail_password"`
-	}{Config: s.Get()}, "", "  ")
+	}{Config: s.Get(), LinksVersion: linksVersion}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -33,6 +34,9 @@ func (s *Store) PrepareImport(b []byte) (func() (func() error, error), error) {
 		c.Timezone = legacyZone
 	}
 	c.Database.Path = s.Get().Database.Path
+	if fd.LinksVersion < linksVersion {
+		c.Display.Links = DefaultDisplay().Links
+	}
 	if p := c.Validate(); len(p) > 0 {
 		return nil, p[0]
 	}

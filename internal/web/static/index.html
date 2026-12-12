@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="cells.js"></script>
 <script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
@@ -106,7 +107,6 @@
   .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
   #info { position:absolute; right:10px; bottom:24px; z-index:1000; max-width:200px; display:none; }
   #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; table-layout:fixed; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; }
-  .opc { display:inline-block; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   #info .op { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #info .x { float:right; cursor:pointer; padding:0 4px; }
   tbody tr { cursor:pointer; } tr.sel td { background:rgba(255,215,0,.25); }
@@ -194,8 +194,7 @@ var COLS = [
   { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
   { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(ids(a)) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
-  { k:"operator", title:t("list.col.operator"), v:function(a){return a.operator||"";}, node:function(a){
-      if (!a.operator) return null; var s = document.createElement("span"); s.className = "opc"; s.textContent = a.operator; s.title = a.operator; return s; } },
+  { k:"operator", title:t("list.col.operator"), v:function(a){return a.operator||"";} },
   { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), full:t("list.col.altitude_full", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
   { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : "FL"+String(a.fl).padStart(3,"0");} },
@@ -307,7 +306,9 @@ function buildHead() {
     var s = document.createElement("span"); s.className = "arr";
     s.textContent = c.k===sortKey ? (sortDir>0 ? "▲" : "▼") : "";
     th.appendChild(s);
-    th.onclick = function() { if (sortKey===c.k) sortDir = -sortDir; else { sortKey=c.k; sortDir=1; } saveSort(); buildHead(); render(); };
+    th.onclick = function() { if (sortKey===c.k) sortDir = -sortDir; else { sortKey=c.k; sortDir=1; } saveSort(); buildHead(); render();
+      document.querySelector(".wrap").scrollTop = 0; // show the first entry of the new order
+    };
     tr.appendChild(th);
   });
 }
@@ -316,6 +317,8 @@ function render() {
   var col = COLS.filter(function(c){return c.k===sortKey;})[0];
   var rows = data.slice().sort(function(a,b) {
     var x = col.v(a), y = col.v(b);
+    if (x === "") x = null;         // empty texts are missing values too
+    if (y === "") y = null;
     if (x==null && y==null) return 0;
     if (x==null) return 1;          // missing values always last
     if (y==null) return -1;
@@ -331,12 +334,9 @@ function render() {
     if (a.emergency) tr.className += "emerg"; else if (a.has_pos && !a.pos_fresh) tr.className += "stale";
     if (inAlarmZone(a)) tr.className += " inalarm";
     visCols().forEach(function(c) {
-      var td = document.createElement("td");
-      if (c.num) td.className = "num";
-      var n = c.node ? c.node(a) : null;
-      if (n) td.appendChild(n);
-      else { var v = c.f ? c.f(a) : c.v(a); td.textContent = (v==null || v==="") ? "–" : v; }
-      tr.appendChild(td);
+      var v = c.node ? c.node(a) : null;
+      if (!v) v = c.f ? c.f(a) : c.v(a);
+      tr.appendChild(Cells.td(c.k, (v==null || v==="") ? "–" : v, c.num ? "num" : ""));
     });
     body.appendChild(tr);
   });
@@ -416,6 +416,8 @@ legend.onAdd = function() {
   return d0;
 };
 legend.addTo(map);
+// Clicks in the info box of the selected aircraft must not reach the map, which would close it.
+L.DomEvent.disableClickPropagation($("info"));
 /* fixed start view (K6-4, zoom and shift measured on a real screen): fractional zoom, house centred horizontally and CENTER_SHIFT_PX below the map centre */
 var CENTER_ZOOM = 6.59, CENTER_SHIFT_PX = 52;
 function centerView() {
@@ -566,6 +568,7 @@ map.on("click", function(e) {
     .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
     .then(function(x) {
       if (!x.ok) { checkLock(); alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
+      refreshSettingsHint();
       return loadConfig();
     });
 });
@@ -707,7 +710,7 @@ function showInfo() {
     rows.splice(2, 0, [null, op]);
   }
   var tb = document.createElement("table");
-  rows.forEach(function(r) { var tr = document.createElement("tr"), c = document.createElement("td"); c.append(r[1]); tr.appendChild(c); tb.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(Cells.free(r[1])); tb.appendChild(tr); });
   box.appendChild(tb); box.style.display = "block";
 }
 

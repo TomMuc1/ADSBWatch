@@ -31,10 +31,15 @@ type Links struct {
 	Hex  string `json:"hex"`
 }
 
+// linksVersion marks the generation of the default link templates in config.json
+// (links_version). Stored settings without it, or with a lower one, get all three links
+// replaced by the defaults once. Raise it only to replace them again on purpose.
+const linksVersion = 2
+
 // Default link templates.
 const (
-	DefaultLinkCall = "https://flightaware.com/live/flight/{call}"
-	DefaultLinkReg  = "https://www.planespotters.net/hex/{HEX}"
+	DefaultLinkCall = "https://www.flightradar24.com/{call}"
+	DefaultLinkReg  = "https://flightaware.com/live/flight/{reg}"
 	DefaultLinkHex  = "https://globe.adsbexchange.com/?icao={hex}"
 )
 
@@ -60,22 +65,28 @@ func DefaultDisplay() Display {
 	}
 }
 
-func (d Display) validate(add func(string, ...interface{})) {
+func (d *Display) check(add problemFunc) {
+	def := DefaultDisplay()
 	switch d.Labels.Name {
 	case LabelCall, LabelReg, LabelHex:
 	default:
-		add("err.cfg.label_name")
+		add(func() { d.Labels.Name = def.Labels.Name }, "err.cfg.label_name")
 	}
 	switch d.Labels.Extra {
 	case ExtraNone, ExtraFL, ExtraType:
 	default:
-		add("err.cfg.label_extra")
+		add(func() { d.Labels.Extra = def.Labels.Extra }, "err.cfg.label_extra")
 	}
-	for _, l := range []struct{ field, template string }{
-		{"call", d.Links.Call}, {"reg", d.Links.Reg}, {"hex", d.Links.Hex},
+	for _, l := range []struct {
+		field    string
+		template *string
+		fallback string
+	}{
+		{"call", &d.Links.Call, def.Links.Call}, {"reg", &d.Links.Reg, def.Links.Reg}, {"hex", &d.Links.Hex, def.Links.Hex},
 	} {
-		if reason := linkProblem(l.template); reason != "" {
-			add("err.cfg.link", "field", i18n.E("settings.display.name."+l.field), "reason", i18n.E("err.cfg.link."+reason))
+		if reason := linkProblem(*l.template); reason != "" {
+			add(func() { *l.template = l.fallback }, "err.cfg.link",
+				"field", i18n.E("settings.display.name."+l.field), "reason", i18n.E("err.cfg.link."+reason))
 		}
 	}
 }

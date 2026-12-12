@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
+<script src="cells.js"></script>
 <script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
@@ -135,7 +136,7 @@ function kv() {
     [t("detail.emergency"), t(P.emergency ? "common.yes" : "common.no"), P.emergency ? "em" : ""], [t("detail.positions"), I18N.num(P.position_count)]
   ];
   if (einsatzLabel(P.einsatz)) rows.splice(6, 0, [t("detail.mission"), einsatzLabel(P.einsatz) + (P.einsatz_grund ? " (" + einsatzReason(P.einsatz_grund) + ")" : "")]);
-  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(el("td", r[0])); var td = el("td", null, r[2]); td.append(r[1]); tr.appendChild(td); table.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(Cells.free(r[0])); tr.appendChild(Cells.free(r[1], r[2])); table.appendChild(tr); });
 }
 
 function alarms(list) {
@@ -144,9 +145,10 @@ function alarms(list) {
   var tb = document.querySelector("#al tbody");
   list.forEach(function(a) {
     var tr = document.createElement("tr");
-    tr.appendChild(el("td", I18N.time(a.time))); tr.appendChild(el("td", I18N.alarmRule(a.rule)));
-    tr.appendChild(el("td", (a.recipients || []).join(", "))); var st = I18N.alarmStatus(a.status); tr.appendChild(el("td", st.text, st.cls));
-    tr.appendChild(el("td", a.attempt ? String(a.attempt) : "")); tr.appendChild(el("td", a.error || ""));
+    var st = I18N.alarmStatus(a.status);
+    [["time", I18N.time(a.time)], ["rule", I18N.alarmRule(a.rule)], ["recipients", (a.recipients || []).join(", ")],
+      ["status", st.text, st.cls], ["attempt", a.attempt ? String(a.attempt) : ""], ["error", a.error || ""]
+    ].forEach(function(c) { tr.appendChild(Cells.td(c[0], c[1], c[2])); });
     tb.appendChild(tr);
   });
 }

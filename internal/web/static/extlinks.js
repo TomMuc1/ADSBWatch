@@ -5,8 +5,8 @@
    template or value the result is a plain text node. */
 var ExtLink = (function() {
   var DEFAULTS = {
-    call: "https://flightaware.com/live/flight/{call}",
-    reg: "https://www.planespotters.net/hex/{HEX}",
+    call: "https://www.flightradar24.com/{call}",
+    reg: "https://flightaware.com/live/flight/{reg}",
     hex: "https://globe.adsbexchange.com/?icao={hex}"
   };
   function callsign(o) { return String(o.call || "").trim().toUpperCase(); }

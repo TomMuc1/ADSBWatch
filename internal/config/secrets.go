@@ -15,9 +15,10 @@ const SecretsFileName = "secrets.json"
 
 // fileData is the on-disk format of config.json: all settings plus the mail
 // password and the settings lock (lock.go). Config itself has no such fields, so the API
-// can never leak them.
+// can never leak them. LinksVersion is kept out of Config for the same reason.
 type fileData struct {
 	Config
+	LinksVersion     int    `json:"links_version"`
 	MailPassword     string `json:"mail_password,omitempty"`
 	SettingsPassword string `json:"settings_password,omitempty"`
 	SettingsSecret   string `json:"settings_secret,omitempty"`
@@ -25,7 +26,7 @@ type fileData struct {
 
 // data is what config.json holds for c. Callers hold s.mu (or own s exclusively).
 func (s *Store) data(c Config) fileData {
-	return fileData{Config: c, MailPassword: s.pw, SettingsPassword: s.lockHash, SettingsSecret: s.lockSecret}
+	return fileData{Config: c, LinksVersion: linksVersion, MailPassword: s.pw, SettingsPassword: s.lockHash, SettingsSecret: s.lockSecret}
 }
 
 type secrets struct {
@@ -48,11 +49,42 @@ func (s *Store) SetMailPassword(p string) error {
 	defer s.mu.Unlock()
 	fd := s.data(s.cur)
 	fd.MailPassword = p
-	if err := writeAtomic(s.path, fd); err != nil {
+	if err := s.writeSecrets(fd, "mail_password"); err != nil {
 		return err
 	}
 	s.pw = p
 	return nil
+}
+
+// writeSecrets saves fd after a change of the named password fields. While the file
+// holds values that Open had to replace, only these fields are changed in it, so that
+// the others are not overwritten before the settings are saved. Callers hold s.mu.
+func (s *Store) writeSecrets(fd fileData, fields ...string) error {
+	if len(s.problems) == 0 {
+		return writeAtomic(s.path, fd)
+	}
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
+	}
+	file, values := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := json.Unmarshal(b, &file); err != nil {
+		return err
+	}
+	if b, err = json.Marshal(fd); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, &values); err != nil {
+		return err
+	}
+	for _, f := range fields {
+		if v, ok := values[f]; ok {
+			file[f] = v
+		} else {
+			delete(file, f)
+		}
+	}
+	return writeAtomic(s.path, file)
 }
 
 // readOldSecrets reads dir/secrets.json. ok is false if the file does not exist.
@@ -81,6 +113,9 @@ func (s *Store) migrateSecrets() error {
 	}
 	if s.pw == "" {
 		s.pw = sec.MailPassword
+	}
+	if len(s.problems) > 0 { // merged once the settings have been saved
+		return nil
 	}
 	if err := writeAtomic(s.path, s.data(s.cur)); err != nil {
 		return err

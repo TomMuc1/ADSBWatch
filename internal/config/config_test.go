@@ -138,7 +138,7 @@ func TestAlarmRuleValidation(t *testing.T) {
 	if p := c.Validate(); len(p) != 0 {
 		t.Fatalf("valid rule rejected: %v", p)
 	}
-	bad := AlarmRule{Name: " ", RadiusKm: -1, HeightFromM: 500, HeightToM: 100,
+	bad := AlarmRule{Name: " ", Enabled: true, RadiusKm: -1, HeightFromM: 500, HeightToM: 100,
 		Category: "Z9", Hex: []string{"3C6444", "xyz"}, Callsign: "TOOLONGPATTERN*", LockoutMin: -1}
 	dup := validRule()
 	c.Alarm.Rules = []AlarmRule{bad, validRule(), dup}
@@ -546,7 +546,7 @@ func TestImportRejectsScriptLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PrepareImport([]byte(`{"language":"de","display":{"links":{"call":"javascript:alert(1)"}}}`)); err == nil {
+	if _, err := s.PrepareImport([]byte(`{"links_version":2,"language":"de","display":{"links":{"call":"javascript:alert(1)"}}}`)); err == nil {
 		t.Fatal("accepted")
 	}
 	if got := s.Get(); got.Display != DefaultDisplay() || got.Language != Default().Language {
@@ -563,7 +563,7 @@ func TestRadiusLimit(t *testing.T) {
 			t.Errorf("zone %v km: valid %v", km, got)
 		}
 		c = Default()
-		c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: km, HeightToM: 1000}}
+		c.Alarm.Rules = []AlarmRule{{Name: "r", Enabled: true, RadiusKm: km, HeightToM: 1000}}
 		if got := len(c.Validate()) == 0; got != ok {
 			t.Errorf("rule %v km: valid %v: %v", km, got, c.Validate())
 		}
@@ -579,7 +579,7 @@ func TestRadiusZero(t *testing.T) {
 			t.Errorf("zone %v km: valid %v: %v", km, got, c.Validate())
 		}
 		c = Default()
-		c.Alarm.Rules = []AlarmRule{{Name: "r", RadiusKm: km, HeightToM: 1000}}
+		c.Alarm.Rules = []AlarmRule{{Name: "r", Enabled: true, RadiusKm: km, HeightToM: 1000}}
 		if got := len(c.Validate()) == 0; got != ok {
 			t.Errorf("rule %v km: valid %v: %v", km, got, c.Validate())
 		}

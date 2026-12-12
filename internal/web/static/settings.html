@@ -712,7 +712,9 @@ function updateRuleHeads() {
     st.textContent = dirty ? t("settings.rule.dirty") : on ? t("settings.rule.on") : t("settings.rule.off");
   });
 }
-function updateDirty() { updateRuleHeads(); var b = document.querySelector("#f button.primary[type=submit]"); if (b && baseline !== null) b.disabled = formState() === baseline; }
+function updateDirty() { updateRuleHeads(); var b = document.querySelector("#f button.primary[type=submit]"); if (b && baseline !== null) b.disabled = formState() === baseline && !window.settingsProblemCount; }
+// With invalid values replaced, saving without a change takes over the shown ones.
+document.addEventListener("settingsproblems", updateDirty);
 $("f").addEventListener("input", updateDirty);
 $("f").addEventListener("change", updateDirty);
 // ---- alarm rules editor ----
@@ -813,7 +815,7 @@ function save(quiet) {
         if (warn || x.j.restart_required) msg("ok", t("settings.saved") + (x.j.restart_required ? " " + t("settings.saved_port") : "") + warn);
         else msg("", "");
       }
-      loadDBs(); loadList();
+      loadDBs(); loadList(); refreshSettingsHint();
       return load().then(function() {
         if (!quiet) reloadForLanguage();
         return true;

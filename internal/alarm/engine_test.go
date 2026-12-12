@@ -60,7 +60,8 @@ func newRig(t *testing.T, rules ...config.AlarmRule) *rig {
 		r.mails = append(r.mails, subj)
 		r.bodies = append(r.bodies, body)
 		r.htmls = append(r.htmls, m.HTML)
-		if m.HTML != "" && len(m.Images) != 1 {
+		// the weekly summary shows its icon, the alarm mail has no pictures
+		if strings.Contains(m.HTML, "cid:") != (len(m.Images) == 1) {
 			r.t.Errorf("HTML mail %q with %d images", subj, len(m.Images))
 		}
 		return nil

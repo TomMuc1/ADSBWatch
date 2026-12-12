@@ -77,6 +77,10 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
+	problems := cs.Problems()
+	for _, p := range problems {
+		log.Printf("settings: invalid value in %s, replaced until the settings are saved: %v", config.FileName, p)
+	}
 	// A forgotten settings password: removed before anything is served (SPEC 4).
 	pwReset, err := cs.ResetSettingsPassword()
 	if err != nil {
@@ -198,6 +202,9 @@ func cmdServe(args []string) error {
 	if pwReset {
 		log.Printf("settings password removed (%s)", config.ResetPasswordFile)
 		wr.SystemEvent(time.Now(), "info", i18n.PackKey("event.settings_password_reset"))
+	}
+	if len(problems) > 0 { // the count only: the messages may name mail addresses
+		wr.SystemEvent(time.Now(), "warn", i18n.PackKey("event.settings_invalid", "n", len(problems)))
 	}
 	// Automatic backup (SPEC 8), only with a backup folder (set by the installer on the Pi).
 	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}

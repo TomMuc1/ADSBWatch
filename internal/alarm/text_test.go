@@ -49,18 +49,18 @@ func TestSubject(t *testing.T) {
 func TestBodyFull(t *testing.T) {
 	b := Body("de", units.Metric, full())
 	for _, want := range []string{
-		"Regel:             Tiefflug",
+		"Regel: Tiefflug",
 		"12:30:05 CET", // testZone in November
-		"Rufzeichen:        DLH123",
-		"Hex:               3C6444",
-		"Kennzeichen:       D-AIXA",
-		"Typ:               A359",
-		"Flughöhe:          850 m (3500 ft, FL035)",
+		"Rufzeichen: DLH123",
+		"Hex: 3C6444",
+		"Kennzeichen: D-AIXA",
+		"Typ: A359",
+		"Flughöhe: 850 m (3500 ft, FL035)",
 		"2,3 km",
 		"NW (315°) vom Standort",
 		"463 km/h (250 kt)",
 		"Sinken 4,5 m/s",
-		"Squawk:            1234",
+		"Squawk: 1234",
 		"http://192.168.1.10:8090/detail.html?hex=3c6444&ts=1795433405000",
 	} {
 		if !strings.Contains(b, want) {
@@ -86,9 +86,9 @@ func TestBodyEnglishImperial(t *testing.T) {
 	}
 	b := Body("en", units.Imperial, full())
 	for _, want := range []string{
-		"Rule:            Tiefflug",
+		"Rule: Tiefflug",
 		"23/11/2026 12:30:05 CET",
-		"Altitude:        2789 ft (FL035)",
+		"Altitude: 2789 ft (FL035)",
 		"1.5 mi",
 		"NW (315°) from the location",
 		"288 mph (250 kt)",

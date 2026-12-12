@@ -1,0 +1,237 @@
+package config
+
+// Invalid settings at the start (SPEC 4).
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"adsbwatch/internal/i18n"
+)
+
+// openJSON writes content as config.json, opens it and checks what must always hold:
+// the file is untouched and the settings in memory are valid.
+func openJSON(t *testing.T, content string) *Store {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, FileName), content)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("%s: %v", content, err)
+	}
+	if len(s.Problems()) > 0 && readConfig(t, dir) != content {
+		t.Errorf("%s: file changed", content)
+	}
+	c := s.Get()
+	if p := c.Validate(); len(p) > 0 {
+		t.Errorf("%s: still invalid: %v", content, p)
+	}
+	return s
+}
+
+func problemText(s *Store) string {
+	var out []string
+	for _, p := range s.Problems() {
+		out = append(out, p.Error())
+	}
+	return strings.Join(out, " | ")
+}
+
+const head = `{"links_version":2,"language":"en","timezone":"",`
+
+func rule(extra string) string {
+	return head + `"alarm":{"rules":[{"name":"R","enabled":true,"radius_km":5,"height_from_m":0,"height_to_m":900,` + extra + `"lockout_min":30}]}}`
+}
+
+func TestInvalidValuesReplaced(t *testing.T) {
+	def := Default()
+	off := func(c Config) bool { return len(c.Alarm.Rules) == 1 && !c.Alarm.Rules[0].Enabled }
+	noHouse := func(c Config) bool { return c.House.Lat == nil && c.House.Lon == nil }
+	noSend := func(c Config) bool { return !c.Mail.Send }
+	long := strings.Repeat("a", 600)
+	for name, tc := range map[string]struct {
+		file string
+		ok   func(Config) bool
+	}{
+		"language":     {head[:len(head)-1] + `,"language":"xx"}`, func(c Config) bool { return c.Language == def.Language }},
+		"units":        {head + `"units":"x"}`, func(c Config) bool { return c.Units == def.Units }},
+		"timezone":     {head + `"timezone":"Nowhere/X"}`, func(c Config) bool { return c.Timezone == "" }},
+		"receiver url": {head + `"receiver":{"url":"ftp://x","interval_sec":2}}`, func(c Config) bool { return c.Receiver.URL == def.Receiver.URL && c.Receiver.IntervalSec == 2 }},
+		"interval":     {head + `"receiver":{"interval_sec":99}}`, func(c Config) bool { return c.Receiver.IntervalSec == 1 }},
+		"offline":      {head + `"receiver":{"offline_minutes":0}}`, func(c Config) bool { return c.Receiver.OfflineMinutes == 5 }},
+		"house both":   {head + `"house":{"lat":50}}`, noHouse},
+		"house lat":    {head + `"house":{"lat":95,"lon":8}}`, noHouse},
+		"house lon":    {head + `"house":{"lat":50,"lon":200}}`, noHouse},
+		"elevation":    {head + `"house":{"lat":50,"lon":8,"elevation_m":10000}}`, func(c Config) bool { return c.HouseSet() && c.House.ElevationM == nil }},
+		"zone radius":  {head + `"zone":{"radius_km":700,"height_to_m":900}}`, func(c Config) bool { return c.Zone.RadiusKm == 3 && c.Zone.HeightToM == 900 }},
+		"zone height": {head + `"zone":{"radius_km":9,"height_from_m":900,"height_to_m":100}}`, func(c Config) bool {
+			return c.Zone.RadiusKm == 9 && c.Zone.HeightFromM == 0 && c.Zone.HeightToM == 2000
+		}},
+		"web port":    {head + `"web":{"port":80}}`, func(c Config) bool { return c.Web.Port == 8090 }},
+		"db relative": {head + `"database":{"path":"x.db"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"db invalid":  {head + `"database":{"path":"/a\nb"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"db folder":   {head + `"database":{"path":"/tmp/"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"retention":   {head + `"database":{"retention_months":-1}}`, func(c Config) bool { return c.Database.RetentionMonths == 0 }},
+		"too many urls": {head + `"reflist":{"urls":["http://a/1","http://a/2","http://a/3","http://a/4"]}}`,
+			func(c Config) bool { return len(c.Reflist.URLs) == 3 }},
+		"one bad url": {head + `"reflist":{"urls":["http://a/1","nonsense","http://a/2"]}}`,
+			func(c Config) bool { return reflect.DeepEqual(c.Reflist.URLs, []string{"http://a/1", "http://a/2"}) }},
+		"rule name":     {head + `"alarm":{"rules":[{"name":" ","enabled":true,"height_to_m":1}]}}`, off},
+		"rule radius":   {strings.Replace(rule(``), `"radius_km":5`, `"radius_km":700`, 1), off},
+		"rule height":   {strings.Replace(rule(``), `"height_to_m":900`, `"height_to_m":0`, 1), off},
+		"rule category": {rule(`"category":"Z9",`), off},
+		"rule hex":      {rule(`"hex":["zz"],`), off},
+		"rule einsatz":  {rule(`"einsatz":"x",`), off},
+		"rule callsign": {rule(`"callsign":"123456789",`), off},
+		"rule lockout":  {strings.Replace(rule(``), `"lockout_min":30`, `"lockout_min":9999`, 1), off},
+		"rule twice": {head + `"alarm":{"rules":[{"name":"R","enabled":true,"height_to_m":900},{"name":"r","enabled":true,"height_to_m":900}]}}`,
+			func(c Config) bool { return c.Alarm.Rules[0].Enabled && !c.Alarm.Rules[1].Enabled }},
+		"preset":   {head + `"mail":{"preset":"x"}}`, noSend},
+		"server":   {head + `"mail":{"server":"a b"}}`, noSend},
+		"port":     {head + `"mail":{"port":0,"server":"mail.example.com"}}`, func(c Config) bool { return !c.Mail.Send && c.Mail.Port == 587 && c.Mail.Server == "mail.example.com" }},
+		"security": {head + `"mail":{"security":"x"}}`, noSend},
+		"from":     {head + `"mail":{"from":"nope"}}`, noSend},
+		"recipient": {head + `"mail":{"recipients":["a@example.com","nope","b@example.com"]}}`,
+			func(c Config) bool {
+				return c.Mail.Send && reflect.DeepEqual(c.Mail.Recipients, []string{"a@example.com", "b@example.com"})
+			}},
+		"max per hour": {head + `"mail":{"max_per_hour":0}}`, func(c Config) bool { return c.Mail.MaxPerHour == 20 }},
+		"label name":   {head + `"display":{"labels":{"name":"x","extra":"type"}}}`, func(c Config) bool { return c.Display.Labels == Labels{Name: LabelCall, Extra: ExtraType} }},
+		"label extra":  {head + `"display":{"labels":{"extra":"x"}}}`, func(c Config) bool { return c.Display.Labels.Extra == ExtraFL }},
+		"link": {head + `"display":{"links":{"call":"javascript:alert(1)","reg":"http://a/` + long + `","hex":""}}}`,
+			func(c Config) bool { return c.Display.Links == Links{Call: DefaultLinkCall, Reg: DefaultLinkReg} }},
+
+		// wrong types, one per section
+		"type language": {head + `"units":5}`, func(c Config) bool { return c.Units == def.Units }},
+		"type receiver": {head + `"receiver":{"url":"http://192.168.1.10/x.json","interval_sec":"2"}}`, func(c Config) bool {
+			return c.Receiver.IntervalSec == 1 && c.Receiver.URL == "http://192.168.1.10/x.json"
+		}},
+		"type house":    {head + `"house":{"lat":"50","lon":8}}`, noHouse},
+		"type zone":     {head + `"zone":{"radius_km":"abc","height_to_m":900}}`, func(c Config) bool { return c.Zone.RadiusKm == 3 && c.Zone.HeightToM == 900 }},
+		"type section":  {head + `"web":5,"zone":{"radius_km":9}}`, func(c Config) bool { return c.Web.Port == 8090 && c.Zone.RadiusKm == 9 }},
+		"type database": {head + `"database":{"retention_months":1.5}}`, func(c Config) bool { return c.Database.RetentionMonths == 0 }},
+		"type reflist":  {head + `"reflist":{"urls":5},"zone":{"radius_km":9}}`, func(c Config) bool { return c.Zone.RadiusKm == 9 && len(c.Reflist.URLs) == 1 }},
+		"type url entry": {head + `"reflist":{"urls":["http://a/1",5]}}`,
+			func(c Config) bool { return reflect.DeepEqual(c.Reflist.URLs, []string{"http://a/1"}) }},
+		"type mail":         {head + `"mail":{"port":"25","send":true}}`, noSend},
+		"type mail section": {head + `"mail":[]}`, noSend},
+		"type recipient": {head + `"mail":{"recipients":["a@example.com",5]}}`,
+			func(c Config) bool { return reflect.DeepEqual(c.Mail.Recipients, []string{"a@example.com"}) }},
+		"type link": {head + `"display":{"links":{"call":5,"reg":""}}}`,
+			func(c Config) bool { return c.Display.Links.Call == DefaultLinkCall && c.Display.Links.Reg == "" }},
+		"type rules": {head + `"alarm":{"rules":5,"system_alarms":false}}`, func(c Config) bool { return len(c.Alarm.Rules) == 0 && !c.Alarm.SystemAlarms }},
+		"type one rule": {head + `"alarm":{"rules":[{"name":"A","enabled":true,"height_to_m":900},{"name":"B","enabled":true,"radius_km":"x","height_to_m":800},7]}}`,
+			func(c Config) bool {
+				r := c.Alarm.Rules
+				return len(r) == 2 && r[0].Enabled && !r[1].Enabled && r[1].Name == "B" && r[1].HeightToM == 800
+			}},
+	} {
+		s := openJSON(t, tc.file)
+		if len(s.Problems()) == 0 {
+			t.Errorf("%s: no problem reported", name)
+		}
+		if c := s.Get(); !tc.ok(c) {
+			t.Errorf("%s: %+v (%s)", name, c, problemText(s))
+		}
+		for _, p := range s.Problems() {
+			for _, lang := range i18n.Langs {
+				if m := i18n.Msg(lang, p); m == "" || strings.Contains(m, "err.") {
+					t.Errorf("%s: no text for %s: %q", name, lang, m)
+				}
+			}
+		}
+	}
+}
+
+func TestSeveralProblemsSaveClearsThem(t *testing.T) {
+	const file = head + `"web":{"port":80},"zone":{"radius_km":700},"mail":{"server":""}}`
+	s := openJSON(t, file)
+	if n := len(s.Problems()); n != 3 {
+		t.Fatalf("%d problems: %s", n, problemText(s))
+	}
+	c := s.Get()
+	c.Web.Port = 80
+	if err := s.Update(c); err == nil || len(s.Problems()) != 3 {
+		t.Error("a rejected save must keep the problems")
+	}
+	c.Web.Port = 8090
+	if err := s.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Problems()) != 0 {
+		t.Error(problemText(s))
+	}
+	s2, err := Open(filepath.Dir(s.path))
+	if err != nil || len(s2.Problems()) != 0 {
+		t.Error("problems after saving", err)
+	}
+}
+
+// A rule that is off is not checked, so that it cannot block saving anything else.
+func TestDisabledRuleNotChecked(t *testing.T) {
+	s := openJSON(t, head+`"alarm":{"rules":[{"name":"","enabled":false,"radius_km":9999}]}}`)
+	if len(s.Problems()) != 0 {
+		t.Fatal(problemText(s))
+	}
+	c := s.Get()
+	if err := s.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	c.Alarm.Rules[0].Enabled = true
+	if s.Update(c) == nil {
+		t.Error("switched on, it must be checked")
+	}
+}
+
+// Old links together with an invalid value: replaced in memory only.
+func TestInvalidAndOldLinks(t *testing.T) {
+	const file = `{"web":{"port":80},"display":{"links":{"call":"https://example.com/{call}"}},"mail_password":"old-secret","settings_password":"a:b"}`
+	s := openJSON(t, file)
+	if s.Get().Display.Links != DefaultDisplay().Links {
+		t.Errorf("links: %+v", s.Get().Display.Links)
+	}
+	// Password changes touch only their own fields.
+	if err := s.SetMailPassword("test-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSettingsPassword(""); err != nil {
+		t.Fatal(err)
+	}
+	f := readConfig(t, filepath.Dir(s.path))
+	for _, want := range []string{`"port": 80`, "example.com", "test-secret"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("lacks %q:\n%s", want, f)
+		}
+	}
+	for _, gone := range []string{"old-secret", "settings_password", "links_version"} {
+		if strings.Contains(f, gone) {
+			t.Errorf("holds %q:\n%s", gone, f)
+		}
+	}
+}
+
+func TestInvalidKeepsOldSecretsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, FileName), head+`"web":{"port":80}}`)
+	writeFile(t, filepath.Join(dir, SecretsFileName), `{"mail_password":"test-secret"}`)
+	s, err := Open(dir)
+	if err != nil || s.MailPassword() != "test-secret" {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, SecretsFileName)); err != nil {
+		t.Error("secrets.json is gone")
+	}
+}
+
+func TestNotAnObjectStillFails(t *testing.T) {
+	for _, file := range []string{`{`, `[1]`, `"x"`} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, FileName), file)
+		if _, err := Open(dir); err == nil {
+			t.Errorf("%s accepted", file)
+		}
+	}
+}

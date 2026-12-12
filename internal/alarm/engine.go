@@ -255,7 +255,9 @@ func (e *Engine) prune(active map[string]bool, tracks []tracker.Track, cfg confi
 	}
 	lock := map[string]time.Duration{}
 	for _, r := range cfg.Alarm.Rules {
-		lock[strings.ToLower(r.Name)] = time.Duration(r.LockoutMin) * time.Minute
+		if r.Enabled { // one that is off may repeat the name of another
+			lock[strings.ToLower(r.Name)] = time.Duration(r.LockoutMin) * time.Minute
+		}
 	}
 	for key, st := range e.state {
 		i := strings.LastIndex(key, "|")
@@ -304,7 +306,8 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 		return
 	}
 	e.sent = append(e.sent, now)
-	e.deliver(ent, mailer.Message{Subject: Subject(cfg.Language, cfg.Units, info), Text: Body(cfg.Language, cfg.Units, info)})
+	e.deliver(ent, mailer.Message{Subject: Subject(cfg.Language, cfg.Units, info), Text: Body(cfg.Language, cfg.Units, info),
+		HTML: HTML(cfg.Language, cfg.Units, info, cfg.Display.Links)})
 }
 
 // flushSuppressed sends one summary mail once the hourly limit has room again.
