@@ -39,13 +39,16 @@ const (
 
 	// The values of status.json count only while the file is being renewed.
 	hostMaxAge = 30 * time.Second
+	// The decoder uptime and lost samples shown on the status page.
+	statsMaxAge = 3 * time.Minute
 
 	// Where PiAware writes status.json on its own computer.
 	piawareStatusPath = "/run/piaware/status.json"
 )
 
 // Receiver fetches stats.json and receiver.json from next to the aircraft.json
-// in use, and status.json (PiAware) from the root of the same server. If that
+// in use, status.json (PiAware) from the root of the same server and the status of
+// Flightradar24's feeder from its port on the same device (fr24.go). If that
 // server is this computer and PiAware's own status.json is fresh, the file is read
 // instead of asking the server. All files are optional. Everything is forgotten when the address changes. The location
 // is kept in memory only and never logged.
@@ -73,6 +76,14 @@ type Receiver struct {
 	hostTime     *float64        // last time stamp seen in it
 	hostChanged  time.Time       // request that last saw it change; zero if never
 	reported     map[string]bool // files whose failure has been logged
+
+	// From the newest complete window of stats.json, valid for statsMaxAge after its request.
+	decoderAt      time.Time
+	decoderUptime  *float64 // seconds at decoderAt, by the receiver's clock
+	samplesDropped *float64 // share, 0 to 1
+
+	fr24Port string
+	fr24     fr24State
 }
 
 // statsDue reports whether stats.json is to be fetched at now; last is the request
@@ -95,7 +106,8 @@ func (s schedule) due(now time.Time) bool {
 // currently in use, "" if there is none (replay).
 func NewReceiver(aircraftURL func() string) *Receiver {
 	return &Receiver{Logf: log.Printf, aircraftURL: aircraftURL, client: &http.Client{},
-		statusPath: piawareStatusPath, isLocal: isLocalHost, reported: map[string]bool{}}
+		statusPath: piawareStatusPath, isLocal: isLocalHost, reported: map[string]bool{},
+		fr24Port: fr24DefaultPort}
 }
 
 // Run keeps the values up to date until ctx is cancelled.
@@ -126,6 +138,7 @@ func (r *Receiver) Update(ctx context.Context, now time.Time) {
 	wantStats := base != "" && (!r.statsAsked || statsDue(r.statsAt, now))
 	wantReceiver := base != "" && r.nextReceiver.due(now)
 	wantStatus := base != "" && r.nextStatus.due(now)
+	wantFR24 := base != "" && r.fr24.next.due(now)
 	r.mu.Unlock()
 	if wantReceiver {
 		r.updateReceiver(ctx, base, now)
@@ -135,6 +148,9 @@ func (r *Receiver) Update(ctx context.Context, now time.Time) {
 	}
 	if wantStatus {
 		r.updateStatus(ctx, base, now)
+	}
+	if wantFR24 {
+		r.updateFR24(ctx, base, now)
 	}
 }
 
@@ -151,18 +167,53 @@ func (r *Receiver) Host(now time.Time) (temp, cpu *float64) {
 	return r.host.Temp, r.host.CPU
 }
 
-// HostInfo returns status lights, versions and uptime of the receiver's device
-// from status.json, nil under the same conditions as Host or when the file has
-// none of them.
+// HostInfo returns what is known about the receiver's device: status lights,
+// versions, uptime, temperature and load from status.json (under the same
+// conditions as Host), the light of Flightradar24's feeder, and from stats.json
+// the uptime of the decoder and the share of lost radio samples. It is nil when
+// there is nothing of all this.
 func (r *Receiver) HostInfo(now time.Time) *adsb.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := r.host
-	if !r.hostValid(now) || (len(h.Services) == 0 && h.PiAwareVersion == "" && h.Dump1090Version == "" && h.Uptime == nil) {
+	out := &adsb.Host{}
+	if r.hostValid(now) { // also forgets everything after a change of the address
+		h := r.host
+		out.Services = append(out.Services, h.Services...)
+		out.PiAwareVersion, out.Dump1090Version, out.Uptime = h.PiAwareVersion, h.Dump1090Version, h.Uptime
+		out.Temp, out.CPU = h.Temp, h.CPU
+	}
+	if s := r.fr24.service(); s != nil {
+		out.Services = append(out.Services, *s)
+	}
+	if age := now.Sub(r.decoderAt); !r.decoderAt.IsZero() && age <= statsMaxAge && age >= -statsMaxAge {
+		if r.decoderUptime != nil {
+			up := *r.decoderUptime
+			if age > 0 {
+				up += age.Seconds()
+			}
+			out.DecoderUptime = &up
+		}
+		out.SamplesDropped = r.samplesDropped
+	}
+	if len(out.Services) == 0 && out.PiAwareVersion == "" && out.Dump1090Version == "" && out.Uptime == nil &&
+		out.Temp == nil && out.CPU == nil && out.DecoderUptime == nil && out.SamplesDropped == nil {
 		return nil
 	}
-	return &adsb.Host{Services: append([]adsb.Service(nil), h.Services...),
-		PiAwareVersion: h.PiAwareVersion, Dump1090Version: h.Dump1090Version, Uptime: h.Uptime}
+	return out
+}
+
+// noteDecoder keeps the values of a new complete window that are only shown as
+// they are now. r.mu must be held.
+func (r *Receiver) noteDecoder(s *adsb.Stats, now time.Time) {
+	r.decoderAt, r.decoderUptime, r.samplesDropped = now, nil, nil
+	if s.DecoderStart != nil && *s.End >= *s.DecoderStart {
+		up := *s.End - *s.DecoderStart // both by the receiver's clock
+		r.decoderUptime = &up
+	}
+	if p, d := s.SamplesProcessed, s.SamplesDropped; !s.Restarted() && p != nil && d != nil && *p >= 0 && *d >= 0 && *p+*d > 0 {
+		share := *d / (*p + *d)
+		r.samplesDropped = &share
+	}
 }
 
 // hostValid reports whether the values of status.json count at now. r.mu must be held.
@@ -210,6 +261,8 @@ func (r *Receiver) sync() {
 	r.pending, r.lastEnd, r.lat, r.lon = nil, 0, nil, nil
 	r.nextStatus, r.host, r.hostTime, r.hostChanged = schedule{}, adsb.Host{}, nil, time.Time{}
 	r.reported = map[string]bool{}
+	r.decoderAt, r.decoderUptime, r.samplesDropped = time.Time{}, nil, nil
+	r.fr24 = fr24State{}
 }
 
 // current reports whether base is still the address in use. r.mu must be held.
@@ -251,6 +304,7 @@ func (r *Receiver) updateStats(ctx context.Context, base string, now time.Time) 
 	default:
 		r.statsAt, r.missAt, r.missing = now, time.Time{}, false
 		r.pending, r.lastEnd = s, *s.End
+		r.noteDecoder(s, now)
 		return
 	}
 	if now.Second() >= statsSecond { // before, it was only the first request after the start

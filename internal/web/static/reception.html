@@ -23,6 +23,7 @@
   .pick.on { border-color:var(--acc); }
   .pick:not(.on) input { color:var(--mut); }
   .pick input { width:auto; }
+  #rcv { margin-left:auto; white-space:nowrap; } /* receiver state, right of the date row */
   #tiles { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:12px; }
   @media (max-width:900px) { #tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
   .tile { border:1px solid var(--line); border-radius:6px; padding:10px 12px; min-width:0; }
@@ -75,8 +76,8 @@
 <body>
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
-<div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="rcv"></span></div>
-<div class="bar"><div id="dates"><div class="pick" id="pick"><input type="date" id="d-from" data-i18n-aria="reception.date_from"><span>–</span><input type="date" id="d-to" data-i18n-aria="reception.date_to"></div><div class="quick"><button type="button" id="q-yest" data-i18n="reception.yesterday">Yesterday</button><button type="button" id="q-week" data-i18n="reception.last_week">Last week</button></div></div></div>
+<div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div></div>
+<div class="bar"><div id="dates"><div class="pick" id="pick"><input type="date" id="d-from" data-i18n-aria="reception.date_from"><span>–</span><input type="date" id="d-to" data-i18n-aria="reception.date_to"></div><div class="quick"><button type="button" id="q-yest" data-i18n="reception.yesterday">Yesterday</button><button type="button" id="q-week" data-i18n="reception.last_week">Last week</button></div></div><span class="mut" id="rcv"></span></div>
 <div class="panel" id="p-totals"><h2><span id="totalsTitle"></span><span class="now" id="totalsNote"></span></h2><div class="pb"><div id="tiles"></div><p class="mut" id="totalsSince"></p><div id="bandsbox"><h3 data-i18n="reception.bands">ADS-B positions by distance</h3><div id="bands"></div></div><div id="dayswrap"><table id="days"></table></div></div></div>
 <p id="err" role="alert"></p>
 <p id="dbdown" data-i18n="reception.db_down" hidden>Database unreachable: only values still in memory are shown.</p>
@@ -633,11 +634,17 @@ function totals(d, name) {
   bandsView(T.bands);
   $("totalsSince").textContent = m.since;
 }
+function receiverState(kind, text) {
+  var dot = document.createElement("span");
+  dot.className = "dot " + kind;
+  $("rcv").textContent = "";
+  $("rcv").append(dot, text);
+}
+// Also asked on its own: the graphs of long periods are reloaded only every 10 minutes.
 function status() {
-  fetch(I18N.url("/api/status")).then(function(r) { return r.json(); }).then(function(st) {
-    var decoder = st.source === "readsb" ? "readsb/tar1090" : st.source ? t("status.decoder.fa_compatible") : "–";
-    $("rcv").textContent = t("reception.receiver", { decoder: decoder, state: st.online ? t("status.online") : t("status.offline") });
-  }).catch(function() { $("rcv").textContent = ""; });
+  fetch(I18N.url("/api/status")).then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(st) {
+    receiverState(st.online ? "ok" : "bad", t(st.online ? "map.receiver_online" : "map.receiver_offline"));
+  }).catch(function() { receiverState("bad", t("reception.no_connection")); });
 }
 
 var buttons = RANGES.map(function(name) {
@@ -688,6 +695,7 @@ $("q-week").onclick = function() {
 function due() { if (!document.hidden && Date.now() - loaded >= interval() - 1000) load(); }
 document.addEventListener("visibilitychange", due);
 setInterval(due, 5000);
+setInterval(function() { if (!document.hidden) status(); }, 15000);
 mark();
 load();
 });

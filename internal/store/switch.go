@@ -60,6 +60,7 @@ type FileInfo struct {
 	Error  string `json:"error,omitempty"`
 	Passes int    `json:"passes"`
 	Size   int64  `json:"size_bytes"`
+	Schema int    `json:"-"` // schema of an ADSBWatch database
 }
 
 // Inspect looks at the file at path read-only (nothing is created, changed or migrated).
@@ -85,6 +86,7 @@ func Inspect(path string) FileInfo {
 		fi.Error = i18n.PackKey("err.db.not_sqlite")
 		return fi
 	}
+	fi.Schema = v
 	switch {
 	case v == 0 && st.Size() == 0:
 		fi.Valid = true // empty file: will be initialised

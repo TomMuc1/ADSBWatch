@@ -260,13 +260,12 @@ func cmdServe(args []string) error {
 				}
 				return err
 			},
-			Restore: func(zipPath string, list func(string) error) error {
-				// Not the context of the request: a restore that has begun is finished.
-				return backup.Restore(context.Background(), zipPath, ac.Dir(), backup.Targets{
+			Restore: func(files *backup.Prepared, list func(string) error) error {
+				return files.Apply(backup.Targets{
 					Overflights: func(src string) (string, error) { return wr.Replace(time.Now(), src) },
 					Metrics:     func(src string) (string, error) { return wr.ReplaceMetrics(time.Now(), src) },
 					Aircraft:    func(src string) (string, error) { return ac.Replace(time.Now(), src) },
-					List:        list, Settings: cs.PrepareImport, Free: store.FreeBytes, Logf: log.Printf,
+					List:        list, Settings: cs.PrepareImport, Logf: log.Printf,
 				})
 			},
 			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, Days: wr, Window: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) }, MetricsCopy: func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },

@@ -65,12 +65,12 @@ type Server struct {
 	// RefCopy copies the loaded aircraft list to a new file (reflist.ErrNotLoaded = there is
 	// none). With DBCopy, ACCopy and ACDir it makes up /api/backup; nil = left out.
 	RefCopy func(dst string) error
-	// Restore puts the databases of the backup ZIP at zipPath in place; list replaces the
-	// aircraft list ("" = removes it). ClearDB, ClearMetrics and ClearAircraft empty one
+	// Restore puts the checked files of an upload in place; list replaces the aircraft
+	// list. ClearDB, ClearMetrics and ClearAircraft empty one
 	// database. All four are nil without databases.
 	// Free reports the free bytes in a folder (checked before a restore); nil = not checked.
 	Free          func(dir string) (uint64, error)
-	Restore       func(zipPath string, list func(src string) error) error
+	Restore       func(files *backup.Prepared, list func(src string) error) error
 	ClearDB       func() error
 	ClearMetrics  func() error
 	ClearAircraft func() error
@@ -103,6 +103,7 @@ type Server struct {
 	statsCache statsCache
 	winCache   windowCache
 	jobs       backupJobs // one backup download or restore at a time
+	pending    pendingRestore
 
 	mailTestMu   sync.Mutex
 	mailTestLast time.Time
@@ -145,6 +146,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/reflist/remove", s.guard(s.reflistRemove))
 	mux.HandleFunc("/api/backup", s.backup)
 	mux.HandleFunc("/api/backup/restore", s.guard(s.backupRestore))
+	mux.HandleFunc("/api/backup/restore/apply", s.guard(s.restoreApply))
+	mux.HandleFunc("/api/backup/restore/cancel", s.guard(s.restoreCancel))
 	mux.HandleFunc("/api/backup/job", s.backupJob)
 	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
 	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
@@ -237,17 +240,21 @@ type StatusDTO struct {
 	HouseSet     bool    `json:"house_set"` // without a house there is no zone
 	// DB is the database state; omitted when no database is attached.
 	DB *DBStatusDTO `json:"db,omitempty"`
-	// ReceiverHost describes the receiver's device from PiAware's status.json;
-	// omitted while there are no valid values.
+	// ReceiverHost describes the receiver's device from PiAware's status.json,
+	// stats.json and Flightradar24's feeder; omitted while there are no valid values.
 	ReceiverHost *ReceiverHostDTO `json:"receiver_host,omitempty"`
 }
 
-// ReceiverHostDTO holds status lights, versions and uptime of the receiver's device.
+// ReceiverHostDTO holds status lights, versions, load and uptimes of the receiver's device.
 type ReceiverHostDTO struct {
 	Services        []adsb.Service `json:"services"`
 	PiAwareVersion  string         `json:"piaware_version,omitempty"`
 	Dump1090Version string         `json:"dump1090_version,omitempty"`
 	UptimeS         *int64         `json:"uptime_s,omitempty"`
+	CPUPercent      *float64       `json:"cpu_percent,omitempty"`
+	TempC           *float64       `json:"temp_c,omitempty"`
+	DecoderUptimeS  *int64         `json:"decoder_uptime_s,omitempty"`
+	SamplesDropped  *float64       `json:"samples_dropped,omitempty"` // share, 0 to 1
 }
 
 // DBStatusDTO describes the database writer for the UI.
@@ -284,13 +291,17 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 	if s.ReceiverHost != nil {
 		if h := s.ReceiverHost(now); h != nil {
 			host = &ReceiverHostDTO{Services: h.Services, PiAwareVersion: h.PiAwareVersion,
-				Dump1090Version: h.Dump1090Version}
+				Dump1090Version: h.Dump1090Version, CPUPercent: h.CPU, TempC: h.Temp, SamplesDropped: h.SamplesDropped}
 			if host.Services == nil {
 				host.Services = []adsb.Service{}
 			}
 			if h.Uptime != nil {
 				u := int64(*h.Uptime)
 				host.UptimeS = &u
+			}
+			if h.DecoderUptime != nil {
+				u := int64(*h.DecoderUptime)
+				host.DecoderUptimeS = &u
 			}
 		}
 	}

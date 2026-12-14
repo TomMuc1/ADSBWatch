@@ -74,6 +74,7 @@ func testdata(t *testing.T, name string) string {
 func newTest(addr *string) (*Receiver, *[]string) {
 	r := NewReceiver(func() string { return *addr })
 	r.statusPath = "" // never this computer's file, unless a test sets it
+	r.fr24Port = "1"  // never a feeder on this computer, unless a test sets it
 	var logged []string
 	r.Logf = func(format string, a ...interface{}) { logged = append(logged, fmt.Sprintf(format, a...)) }
 	return r, &logged
@@ -636,14 +637,14 @@ func TestReceiverHostInfo(t *testing.T) {
 	r.Update(ctx, t0)
 	f.set("/status.json", `{"cpu_temp_celcius":50,"time":2}`)
 	r.Update(ctx, t0.Add(checkEvery))
-	if h := r.HostInfo(t0.Add(checkEvery)); h != nil {
-		t.Errorf("file without lights, versions and uptime: %+v", h)
+	if h := r.HostInfo(t0.Add(checkEvery)); h == nil || h.Temp == nil || *h.Temp != 50 || h.CPU != nil || h.Services != nil {
+		t.Errorf("file with a temperature only: %+v", h)
 	}
 	f.set("/status.json", testdata(t, "status-piaware.json"))
 	at := t0.Add(2 * checkEvery)
 	r.Update(ctx, at)
 	h := r.HostInfo(at)
-	if h == nil || len(h.Services) != 4 || h.Uptime == nil || *h.Uptime != 86461 || h.Temp != nil {
+	if h == nil || len(h.Services) != 4 || h.Uptime == nil || *h.Uptime != 86461 || h.Temp == nil || h.CPU == nil {
 		t.Fatalf("%+v", h)
 	}
 	h.Services[0].Message = "changed"

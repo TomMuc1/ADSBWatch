@@ -23,6 +23,8 @@ type Stats struct {
 	CPUMillis                 *float64 // decoder CPU time, sum of all "cpu" entries
 	Tracks, SingleTracks      *float64 // count, tracks all / single_message
 	GainDB                    *float64
+	// Radio samples of the receiver stick: handled and lost.
+	SamplesProcessed, SamplesDropped *float64
 }
 
 // Window is the length of the window in seconds, 0 if unknown or not positive.
@@ -99,6 +101,9 @@ func ParseStats(data []byte) (*Stats, error) {
 		PositionsOK:   add(nil, num(cpr, "global_ok"), num(cpr, "local_ok")),
 		Tracks:        num(tracks, "all"),
 		SingleTracks:  num(tracks, "single_message"),
+
+		SamplesProcessed: num(local, "samples_processed"),
+		SamplesDropped:   num(local, "samples_dropped"),
 	}
 	cpu := obj(last, "cpu")
 	for k := range cpu {
@@ -129,6 +134,10 @@ type Host struct {
 	PiAwareVersion  string
 	Dump1090Version string
 	Uptime          *float64 // seconds since the device booted
+
+	// Not part of status.json; filled in by internal/metrics.
+	DecoderUptime  *float64 // seconds since the decoder started
+	SamplesDropped *float64 // share of lost radio samples, 0 to 1
 }
 
 // Service is one of the status lights of PiAware.

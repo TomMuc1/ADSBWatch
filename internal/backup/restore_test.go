@@ -26,9 +26,11 @@ type live struct {
 	ac     *acdb.Lookup
 	refs   *reflist.Manager
 	claim  *reflist.Claim
+	failM  bool
 	failO  bool
 	failAC bool
 	failL  bool
+	free   func(string) (uint64, error)
 }
 
 // metricsSQL opens the metrics.db of l beside the writer's own connection.
@@ -92,7 +94,13 @@ func (l *live) targets() Targets {
 			}
 			return l.wr.Replace(time.Now(), src)
 		},
-		Metrics: func(src string) (string, error) { return l.wr.ReplaceMetrics(time.Now(), src) },
+		Metrics: func(src string) (string, error) {
+			if l.failM {
+				l.failM = false // taking back must work
+				return "", errors.New("metrics fail")
+			}
+			return l.wr.ReplaceMetrics(time.Now(), src)
+		},
 		Aircraft: func(src string) (string, error) {
 			if l.failAC {
 				return "", errors.New("aircraft fail")
@@ -120,7 +128,25 @@ func (l *live) restore(t *testing.T, zipPath string, change func(*Targets)) erro
 	if change != nil {
 		change(&tg)
 	}
-	return Restore(context.Background(), zipPath, l.dir, tg)
+	p, err := PrepareRestore(context.Background(), []Upload{l.upload(t, 0, zipPath)}, l.dir, l.free)
+	if err != nil {
+		return err
+	}
+	return p.Apply(tg)
+}
+
+// upload copies the file at path into the data folder, as the web server receives it.
+func (l *live) upload(t *testing.T, i int, path string) Upload {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := Upload{Path: UploadPath(l.dir, i), Name: filepath.Base(path)}
+	if err := os.WriteFile(u.Path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
 
 // state is "<mark of the overflights> <mark in metrics.db> <registration in aircraft.db>
@@ -206,7 +232,7 @@ func (l *live) clean(t *testing.T) {
 	t.Helper()
 	ents, _ := os.ReadDir(l.dir)
 	for _, e := range ents {
-		if strings.Contains(e.Name(), swap.TmpSuffix) || strings.Contains(e.Name(), swap.OldSuffix) {
+		if strings.Contains(e.Name(), swap.TmpSuffix) || strings.Contains(e.Name(), swap.OldSuffix) || strings.HasSuffix(e.Name(), ".part") {
 			t.Errorf("left over: %s", e.Name())
 		}
 	}
@@ -230,15 +256,13 @@ func TestRestore(t *testing.T) {
 		t.Errorf("with list: %s", got)
 	}
 	l.clean(t)
-	// without a list in the backup there is none afterwards
-	if err := l.restore(t, makeZip(t, source(t, false)), nil); err != nil {
+	// without a list in the backup the loaded one stays
+	s := newLive(t, "other")
+	if err := l.restore(t, makeZip(t, s.files(t)), nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.state(t); got != "new new new -" {
+	if got := l.state(t); got != "other other other LIST-NEW" {
 		t.Errorf("without list: %s", got)
-	}
-	if _, err := os.Stat(filepath.Join(l.dir, reflist.FileName)); !os.IsNotExist(err) {
-		t.Error("list file still there")
 	}
 	l.clean(t)
 }
@@ -282,14 +306,17 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 		zip, says string
 	}{
 		"not a zip":       {notZip, "ZIP"},
-		"no overflights":  {makeZip(t, with(DBName, nil)), DBName},
-		"no aircraft":     {makeZip(t, with(acdb.FileName, nil)), acdb.FileName},
-		"unknown name":    {makeZip(t, with("other.json", []byte("{}"))), "other.json"},
-		"path":            {makeZip(t, with("../adsbwatch.db", good[DBName])), "../"},
+		"nothing in it":   {makeZip(t, map[string][]byte{"__MACOSX/x": garbage}), "nothing"},
+		"unknown content": {makeZip(t, with("other.json", []byte("{}"))), "other.json"},
+		"twice":           {makeZip(t, with("copy.db", good[DBName])), "same kind"},
+		"six files":       {makeZip(t, map[string][]byte{"1": garbage, "2": garbage, "3": garbage, "4": garbage, "5": garbage, "6": garbage}), "6 files"},
+		"zip in zip":      {makeZip(t, map[string][]byte{"in.zip": []byte("PK\x03\x04rest")}), "on its own"},
+		"empty object":    {makeZip(t, with(ConfigName, []byte("{}"))), ConfigName},
+		"backup state":    {makeZip(t, with("backup-state.json", []byte(`{"last_download":1,"first_start":1}`))), "backup-state.json"},
 		"newer overflows": {makeZip(t, with(DBName, newer(DBName))), DBName},
 		"newer aircraft":  {makeZip(t, with(acdb.FileName, newer(acdb.FileName))), acdb.FileName},
 		"broken database": {makeZip(t, with(DBName, garbage)), DBName},
-		"empty database":  {makeZip(t, with(DBName, []byte{})), DBName},
+		"empty file":      {makeZip(t, with(DBName, []byte{})), DBName},
 		"broken list":     {makeZip(t, with(reflist.FileName, garbage)), reflist.FileName},
 		"broken metrics":  {makeZip(t, with(MetricsName, garbage)), MetricsName},
 		"newer metrics":   {makeZip(t, with(MetricsName, newer(MetricsName))), MetricsName},
@@ -305,9 +332,11 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 	}
 
 	z := makeZip(t, good)
-	if err := l.restore(t, z, func(tg *Targets) { tg.Free = func(string) (uint64, error) { return 100, nil } }); err == nil {
+	l.free = func(string) (uint64, error) { return 100, nil }
+	if err := l.restore(t, z, nil); err == nil {
 		t.Error("restored without space")
 	}
+	l.free = nil
 	defer func(n uint64) { maxUnpacked = n }(maxUnpacked)
 	maxUnpacked = 1000
 	if err := l.restore(t, z, nil); err == nil {
@@ -325,7 +354,7 @@ func TestRestoreRollsBack(t *testing.T) {
 	l.loadList(t, "LIST-OLD")
 	want := l.state(t)
 	z := makeZip(t, source(t, true))
-	for _, step := range []*bool{&l.failO, &l.failAC, &l.failL} {
+	for _, step := range []*bool{&l.failM, &l.failO, &l.failAC, &l.failL} {
 		*step = true
 		if err := l.restore(t, z, nil); err == nil {
 			t.Fatal("no error")
@@ -390,6 +419,44 @@ func TestRestoreBackupWithoutMetrics(t *testing.T) {
 	l.clean(t)
 }
 
+// An overflight database alone replaces the values only if it is of 1.10.0 or older.
+func TestRestoreOverflightsAlone(t *testing.T) {
+	good := source(t, false)
+	for _, c := range []struct {
+		schema int
+		want   string
+	}{{8, "new old old -"}, {7, "new - old -"}} {
+		p := filepath.Join(t.TempDir(), "o.db")
+		if err := os.WriteFile(p, good[DBName], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if c.schema == 7 {
+			db, err := sql.Open("sqlite", "file:"+p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{
+				`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID`,
+				`CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT)`,
+				`PRAGMA user_version = 7`,
+			} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db.Close()
+		}
+		l := newLive(t, "old")
+		if err := l.restore(t, p, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := l.state(t); got != c.want {
+			t.Errorf("schema %d: %s, want %s", c.schema, got, c.want)
+		}
+		l.clean(t)
+	}
+}
+
 func TestClean(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "my.db")
@@ -402,7 +469,8 @@ func TestClean(t *testing.T) {
 	write("metrics.db.restore.tmp", "x")
 	write("my.db.restore.tmp", "x")
 	write("aircraft.db.restore.tmp-wal", "x")
-	write(UploadName, "x")
+	write("restore0.part", "x")
+	write("restorez1.part", "x")
 	write("adsbwatch-20261101-0800.zip", "archive of an older version")
 	if err := Clean(db); err != nil {
 		t.Fatal(err)
@@ -505,5 +573,131 @@ func TestRestoreSettings(t *testing.T) {
 	if got.Database.Path != filepath.Join(l.dir, DBName) || cs.MailPassword() != "device" {
 		t.Errorf("path %q or password changed", got.Database.Path)
 	}
+	l.clean(t)
+}
+
+// onlyNew are the states after restoring one kind of file from "new" onto "old".
+func TestRestoreSingleFiles(t *testing.T) {
+	good := source(t, true)
+	for name, c := range map[string]struct {
+		kind Kind
+		want string
+	}{
+		DBName:           {KindOverflights, "new old old LIST-OLD"},
+		MetricsName:      {KindMetrics, "old new old LIST-OLD"},
+		acdb.FileName:    {KindAircraft, "old old new LIST-OLD"},
+		reflist.FileName: {KindList, "old old old LIST-NEW"},
+	} {
+		// renamed, in a folder of the ZIP with what macOS adds, and as a single file
+		single := filepath.Join(t.TempDir(), "renamed.db")
+		if err := os.WriteFile(single, good[name], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		folder := makeZip(t, map[string][]byte{"some folder/x.bin": good[name], "__MACOSX/some folder/._x.bin": []byte("mac"),
+			".DS_Store": []byte("mac"), "some folder/._x.bin": []byte("mac")})
+		for _, path := range []string{single, folder} {
+			l := newLive(t, "old")
+			l.loadList(t, "LIST-OLD")
+			p, err := PrepareRestore(context.Background(), []Upload{l.upload(t, 0, path)}, l.dir, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := p.Replaces(); len(got) != 1 || got[0] != c.kind {
+				t.Errorf("%s replaces %v", name, got)
+			}
+			if got := l.state(t); got != "old old old LIST-OLD" {
+				t.Errorf("%s: changed before Apply: %s", name, got)
+			}
+			cl, err := l.refs.Claim()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.claim = cl
+			err = p.Apply(l.targets())
+			cl.Finish(false)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := l.state(t); got != c.want {
+				t.Errorf("%s: %s, want %s", name, got, c.want)
+			}
+			l.clean(t)
+		}
+	}
+}
+
+// Several single files at once; more than one of a kind, a ZIP beside them or too many are
+// refused.
+func TestRestoreSeveralFiles(t *testing.T) {
+	good := source(t, true)
+	l := newLive(t, "old")
+	l.loadList(t, "LIST-OLD")
+	want := l.state(t)
+	dir := t.TempDir()
+	file := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	db, ac := file("a.db", good[DBName]), file("b.db", good[acdb.FileName])
+	prepare := func(paths ...string) (*Prepared, error) {
+		var u []Upload
+		for i, p := range paths {
+			u = append(u, l.upload(t, i, p))
+		}
+		return PrepareRestore(context.Background(), u, l.dir, nil)
+	}
+	for says, paths := range map[string][]string{
+		"same kind":  {db, db},
+		"on its own": {db, makeZip(t, good)},
+		"6 files":    {db, db, db, db, db, db},
+		"not.json":   {db, file("not.json", []byte(`{"zone":{}}`))},
+	} {
+		if p, err := prepare(paths...); p != nil || err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v", says, err)
+		}
+		if got := l.state(t); got != want {
+			t.Fatalf("%s changed something: %s", says, got)
+		}
+		l.clean(t)
+	}
+	p, err := prepare(db, ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Replaces(); len(got) != 2 || got[0] != KindOverflights || got[1] != KindAircraft {
+		t.Errorf("replaces %v", got)
+	}
+	p.Discard()
+	l.clean(t)
+}
+
+// A database in WAL mode, copied without its log (from a running Pi), is still recognised.
+func TestRestoreCopyOfRunningDatabase(t *testing.T) {
+	l := newLive(t, "old")
+	s := newLive(t, "new")
+	d, err := s.wr.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// only what has reached the main file is in the copy
+	if _, err := d.SQL.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir, DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := Upload{Path: UploadPath(l.dir, 0), Name: DBName}
+	if err := os.WriteFile(u.Path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := PrepareRestore(context.Background(), []Upload{u}, l.dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Discard()
 	l.clean(t)
 }

@@ -260,7 +260,15 @@ func TestStatusReceiverHost(t *testing.T) {
 	json.Unmarshal([]byte(body), &st)
 	rh := st.ReceiverHost
 	if rh == nil || len(rh.Services) != 4 || rh.Services[2].Name != "mlat" || rh.Services[2].Status != "amber" ||
-		rh.PiAwareVersion != "11.1" || rh.Dump1090Version != "10.2" || rh.UptimeS == nil || *rh.UptimeS != 86461 {
+		rh.PiAwareVersion != "11.1" || rh.Dump1090Version != "dump1090-fa 10.2" || rh.UptimeS == nil || *rh.UptimeS != 86461 {
+		t.Fatalf("%+v", rh)
+	}
+	up, share := 3600.9, 0.25
+	h.DecoderUptime, h.SamplesDropped = &up, &share
+	st = StatusDTO{}
+	json.Unmarshal(get(s.Handler(), "/api/status", "127.0.0.1:1").Body.Bytes(), &st)
+	if rh = st.ReceiverHost; rh == nil || rh.CPUPercent == nil || *rh.CPUPercent != 17 || rh.TempC == nil || *rh.TempC != 52.5 ||
+		rh.DecoderUptimeS == nil || *rh.DecoderUptimeS != 3600 || rh.SamplesDropped == nil || *rh.SamplesDropped != 0.25 {
 		t.Fatalf("%+v", rh)
 	}
 	s.ReceiverHost = func(time.Time) *adsb.Host { return nil }

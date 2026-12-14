@@ -23,14 +23,15 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Reception graphs:** messages and positions, aircraft, range, signal and noise, strong signals and more, from the
   last hour to everything recorded. With PiAware also temperature and CPU load of the receiver device and the CPU load
   of its decoder. A circle shows how far you receive in each direction.
-- **Status page:** service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on: CPU,
-  temperature, memory, network and SD card, each with its history.
+- **Status page:** receiver (with the status lights of PiAware and Flightradar24, load and uptimes of the receiver
+  device and lost radio data), service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on:
+  CPU, temperature, memory, network and SD card, each with its history.
 - **E-mail alerts** with your own rules (distance, altitude, aircraft category, hex code, callsign, military or
   government, emergency squawk), plus system alerts when the receiver or the database is unreachable and an optional
   weekly summary. One switch turns all mails off. The alert log is
   sortable, shows 100 entries per page and lists the lowest altitude and closest distance of each overflight.
 - **Backup and restore:** download all databases and the settings (without passwords) as one ZIP file, restore
-  from it or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes a weekly and a monthly backup (the
+  all of it or only single files from it, or clear the databases one by one. On the Raspberry Pi ADSBWatch also writes a weekly and a monthly backup (the
   newest of each is kept) and a yearly one (kept while there is room) to the hidden folder `~/.adsbwatch-backups`. These are on the
   same SD card, so the pages remind you after 30 days without a download.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your

@@ -191,7 +191,7 @@ function vArrow(a) { return a.vrate_ms == null ? "" : a.vrate_ms > 1.524 ? " ▲
 var COLS = [
   { k:"country", title:t("list.col.country"), v:function(a){return a.country||"";}, f:function(a){return flag(a.country);} },
   { k:"flight", title:t("list.col.callsign"), v:function(a){return a.flight||"";}, node:function(a){return a.flight ? ExtLink.call(ids(a)) : null;} },
-  { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;} },
+  { k:"hex", title:t("list.col.hex"), v:function(a){return a.hex;}, node:function(a){return ExtLink.hex(ids(a));} },
   { k:"reg", title:t("list.col.registration"), full:t("list.col.registration_full"), opt:1, v:function(a){return a.reg||"";}, node:function(a){return a.reg ? ExtLink.reg(ids(a)) : null;} },
   { k:"type", title:t("list.col.type"), v:function(a){return a.type||"";} },
   { k:"operator", title:t("list.col.operator"), v:function(a){return a.operator||"";} },
@@ -693,7 +693,7 @@ function showInfo() {
   var h = document.createElement("h2"); h.append(ExtLink.call(ids(a)), " · ", a.reg ? ExtLink.reg(ids(a)) : ExtLink.hex(ids(a)));
   box.appendChild(x); box.appendChild(h);
   var rows = [
-    [t("map.info.registration"), ExtLink.reg(ids(a))], [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
+    [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
     [t("map.info.altitude"), a.ground ? t("map.ground") : a.alt_m == null ? "–" : altText(a)],
     [t("map.info.distance"), a.dist_km == null ? "–" : t("map.info.dist_slant", {dist:U.dist(a.dist_km, 2), slant:U.dist(a.slant_km, 2)})],
     [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + fmt(a.bearing,0) + "°)"],
@@ -705,9 +705,11 @@ function showInfo() {
     [t("map.info.category"), a.category || "–"], [t("map.info.source"), a.source],
     [t("map.info.position"), a.has_pos ? fmt(a.lat,4) + (I18N.num(1.5, 1).indexOf(",") < 0 ? ", " : "; ") + fmt(a.lon,4) + (a.pos_fresh ? "" : " " + t("map.info.pos_stale")) : t("map.info.pos_none")],
     [t("map.info.signal"), a.rssi == null ? "–" : fmt(a.rssi,1) + " dBFS"], [t("map.info.last_seen"), fmt(a.seen_s,0) + " s"] ];
+  // the heading shows the hex code itself when there is no registration
+  if (a.reg) rows.unshift([t("list.col.hex"), ExtLink.hex(ids(a))]);
   if (a.operator) { // only when known; one line with "…", full name as tooltip
     var op = document.createElement("span"); op.className = "op"; op.textContent = a.operator; op.title = a.operator;
-    rows.splice(2, 0, [null, op]);
+    rows.splice(a.reg ? 2 : 1, 0, [null, op]); // directly below the type
   }
   var tb = document.createElement("table");
   rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(Cells.free(r[1])); tb.appendChild(tr); });

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"adsbwatch/internal/backup"
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/reflist"
 )
 
@@ -51,7 +53,12 @@ func TestBackupJobOneAtATime(t *testing.T) {
 	t.Cleanup(m.Close)
 	s.RefList = m
 	restored := 0
-	s.Restore = func(string, func(string) error) error { restored++; return nil }
+	s.Restore = func(files *backup.Prepared, list func(string) error) error { restored++; files.Discard(); return nil }
+	st, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Config = st
 	h := s.Handler()
 
 	// the first download waits inside the copy of the overflights
@@ -89,7 +96,7 @@ func TestBackupJobOneAtATime(t *testing.T) {
 	}
 	// a restore meanwhile
 	w := httptest.NewRecorder()
-	serve(h, w, "POST", "/api/backup/restore?lang=de", "application/octet-stream", "zip")
+	serve(h, w, "POST", "/api/backup/restore?lang=de", "application/octet-stream", settingsFile)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "Läuft bereits") || !strings.Contains(w.Body.String(), `"ok":false`) {
 		t.Errorf("restore while downloading: %d %s", w.Code, w.Body)
 	}
@@ -113,7 +120,15 @@ func TestBackupJobOneAtATime(t *testing.T) {
 
 	// free again: a restore, and a download after it
 	w = httptest.NewRecorder()
-	serve(h, w, "POST", "/api/backup/restore", "application/octet-stream", "zip")
+	serve(h, w, "POST", "/api/backup/restore", "application/octet-stream", settingsFile)
+	m.Wait()
+	id := restoreAnswer(t, w).ID
+	// a download may run between the upload and the confirmation
+	if w := get(h, "/api/backup?token=between", "127.0.0.1:1"); w.Code != 200 {
+		t.Errorf("download before the confirmation: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	serve(h, w, "POST", "/api/backup/restore/apply", "application/json", `{"id":"`+id+`"}`)
 	m.Wait()
 	if w.Code != 200 || restored != 1 {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
@@ -123,7 +138,12 @@ func TestBackupJobOneAtATime(t *testing.T) {
 	}
 
 	// a download while a restore runs
-	s.Restore = func(string, func(string) error) error {
+	w = httptest.NewRecorder()
+	serve(h, w, "POST", "/api/backup/restore", "application/octet-stream", settingsFile)
+	m.Wait()
+	id = restoreAnswer(t, w).ID
+	s.Restore = func(files *backup.Prepared, list func(string) error) error {
+		files.Discard()
 		entered <- struct{}{}
 		<-release
 		return nil
@@ -131,7 +151,7 @@ func TestBackupJobOneAtATime(t *testing.T) {
 	release = make(chan struct{})
 	finished = make(chan struct{})
 	go func() {
-		serve(h, httptest.NewRecorder(), "POST", "/api/backup/restore", "application/octet-stream", "zip")
+		serve(h, httptest.NewRecorder(), "POST", "/api/backup/restore/apply", "application/json", `{"id":"`+id+`"}`)
 		close(finished)
 	}()
 	<-entered

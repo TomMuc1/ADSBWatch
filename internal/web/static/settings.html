@@ -62,7 +62,7 @@
   #ov { position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.45); z-index:10; display:flex; align-items:center; justify-content:center; padding:14px; }
   #ov[hidden] { display:none; }
   #dlg { background:var(--bg); color:var(--fg); border-radius:10px; padding:16px 18px; max-width:520px; width:100%; box-shadow:0 4px 24px rgba(0,0,0,.4); }
-  #dlg h3 { margin:0 0 8px; font-size:16px; } #dlg p { margin:6px 0; }
+  #dlg h3 { margin:0 0 8px; font-size:16px; } #dlg p { margin:6px 0; white-space:pre-line; }
   #dlg .btns { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; margin-top:12px; } #dlgbackup { margin-right:auto; } #dlgyes { color:var(--bad); }
 </style>
 </head>
@@ -149,7 +149,7 @@
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.dbs">Databases</div><div class="pb">
   <div class="dbtop"><button type="button" id="dbdownload" data-i18n="settings.dbs.download">Download backup</button><button type="button" id="dbrestore" disabled data-i18n="settings.dbs.restore">Restore from backup …</button><span id="dbjob" role="status" aria-live="polite" hidden><span class="spin"></span><span id="dbjobtext"></span></span></div>
-  <input type="file" id="dbfile" accept=".zip" hidden>
+  <input type="file" id="dbfile" accept=".zip,.db,.json" multiple hidden>
   <small id="dbhint"></small>
   <small id="dblast"></small>
   <small id="dbauto"></small>
@@ -601,40 +601,73 @@ $("rlclear").addEventListener("click", function() {
     if (yes) listAction("/api/reflist/remove", EMPTY_JSON);
   });
 });
+// Restore (SPEC 8): the files are uploaded and checked, then the service says what they would
+// replace, and only after both questions it does. The limits are checked here before anything
+// is sent; the service checks them again.
+function refused(files) {
+  var sum = 0, zips = 0;
+  if (files.length > 5) return t("err.restore.too_many", {n:I18N.num(files.length)});
+  for (var i = 0; i < files.length; i++) {
+    var m = /\.(zip|db|json)$/i.exec(files[i].name);
+    if (!m) return t("err.restore.type", {name:files[i].name});
+    if (m[1].toLowerCase() === "zip") zips++;
+    sum += files[i].size;
+  }
+  if (sum > 1073741824) return t("err.restore.too_big", {size:fmtSize(sum)});
+  return zips && files.length > 1 ? t("err.restore.zip_alone") : "";
+}
+function restoreFail(text) { dbBusy = false; jobEnd(text); loadDBs(); loadList(); }
 // XMLHttpRequest, because fetch cannot report the progress of an upload.
-function restore(file) {
+function restoreUpload(files) {
   var x = new XMLHttpRequest(), line = t("settings.dbs.uploading", {percent:I18N.num(0)});
-  function fail(text) { dbBusy = false; jobEnd(text); loadDBs(); loadList(); }
   function set(text) { line = text; jobTick(); }
   dbBusy = true;
   jobStart("restore", Date.now(), "", function(time) { return line + " " + time; });
-  x.open("POST", "/api/backup/restore");
+  x.open("POST", "/api/backup/restore?" + files.map(function(f) { return "size=" + f.size + "&name=" + encodeURIComponent(f.name); }).join("&"));
   x.setRequestHeader("Content-Type", "application/octet-stream");
   x.upload.onprogress = function(e) {
     if (e.lengthComputable) set(t("settings.dbs.uploading", {percent:I18N.num(Math.floor(e.loaded * 100 / e.total))}));
   };
-  x.upload.onload = function() { set(t("settings.dbs.restoring")); };
+  x.upload.onload = function() { set(t("settings.dbs.checking")); };
   x.onload = function() {
     if (x.status === 401) { location.reload(); return; }
     var j;
     try { j = JSON.parse(x.responseText); } catch (e) { j = { error:t("settings.bad_response") }; }
-    if (!j.ok) { fail(j.error || t("common.unknown_error")); return; }
+    if (!j.ok) { restoreFail(j.error || t("common.unknown_error")); return; }
+    dbBusy = false; jobEnd(""); // nothing runs while the question is open: a backup can be downloaded
+    restoreAsk(j);
+  };
+  x.onerror = function() { restoreFail(t("common.unreachable")); checkLock(); };
+  x.send(new Blob(files));
+}
+var KIND_NAMES = { overflights:"settings.dbs.overflights", metrics:"settings.dbs.metrics", aircraft:"settings.dbs.aircraft", list:"settings.dbs.list", settings:"nav.settings" };
+function postID(url, id) { return fetch(url, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ id:id }) }).then(unlocked); }
+function restoreAsk(upload) {
+  var list = upload.replaces.map(function(k) { return "• " + t(KIND_NAMES[k]); }).join("\n");
+  restoreAsking = true; showList();
+  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm", {list:list}), t("settings.dbs.replace"), t("settings.dbs.replace_final")).then(function(yes) {
+    restoreAsking = false; showList();
+    if (yes) restoreApply(upload.id);
+    else postID("/api/backup/restore/cancel", upload.id).catch(function() {});
+  });
+}
+function restoreApply(id) {
+  dbBusy = true;
+  jobStart("restore", Date.now(), "", function(time) { return t("settings.dbs.restoring") + " " + time; });
+  postID("/api/backup/restore/apply", id).then(readReply).then(function(j) {
+    if (!j.ok) { restoreFail(j.error || t("common.unknown_error")); return; }
     sessionStorage.setItem("adsbw.msg", JSON.stringify(["ok", t("settings.dbs.restored")]));
     location.reload();
-  };
-  x.onerror = function() { fail(t("common.unreachable")); checkLock(); };
-  x.send(file);
+  }).catch(function() { restoreFail(t("common.unreachable")); checkLock(); });
 }
 $("dbrestore").addEventListener("click", function() { if (!bkJob) { jobShow("", ""); $("dbfile").click(); } });
 $("dbfile").addEventListener("change", function() {
-  var f = this.files[0];
-  this.value = ""; // the same file can be chosen again
-  if (!f) return;
-  restoreAsking = true; showList();
-  confirmDialog(t("settings.dbs.restore_title"), t("settings.dbs.restore_confirm"), t("settings.dbs.replace"), t("settings.dbs.replace_final")).then(function(yes) {
-    restoreAsking = false; showList();
-    if (yes && !bkJob) restore(f);
-  });
+  var files = Array.prototype.slice.call(this.files);
+  this.value = ""; // the same files can be chosen again
+  if (!files.length || bkJob) return;
+  var why = refused(files);
+  if (why) jobShow("bad", "✘ " + why);
+  else restoreUpload(files);
 });
 $("rlload").addEventListener("click", function() {
   var urls = [];

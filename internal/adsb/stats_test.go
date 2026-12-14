@@ -186,7 +186,7 @@ func TestParseHostFile(t *testing.T) {
 	if !reflect.DeepEqual(h.Services, want) {
 		t.Errorf("services %+v", h.Services)
 	}
-	if h.PiAwareVersion != "11.1" || h.Dump1090Version != "10.2" || h.Uptime == nil || *h.Uptime != 86461 {
+	if h.PiAwareVersion != "11.1" || h.Dump1090Version != "dump1090-fa 10.2" || h.Uptime == nil || *h.Uptime != 86461 {
 		t.Errorf("versions %q %q, uptime %v", h.PiAwareVersion, h.Dump1090Version, h.Uptime)
 	}
 	if h.Temp == nil || *h.Temp != 52.5 || h.CPU == nil || *h.CPU != 17 {

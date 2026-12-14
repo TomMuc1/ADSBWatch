@@ -31,7 +31,7 @@
   .evbox table.ev th, .evbox table.ev td { padding-left:8px; } .evbox table.ev tr:last-child td { border-bottom:none; }
   #rcv-host { margin-top:12px; }
   #rcv-lights { list-style:none; margin:0 0 8px; padding:0; } #rcv-lights li { display:flex; align-items:baseline; gap:0 8px; padding:3px 0; border-bottom:1px solid var(--line); }
-  #rcv-lights .dot { flex:none; margin-right:0; } #rcv-lights b { flex:none; min-width:6.5em; font-weight:600; } #rcv-lights span:last-child { color:var(--mut); overflow-wrap:anywhere; }
+  #rcv-lights .dot { flex:none; margin-right:0; } #rcv-lights b { flex:none; min-width:7.5em; font-weight:600; } #rcv-lights span:last-child { color:var(--mut); overflow-wrap:anywhere; }
   #err, #pi-err { color:var(--bad); }
   #pi-err:empty { display:none; }
   /* the card "This Raspberry Pi" (pi.js) */
@@ -121,7 +121,22 @@ function fileRows(f, ac) {
     [t("status.metrics"), f.metrics ? fileText(f.metrics) : "–"]
   ]);
 }
-// Status lights, versions and uptime of the receiver's device (PiAware status.json); hidden without them.
+// The known good messages of PiAware are shortened, only on a green light: every other message
+// stays complete, it names the reason. These words are English in every language.
+function lightText(sv) {
+  var m = sv.message || "";
+  if (sv.status !== "green") return m;
+  if (sv.name === "piaware" && /^PiAware \S+ is running$/.test(m)) return "Running";
+  if (sv.name === "adept" && m === "Connected to FlightAware and logged in") return "Connected";
+  if (sv.name === "mlat" && m === "Multilateration synchronized") return "Synchronized";
+  return m;
+}
+// Share of lost radio samples (0 to 1), from stats.json.
+function droppedRow(v) {
+  var text = v === 0 ? t("status.dropped_none") : (v * 100 < 0.05 ? "< " + I18N.num(0.1, 1) : I18N.num(v * 100, 1)) + " %";
+  return [t("status.samples_dropped"), text, v === 0 ? "" : v < 0.01 ? "warn" : "bad"];
+}
+// Status lights, versions, load and uptimes of the receiver's device; hidden without them.
 var LIGHT = {green: ["ok", ""], amber: ["warn", "status.level.warn"], red: ["bad", "status.level.error"]};
 function hostRows(h) {
   var box = $("rcv-host"), ul = $("rcv-lights"); box.hidden = !h; if (!h) return;
@@ -130,28 +145,37 @@ function hostRows(h) {
     var li = document.createElement("li"), dot = document.createElement("span"), name = document.createElement("b"), msg = document.createElement("span");
     var l = LIGHT[sv.status] || ["", ""];
     dot.className = "dot " + l[0]; dot.setAttribute("role", "img"); dot.setAttribute("aria-label", l[1] ? t(l[1]) : "OK");
-    name.textContent = t("status.host." + sv.name); msg.textContent = sv.message || "";
+    name.textContent = t("status.host." + sv.name); msg.textContent = lightText(sv);
     li.appendChild(dot); li.appendChild(name); li.appendChild(msg); ul.appendChild(li);
   });
   ul.hidden = !ul.children.length;
   var r = [], v = [];
   if (h.piaware_version) v.push("PiAware " + h.piaware_version);
-  if (h.dump1090_version) v.push("dump1090 " + h.dump1090_version);
+  // PiAware sends the name with the version ("dump1090-fa 11.1")
+  if (h.dump1090_version) v.push(/^[A-Za-z]/.test(h.dump1090_version) ? h.dump1090_version : "dump1090 " + h.dump1090_version);
   if (v.length) r.push([t("status.host.versions"), v.join(" · ")]);
+  var load = [], names = [];
+  if (h.cpu_percent != null) { names.push(t("status.pi.cpu")); load.push(I18N.num(h.cpu_percent, 0) + " %"); }
+  if (h.temp_c != null) { names.push(t("status.pi.temp")); load.push(I18N.num(h.temp_c, 1) + " °C"); }
+  if (load.length) r.push([names.join(" · "), load.join(" · ")]);
   if (h.uptime_s != null) r.push([t("status.host.uptime"), dur(h.uptime_s)]);
+  if (h.decoder_uptime_s != null) r.push([t("status.host.decoder_uptime"), dur(h.decoder_uptime_s)]);
   rows($("rcv-dev"), r);
 }
 function refresh() {
   Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
     var st = x[0], sy = x[1]; $("err").textContent = "";
     rows($("svc"), [[t("status.version"), st.version ? t("status.version_bits", {version:st.version, bits:st.bits}) : "–"], ["Go", sy.go_version], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), t("status.memory_value", {total:bytes(sy.mem_sys_bytes), heap:bytes(sy.mem_heap_bytes)})]]);
-    rows($("rcv"), [
+    var rcv = [
       [t("status.state"), st.online ? t("status.online") : t("status.offline"), st.online ? "ok" : "bad"],
       [t("status.address"), st.url || "–"], [t("status.decoder"), decoder(st.source)], [t("status.msg_rate"), I18N.num(st.msg_per_sec)], [t("status.aircraft"), t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],
       [t("status.in_zone"), st.house_set ? I18N.num(st.in_zone) : "–"],
       [t("status.polls"), I18N.num(st.polls) + " / " + I18N.num(st.failures)], [t("status.last_error"), st.last_error || "–"],
       [t("status.clock_skew"), I18N.short(st.clock_skew_s) + " s"]
-    ]);
+    ];
+    var lost = st.receiver_host && st.receiver_host.samples_dropped;
+    if (lost != null) rcv.push(droppedRow(lost));
+    rows($("rcv"), rcv);
     hostRows(st.receiver_host);
     card.update(sy.pi);
     var db = st.db, dk = sy.disk, r = [];

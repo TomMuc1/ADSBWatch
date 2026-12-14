@@ -121,7 +121,7 @@ function load() {
       cell(tr, "time", I18N.dateTime(p.first_ts));
       var ids = { call:p.callsign, reg:p.registration, hex:p.hex };
       cell(tr, "flight", ExtLink.call(ids));
-      cell(tr, "hex", p.hex.toUpperCase());
+      cell(tr, "hex", ExtLink.hex(ids));
       cell(tr, "reg", ExtLink.reg(ids));
       cell(tr, "type", p.type_code || "–");
       cell(tr, "einsatz", einsatzNode(p.einsatz, p.einsatz_grund) || "–");
