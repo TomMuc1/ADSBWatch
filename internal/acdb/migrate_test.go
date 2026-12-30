@@ -3,6 +3,7 @@ package acdb
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -53,8 +54,7 @@ func dump(t *testing.T, path, query string) []string {
 const (
 	oldColumns = `SELECT hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country,
  status, first_seen_ms, last_seen_ms, fetched_ms FROM aircraft ORDER BY hex`
-	newColumns  = `SELECT year, military, interesting, pia, ladd, ref_fields FROM aircraft ORDER BY hex`
-	historyRows = `SELECT * FROM aircraft_history ORDER BY changed_ms`
+	newColumns = `SELECT year, military, interesting, pia, ladd, ref_fields FROM aircraft ORDER BY hex`
 )
 
 // writeV1 creates aircraft.db as version 1.2.0 left it.
@@ -85,7 +85,7 @@ func TestMigrateFrom120(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)
 	writeV1(t, path)
-	rows, history := dump(t, path, oldColumns), dump(t, path, historyRows)
+	rows := dump(t, path, oldColumns)
 
 	open := func() *Lookup {
 		l := New(func() string { return path }, func() string { return "" }, time.Hour)
@@ -114,9 +114,9 @@ func TestMigrateFrom120(t *testing.T) {
 	}
 	shut(l)
 	same("rows after migration", oldColumns, rows)
-	same("history after migration", historyRows, history)
+	same("history is gone", `SELECT count(*) FROM sqlite_master WHERE name LIKE 'aircraft_history%'`, []string{"0"})
 	same("new columns", newColumns, []string{empty, empty, empty})
-	same("version", `PRAGMA user_version`, []string{"2"})
+	same("version", `PRAGMA user_version`, []string{"3"})
 
 	// The new values survive writing, a restart and a later receiver answer.
 	l = open()
@@ -139,7 +139,64 @@ func TestMigrateFrom120(t *testing.T) {
 	l.Offer("f00002", Info{Operator: "Sample Airways"})
 	shut(l)
 	same("kept after receiver data", newColumns, filled)
-	if got := dump(t, path, historyRows); len(got) != len(history)+2 || !reflect.DeepEqual(got[:len(history)], history) {
-		t.Errorf("history: %q", got)
+}
+
+// Version 2.0.0 as it was installed: the history that grew with every list goes, the file shrinks, the aircraft stay.
+func TestMigrateFrom200(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	writeV1(t, path)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		migrations[1],
+		`UPDATE aircraft SET year = 2010, military = 1, ref_fields = 'year,military' WHERE hex = 'f00001'`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 200000)
+		 INSERT INTO aircraft_history SELECT printf('%06x', i), 'military', '', '0', i FROM n`,
+		`PRAGMA user_version = 2`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	before, columns := dump(t, path, oldColumns), dump(t, path, newColumns)
+	was, _ := os.Stat(path)
+	l := New(func() string { return path }, nil, time.Hour)
+	if err := l.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	is, err := os.Stat(path)
+	if err != nil || is.Size() > 100<<10 || was.Size() < 5<<20 {
+		t.Errorf("%d bytes, before %d (%v)", is.Size(), was.Size(), err)
+	}
+	if !reflect.DeepEqual(dump(t, path, oldColumns), before) || !reflect.DeepEqual(dump(t, path, newColumns), columns) {
+		t.Errorf("aircraft changed: %v", dump(t, path, oldColumns))
+	}
+}
+
+// The country follows from the address, whatever an older version with fewer blocks has stored.
+func TestCountryOfOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	writeV1(t, path)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO aircraft(hex, country, status) VALUES('4d2535', '', 'ok')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	l := New(func() string { return path }, func() string { return "" }, time.Hour)
+	defer l.Close(time.Now())
+	if err := l.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Peek("4d2535").Country; got != "MT" {
+		t.Errorf("country %q, want MT", got)
 	}
 }

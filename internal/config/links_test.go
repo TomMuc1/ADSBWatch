@@ -91,13 +91,7 @@ func TestImportReplacesOldLinks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		apply, err := s.PrepareImport([]byte(tc.backup))
-		if err != nil {
-			t.Fatal(name, err)
-		}
-		if _, err := apply(); err != nil {
-			t.Fatal(name, err)
-		}
+		s = importInto(t, s, []byte(tc.backup))
 		if got := s.Get().Display.Links; got != tc.want {
 			t.Errorf("%s: %+v", name, got)
 		}

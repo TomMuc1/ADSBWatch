@@ -13,6 +13,8 @@ import (
 	"adsbwatch/internal/sysinfo"
 )
 
+var berlin, _ = time.LoadLocation("Europe/Berlin")
+
 // passServer returns a server with a small history: 3 passes, the second with a track and an alarm.
 func passServer(t *testing.T) *Server {
 	db, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
@@ -59,6 +61,8 @@ func getJSON(t *testing.T, s *Server, path string, into interface{}) int {
 
 type passList struct {
 	Total, Page int
+	More        bool
+	Prev, Next  *string
 	Passes      []struct {
 		ID  int64
 		Hex string
@@ -68,7 +72,7 @@ type passList struct {
 func TestPassesSearchAndPaging(t *testing.T) {
 	s := passServer(t)
 	var l passList
-	if c := getJSON(t, s, "/api/passes", &l); c != 200 || l.Total != 3 || l.Page != 1 || l.Passes[0].Hex != "abc123" {
+	if c := getJSON(t, s, "/api/passes", &l); c != 200 || l.Total != 3 || l.More || l.Prev != nil || l.Next != nil || l.Passes[0].Hex != "abc123" {
 		t.Fatalf("default: %d %+v", c, l)
 	}
 	cases := map[string]int{
@@ -92,7 +96,7 @@ func TestPassesSearchAndPaging(t *testing.T) {
 	if asc.Passes[0].Hex != "4d21a2" {
 		t.Errorf("sort: %+v", asc)
 	}
-	for _, bad := range []string{"/api/passes?from=gestern", "/api/passes?max_dist_km=x", "/api/passes?sort=id%3Bx", "/api/passes?page=0", "/api/passes?format=x&page=abc"} {
+	for _, bad := range []string{"/api/passes?from=gestern", "/api/passes?max_dist_km=x", "/api/passes?sort=id%3Bx", "/api/passes?page=0", "/api/passes?after=x", "/api/passes?before=1:y", "/api/passes?format=x&page=abc"} {
 		if c := getJSON(t, s, bad, nil); c != 400 {
 			t.Errorf("%s: %d", bad, c)
 		}
@@ -113,7 +117,7 @@ func TestPassesCSVExportNeutralisesFormulas(t *testing.T) {
 	if !strings.Contains(lines[2], "'=EVIL1") || strings.Contains(lines[2], ",=EVIL1") {
 		t.Errorf("formula not neutralised: %s", lines[2])
 	}
-	if !strings.Contains(lines[1], "2026-11-20 10:00:00") || !strings.Contains(lines[2], ",yes,1000 7700,no,") {
+	if !strings.Contains(lines[1], "2026-11-20 10:00:00") || !strings.Contains(lines[2], ",yes,1000 7700,yes,") {
 		t.Errorf("content: %s | %s", lines[1], lines[2])
 	}
 }
@@ -340,5 +344,48 @@ func TestMergeEvents(t *testing.T) {
 	want := []store.Event{e(9, "x"), e(5, "same"), e(5, "same"), e(5, "same"), e(1, "old")}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %v", got)
+	}
+}
+
+// Paging by time uses the keys of the neighbouring pages; export reads in blocks and keeps the order.
+func TestPassesKeyPagingAndExport(t *testing.T) {
+	s := passServer(t)
+	db, _ := s.DB()
+	// 2500 more passes, some sharing one time
+	tx, _ := db.SQL.Begin()
+	for i := 0; i < 2500; i++ {
+		tx.Exec(`INSERT INTO passes(id,hex,first_ts,last_ts,position_count) VALUES (?,?,?,?,1)`, 100+i, fmt.Sprintf("%06x", i), 1_800_000_000_000+int64(i/3)*1000, 0)
+	}
+	tx.Commit()
+	var seen []int64
+	path := "/api/passes?order=asc"
+	for n := 0; n < 40; n++ {
+		var l passList
+		if c := getJSON(t, s, path, &l); c != 200 || l.Total != 2503 || l.More {
+			t.Fatalf("%s: %d %+v", path, c, l)
+		}
+		for _, p := range l.Passes {
+			seen = append(seen, p.ID)
+		}
+		if l.Next == nil {
+			break
+		}
+		path = "/api/passes?order=asc&after=" + *l.Next
+	}
+	if len(seen) != 2503 {
+		t.Fatalf("walked %d", len(seen))
+	}
+	// non-time sort: page numbers, no keys
+	var l passList
+	if c := getJSON(t, s, "/api/passes?sort=hex&order=asc&page=2", &l); c != 200 || l.Page != 2 || l.Next != nil || len(l.Passes) != 100 {
+		t.Errorf("offset page: %d %+v", c, l)
+	}
+	w := get(s.Handler(), "/api/passes?format=csv&order=asc&sort=hex", "127.0.0.1:1")
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if w.Code != 200 || len(lines) != 2504 {
+		t.Fatalf("csv: %d, %d lines", w.Code, len(lines))
+	}
+	if !strings.Contains(lines[1], "2026-11-20 10:00:00") {
+		t.Errorf("csv in time order: %s", lines[1])
 	}
 }

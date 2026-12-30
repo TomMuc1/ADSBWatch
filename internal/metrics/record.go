@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"time"
 )
 
 // Key identifies one measured value. Its number is its place in a stored
@@ -106,8 +105,9 @@ func KeyByName(name string) (Key, bool) {
 	return 0, false
 }
 
-// Value is mean, minimum and maximum of one key over a period. All three are
-// NaN if there is no value.
+// Value is mean, minimum and maximum of one key over a period, as version 1.x stored them
+// (table metrics of metrics.db); only the conversion of the old figures reads them. All
+// three are NaN if there is no value.
 type Value struct{ Avg, Min, Max float32 }
 
 var nan = float32(math.NaN())
@@ -128,12 +128,6 @@ func NoValues() Values {
 		v[i] = NoValue()
 	}
 	return v
-}
-
-// Record is the data of one period.
-type Record struct {
-	TS     time.Time // start of the period
-	Values Values
 }
 
 const valueSize = 12 // three float32
@@ -160,43 +154,6 @@ func Decode(b []byte) Values {
 			f[j] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*valueSize+j*4:]))
 		}
 		v[i] = Value{f[0], f[1], f[2]}
-	}
-	return v
-}
-
-// Merger combines the values of several periods into one: the mean of the means,
-// the smallest minimum and the largest maximum. Periods without a value for a key
-// are left out. The zero value is ready to use.
-type Merger struct {
-	sum    [NumKeys]float64
-	n      [NumKeys]int
-	lo, hi [NumKeys]float32
-}
-
-// Add takes in the values of one period.
-func (m *Merger) Add(v *Values) {
-	for i, x := range v {
-		if !x.OK() {
-			continue
-		}
-		if m.n[i] == 0 || x.Min < m.lo[i] {
-			m.lo[i] = x.Min
-		}
-		if m.n[i] == 0 || x.Max > m.hi[i] {
-			m.hi[i] = x.Max
-		}
-		m.sum[i] += float64(x.Avg)
-		m.n[i]++
-	}
-}
-
-// Values returns the combined values.
-func (m *Merger) Values() Values {
-	v := NoValues()
-	for i := range v {
-		if m.n[i] > 0 {
-			v[i] = Value{float32(m.sum[i] / float64(m.n[i])), m.lo[i], m.hi[i]}
-		}
 	}
 	return v
 }

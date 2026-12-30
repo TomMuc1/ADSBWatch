@@ -5,16 +5,21 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/selection"
 	"adsbwatch/internal/units"
 )
 
@@ -39,22 +44,41 @@ type House struct {
 	ElevationM *float64 `json:"elevation_m"`
 }
 
+// Zone is the storage zone. Selection limits what is stored to some aircraft (SPEC 6).
 type Zone struct {
 	RadiusKm    float64 `json:"radius_km"`
 	HeightFromM float64 `json:"height_from_m"` // flight altitude, m
 	HeightToM   float64 `json:"height_to_m"`
+	selection.Selection
 }
 
+// Web: Names are further names the pages may be opened under (SPEC 1), next to those of a home network.
 type Web struct {
-	Port int `json:"port"`
+	Port  int      `json:"port"`
+	Names []string `json:"names"`
 }
+
+// MaxWebNames is the number of Web.Names.
+const MaxWebNames = 10
+
+var webName = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
 // Database: Path is empty for the default (<config dir>/adsbwatch.db). Validation never
 // touches the disk, so a missing drive cannot prevent the service from starting.
+// MaxGB is the largest size of the overflight database in GB (1024³ bytes), 0 = no limit.
 type Database struct {
-	Path            string `json:"path"`
-	RetentionMonths int    `json:"retention_months"` // track retention, 0 = unlimited; passes are kept forever
+	Path  string `json:"path"`
+	MaxGB int    `json:"max_gb"`
 }
+
+// BytesPerGB is the unit of MaxGB; only tests change it.
+var BytesPerGB = int64(1) << 30
+
+// LimitBytes is MaxGB in bytes.
+func (d Database) LimitBytes() int64 { return int64(d.MaxGB) * BytesPerGB }
+
+// MaxDBGB is the largest limit that can be set for the overflight database.
+const MaxDBGB = 10
 
 // MaxReflistURLs is the number of addresses the aircraft list can be built from.
 const MaxReflistURLs = 3
@@ -101,7 +125,7 @@ func nonEmpty(in []string) []string {
 const DefaultReflistURL = "https://github.com/wiedehopf/tar1090-db/raw/csv/aircraft.csv.gz"
 
 type Config struct {
-	// Language of the web interface and the mails: en, de, fr or es.
+	// Language of the web interface and the mails: en, de, fr, es, nl, it or pt.
 	Language string `json:"language"`
 	// Units shown in the web interface and the mails: metric, imperial or aviation.
 	// Stored values and the API are always metric.
@@ -127,9 +151,9 @@ func Default() Config {
 		Units:    units.Metric,
 		Receiver: Receiver{URL: "http://localhost:8080/data/aircraft.json", IntervalSec: 1, OfflineMinutes: 5},
 		House:    House{},
-		Zone:     Zone{RadiusKm: 3, HeightFromM: 0, HeightToM: 2000},
-		Web:      Web{Port: 8090},
-		Database: Database{RetentionMonths: 0},
+		Zone:     Zone{RadiusKm: 3, HeightFromM: 0, HeightToM: 2000, Selection: selection.Selection{Only: []string{}}},
+		Web:      Web{Port: 8090, Names: []string{}},
+		Database: Database{},
 		Reflist:  Reflist{URLs: []string{DefaultReflistURL}},
 		Display:  DefaultDisplay(),
 		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
@@ -170,7 +194,7 @@ func (c *Config) check(repair bool) []error {
 	if c.Timezone != "" && !validZone(c.Timezone) {
 		add(func() { c.Timezone = def.Timezone }, "err.timezone")
 	}
-	if u, err := url.Parse(c.Receiver.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if !webAddress(c.Receiver.URL) {
 		add(func() { c.Receiver.URL = def.Receiver.URL }, "err.cfg.receiver_url")
 	}
 	if c.Receiver.IntervalSec < 0.2 || c.Receiver.IntervalSec > 60 {
@@ -197,8 +221,26 @@ func (c *Config) check(repair bool) []error {
 	if c.Zone.HeightFromM >= c.Zone.HeightToM {
 		add(func() { c.Zone.HeightFromM, c.Zone.HeightToM = def.Zone.HeightFromM, def.Zone.HeightToM }, "err.cfg.zone_height")
 	}
+	entries, bad := splitEntries(c.Zone.Only)
+	for _, b := range bad {
+		add(func() { c.Zone.Only = entries }, "err.selection.entry", "where", i18n.E("settings.zone"), "entry", b)
+	}
 	if c.Web.Port < 1024 || c.Web.Port > 65535 {
 		add(func() { c.Web.Port = def.Web.Port }, "err.cfg.web_port")
+	}
+	names, wrong := []string{}, []string{}
+	for _, n := range c.Web.Names {
+		if webName.MatchString(n) && len(n) <= 253 {
+			names = append(names, n)
+		} else {
+			wrong = append(wrong, n)
+		}
+	}
+	for _, n := range wrong {
+		add(func() { c.Web.Names = names }, "err.cfg.web_name", "name", n)
+	}
+	if len(names) > MaxWebNames {
+		add(func() { c.Web.Names = names[:MaxWebNames] }, "err.cfg.web_names", "max", MaxWebNames)
 	}
 	if p := c.Database.Path; p != "" {
 		noPath := func() { c.Database.Path = def.Database.Path }
@@ -211,9 +253,12 @@ func (c *Config) check(repair bool) []error {
 			add(noPath, "err.cfg.db_dir")
 		}
 	}
+	if c.Database.MaxGB < 0 || c.Database.MaxGB > MaxDBGB {
+		add(func() { c.Database.MaxGB = def.Database.MaxGB }, "err.cfg.db_max", "max", MaxDBGB)
+	}
 	good := []string{}
 	for _, a := range c.Reflist.URLs {
-		if u, err := url.Parse(a); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(a) <= 2048 {
+		if webAddress(a) && len(a) <= 2048 {
 			good = append(good, a)
 		}
 	}
@@ -230,13 +275,36 @@ func (c *Config) check(repair bool) []error {
 	if badURL {
 		add(keepURLs, "err.reflist.url")
 	}
-	if c.Database.RetentionMonths < 0 || c.Database.RetentionMonths > 600 {
-		add(func() { c.Database.RetentionMonths = def.Database.RetentionMonths }, "err.cfg.retention")
-	}
 	c.Alarm.check(add)
 	c.Mail.check(add)
 	c.Display.check(add)
 	return e
+}
+
+// webAddress reports whether s is an http or https address that can be asked.
+func webAddress(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	n, err := strconv.Atoi(u.Port())
+	return err == nil && n >= 1 && n <= 65535
+}
+
+// splitEntries separates the entries that selection.Match can use from the others.
+func splitEntries(all []string) (good, bad []string) {
+	good = []string{}
+	for _, e := range all {
+		if selection.Valid(e) {
+			good = append(good, e)
+		} else {
+			bad = append(bad, e)
+		}
+	}
+	return good, bad
 }
 
 // ValidationError carries all validation problems.
@@ -261,15 +329,17 @@ func (v *ValidationError) Messages(lang string) []string {
 
 // Store keeps the current config, persists changes and notifies listeners.
 type Store struct {
-	path string
-	mu   sync.RWMutex
-	cur  Config
-	pw   string // mail password, stored in config.json but never part of Config
+	path     string
+	changing sync.Mutex // held during Change; taken before mu
+	mu       sync.RWMutex
+	cur      Config
+	pw       string // mail password, stored in config.json but never part of Config
 	// Settings lock (lock.go), stored the same way.
 	lockHash, lockSecret string
 	subs                 []func(old, new Config)
 	// What Open had to replace; empty after the next successful Update.
 	problems []error
+	changed  int64 // see Changed
 }
 
 // Open loads dir/config.json. A missing file yields the defaults and is created.
@@ -291,6 +361,7 @@ func Open(dir string) (*Store, error) {
 	case err != nil:
 		return nil, err
 	default:
+		b = TrimBOM(b)
 		fd := fileData{Config: s.cur}
 		problems, err := decodeLenient(b, &fd)
 		if err != nil {
@@ -321,8 +392,12 @@ func Open(dir string) (*Store, error) {
 	if err := s.migrateSecrets(); err != nil {
 		return nil, err
 	}
+	s.changed = time.Now().UnixMilli()
 	return s, nil
 }
+
+// TrimBOM removes the mark that some editors, mostly on Windows, put before the text.
+func TrimBOM(b []byte) []byte { return bytes.TrimPrefix(b, []byte("\ufeff")) }
 
 // hasField reports whether the top level of the JSON object contains the field.
 // Like encoding/json, it ignores the case of the name.
@@ -360,18 +435,39 @@ func (s *Store) Subscribe(f func(old, new Config)) {
 	s.mu.Unlock()
 }
 
-// Update validates, saves atomically and notifies. Nothing changes on error.
+// Changed is when the settings were read or last saved (Unix ms): another value means maybe other settings.
+func (s *Store) Changed() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.changed
+}
+
+// Update replaces the settings, see Change.
 func (s *Store) Update(c Config) error {
-	if p := c.Validate(); len(p) > 0 {
+	return s.Change(func(cur *Config, _ *string) error { *cur = c; return nil })
+}
+
+// Change lets f change the current settings and the mail password, validates them, saves them atomically and
+// notifies. Nothing changes on error. One change waits for the other, so that none is lost.
+func (s *Store) Change(f func(c *Config, mailPassword *string) error) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	old, pw := s.Get(), s.MailPassword()
+	c := clone(old)
+	if err := f(&c, &pw); err != nil {
+		return err
+	}
+	if p := append(append(c.Validate(), c.Alarm.checkNew(old.Alarm)...), c.Mail.checkNew(old.Mail)...); len(p) > 0 {
 		return &ValidationError{p}
 	}
 	s.mu.Lock()
-	old := s.cur
-	if err := s.write(c); err != nil {
+	fd := s.data(c)
+	fd.MailPassword = pw
+	if err := writeAtomic(s.path, fd); err != nil {
 		s.mu.Unlock()
 		return err
 	}
-	s.cur = clone(c)
+	s.cur, s.pw, s.changed = clone(c), pw, time.Now().UnixMilli()
 	s.problems = nil
 	subs := append([]func(old, new Config){}, s.subs...)
 	s.mu.Unlock()
@@ -425,9 +521,11 @@ func clone(c Config) Config {
 		return &v
 	}
 	c.House.Lat, c.House.Lon, c.House.ElevationM = cp(c.House.Lat), cp(c.House.Lon), cp(c.House.ElevationM)
+	c.Zone.Only = append([]string{}, c.Zone.Only...)
+	c.Web.Names = append([]string{}, c.Web.Names...)
 	c.Alarm.Rules = append([]AlarmRule{}, c.Alarm.Rules...)
 	for i := range c.Alarm.Rules {
-		c.Alarm.Rules[i].Hex = append([]string{}, c.Alarm.Rules[i].Hex...)
+		c.Alarm.Rules[i].Match = append([]string{}, c.Alarm.Rules[i].Match...)
 	}
 	c.Mail.Recipients = append([]string{}, c.Mail.Recipients...)
 	c.Reflist.URLs = append([]string{}, c.Reflist.URLs...)

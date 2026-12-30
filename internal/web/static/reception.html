@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon_32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon_192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title data-i18n="title.reception">ADSBWatch – Reception</title>
 <link rel="stylesheet" href="style.css">
@@ -30,16 +30,16 @@
   .tile .k { color:var(--mut); }
   .tile .v { font-size:24px; font-weight:700; margin:4px 0; }
   .tile .s { color:var(--mut); }
-  #p-totals h2 .now { font-weight:400; color:var(--mut); }
-  #dayswrap { overflow-x:auto; margin-top:12px; }
+  #dayswrap { overflow-x:auto; }
   #days { border-collapse:collapse; width:100%; white-space:nowrap; }
-  #days th, #days td { padding:5px 10px; text-align:right; border-bottom:1px solid var(--line); }
+  #days th, #days td { padding:5px 6px; text-align:right; border-bottom:1px solid var(--line); }
   #days th { background:var(--hd); font-weight:600; }
   #days thead tr.grp th { border-bottom:0; text-align:center; }
   #days th:first-child, #days td:first-child { text-align:left; }
   #days .sep { border-left:1px solid var(--line); }
   #days td.low { color:var(--bad); }
   #days td.tot { font-weight:600; }
+  #days tfoot td { font-weight:600; border-top:2px solid var(--line); }
   #days .mut { font-weight:400; }
   #bandsbox { margin-top:14px; }
   #bandsbox h3 { font-size:13px; margin:0 0 8px; }
@@ -50,6 +50,17 @@
   .band .n { font-weight:700; }
   .band .p { color:var(--mut); white-space:nowrap; }
   .quick { display:flex; flex-wrap:wrap; gap:6px; }
+  .brk { display:none; }
+  /* narrow, upright: three rows: 1 h to 30 days / Max and the dates / Yesterday and Last week, the receiver at the right */
+  @media (max-width:600px) {
+    #bars { display:flex; flex-wrap:wrap; align-items:center; gap:8px 6px; margin-bottom:12px; }
+    #bars .bar, #ranges, #dates { display:contents; }
+    #bars button { padding:4px 8px; }
+    .brk { display:block; flex-basis:100%; height:0; order:1; }
+    #ranges button:last-child, #pick { order:2; }
+    .quick { order:3; flex-basis:100%; flex-wrap:nowrap; }
+    #rcv { order:4; flex-basis:100%; text-align:right; margin-left:0; }
+  }
   .grid2 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:12px; }
   .grid2 .wide { grid-column:1 / -1; }
   @media (max-width:900px) { .grid2 { grid-template-columns:minmax(0, 1fr); } }
@@ -71,17 +82,19 @@
   #l-dirs { flex:none; flex-direction:column; flex-wrap:nowrap; margin-top:0; }
   #err, #dbdown { color:var(--bad); }
   #err:empty { display:none; }
+  main.without > :not(#bars):not(#err):not(#loading) { display:none; } /* no figures of another period */
 </style>
 </head>
 <body>
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><a href="stats.html" data-i18n="nav.stats">Statistics</a><span data-i18n="nav.reception">Reception</span><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
-<div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div></div>
-<div class="bar"><div id="dates"><div class="pick" id="pick"><input type="date" id="d-from" data-i18n-aria="reception.date_from"><span>–</span><input type="date" id="d-to" data-i18n-aria="reception.date_to"></div><div class="quick"><button type="button" id="q-yest" data-i18n="reception.yesterday">Yesterday</button><button type="button" id="q-week" data-i18n="reception.last_week">Last week</button></div></div><span class="mut" id="rcv"></span></div>
-<div class="panel" id="p-totals"><h2><span id="totalsTitle"></span><span class="now" id="totalsNote"></span></h2><div class="pb"><div id="tiles"></div><p class="mut" id="totalsSince"></p><div id="bandsbox"><h3 data-i18n="reception.bands">ADS-B positions by distance</h3><div id="bands"></div></div><div id="dayswrap"><table id="days"></table></div></div></div>
+<div id="bars"><div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div></div><span class="brk"></span><div class="bar"><div id="dates"><div class="pick" id="pick"><input type="date" id="d-from" data-i18n-aria="reception.date_from"><span>–</span><input type="date" id="d-to" data-i18n-aria="reception.date_to"></div><div class="quick"><button type="button" id="q-yest" data-i18n="reception.yesterday">Yesterday</button><button type="button" id="q-week" data-i18n="reception.last_week">Last week</button></div></div><span class="mut" id="rcv"></span></div></div>
+<p class="mut" id="loading" role="status" data-i18n="common.loading" hidden>Loading …</p>
+<div class="panel" id="p-totals"><h2><span id="totalsTitle"></span></h2><div class="pb"><div id="tiles"></div><p class="mut" id="totalsSince"></p><div id="bandsbox"><h3 data-i18n="reception.bands">ADS-B positions by distance</h3><div id="bands"></div></div></div></div>
 <p id="err" role="alert"></p>
 <p id="dbdown" data-i18n="reception.db_down" hidden>Database unreachable: only values still in memory are shown.</p>
 <p class="mut" id="hourlyNote" data-i18n="reception.hourly" hidden></p>
+<p class="mut" id="partialNote" hidden></p>
 <div class="grid2" id="panels">
   <div class="panel wide" id="p-msgs"><h2><span data-i18n="reception.msgs">Messages</span><span class="now"></span></h2><div class="pb">
     <div id="c-msgs"></div>
@@ -104,6 +117,7 @@
     <p class="mut" id="cpuHint" data-i18n="reception.cpu_hint">Computing load of the decoder program on the device that receives the aircraft data. 100 % = one processor core fully used.</p></div></div>
 </div>
 <p class="mut" id="hint" data-i18n="reception.spread_hint" hidden>The shaded area shows minimum and maximum.</p>
+<div class="panel" id="p-days" hidden><h2><span data-i18n="reception.days">Day by day</span><span class="now" id="totalsNote"></span></h2><div class="pb"><div id="dayswrap"><table id="days"></table></div></div></div>
 </main>
 <script>
 "use strict";
@@ -378,7 +392,7 @@ function legendOf(data) {
 function now(id, text) { $("p-" + id).querySelector(".now").textContent = text; }
 function nowValue(id, value, format) { now(id, value == null ? "" : t("reception.now", { value: format(value) })); }
 
-function render(data, around, name) {
+function render(data, around, name, rec) {
   // distances arrive in metres
   var factor = 1 / 1000 / U.size("dist");
   ["max", "typical"].forEach(function(k) {
@@ -403,8 +417,8 @@ function render(data, around, name) {
   $("p-dirs").hidden = heard && !!data.recent.msgs && !around.max.some(function(v) { return v != null; });
   $("h-device").hidden = $("p-temp").hidden && $("p-devcpu").hidden && $("p-cpu").hidden;
 
-  var peak = null;
-  data.series.range_max.max.forEach(function(v) { if (v != null && (peak == null || v > peak)) peak = v; });
+  // the largest range of the period: the server's, the same time as the graphs
+  var peak = rec.totals.range_m ? rec.totals.range_m * factor : null;
   charts.range.options.refLines = peak == null ? [] : [{ value: peak }];
   // With the reference of the last 7 days its band replaces the one of the messages.
   var ref = data.ref && filled(data.ref.avg) ? data.ref : null;
@@ -447,6 +461,9 @@ function render(data, around, name) {
 
   $("dbdown").hidden = data.db_ok;
   $("hourlyNote").hidden = !data.hourly;
+  var since = data.partial_since || around.partial_since || rec.partial_since;
+  $("partialNote").hidden = !since;
+  $("partialNote").textContent = since ? t("reception.partial_since", { date: stamp(since) }) : "";
   $("hint").hidden = data.step_s <= 60;
   fit();
 }
@@ -477,7 +494,13 @@ function dateText(date) {
   return new Intl.DateTimeFormat(I18N.locale, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" }).format(new Date(date + "T12:00:00Z"));
 }
 function periodText() { return win.from === win.to ? dateText(win.from) : dateText(win.from) + " – " + dateText(win.to); }
-var loaded = 0, request = 0;
+var loaded = 0, request = 0, shown = null; // shown: the period of the figures on the page
+// without hides the figures while they belong to another period than the one chosen.
+function without(on, loading) {
+  document.querySelector("main").classList.toggle("without", on);
+  $("loading").hidden = !loading;
+  if (on) shown = null;
+}
 function get(path) {
   return fetch(I18N.url(path)).then(function(r) {
     if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", { code: r.status })); });
@@ -488,29 +511,37 @@ function load() {
   var id = ++request, name = range, ref = ["1h", "6h", "24h"].indexOf(name) >= 0;
   var sel = name === "dates" ? "from=" + win.from + "&to=" + win.to : "range=" + name;
   loaded = Date.now();
+  $("d-from").max = $("d-to").max = today();
+  var slow = sel === shown ? 0 : setTimeout(function() { if (id === request) { $("err").textContent = ""; without(true, true); } }, 500);
   Promise.all([
     get("/api/metrics?" + sel + "&keys=" + KEYS + (ref ? "&ref7=msgs" : "")),
     get("/api/metrics/directions?" + sel),
-    name === "dates" ? get("/api/reception/days?from=" + win.from + "&to=" + win.to)
-      : name === "max" ? get("/api/reception/days?from=" + shift(today(), -399) + "&to=" + today())
-      : get("/api/reception/window?range=" + name)
+    get("/api/reception?" + sel)
   ]).then(function(got) {
+    clearTimeout(slow);
     if (id !== request) return; // another range has been chosen meanwhile
     $("err").textContent = "";
-    render(got[0], got[1], name);
+    without(false); // before drawing, which needs the widths
+    shown = sel;
+    render(got[0], got[1], name, got[2]);
     totals(got[2], name);
   }).catch(function(e) {
-    if (id === request) $("err").textContent = e.message;
+    clearTimeout(slow);
+    if (id !== request) return;
+    if (sel !== shown) without(true);
+    $("err").textContent = e.message;
   });
   status();
 }
 // Block "Totals": five tiles of the figures of exactly the time the graphs show.
-function big(v) { return v >= 1e6 ? I18N.short(v / 1e6) + " M" : whole(Math.round(v)); }
-function tile(k, v, lines) {
+function big(v) { return I18N.abbr(v); }
+function exact(v) { return whole(Math.round(v)); }
+function tile(k, v, lines, exactValue) {
   var e = document.createElement("div"), x;
   e.className = "tile";
   [["k", k], ["v", v]].concat(lines.map(function(l) { return ["s", l]; })).forEach(function(p) {
     x = document.createElement("div"); x.className = p[0]; x.textContent = p[1]; e.appendChild(x);
+    if (p[0] === "v" && exactValue) x.title = exactValue;
   });
   $("tiles").appendChild(e);
 }
@@ -518,10 +549,10 @@ function tile(k, v, lines) {
 function dayLabel(date) {
   return new Intl.DateTimeFormat(I18N.locale, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date + "T12:00:00Z"));
 }
-function daysTable(days) {
+function daysTable(days, T) {
   var tb = $("days");
   tb.textContent = "";
-  $("dayswrap").hidden = !days.length;
+  $("p-days").hidden = !days.length;
   // Without a tag the cells of a day: the first is the day, the others are numbers.
   function row(parent, cells, tag) {
     var tr = document.createElement("tr");
@@ -532,6 +563,7 @@ function daysTable(days) {
         e.textContent = c.text;
         if (c.cls) e.className = c.cls;
       } else e = Cells.td(i ? "number" : "day", c.text, c.cls);
+      if (c.exact) e.title = c.exact;
       if (c.span) e.colSpan = c.span;
       tr.appendChild(e);
     });
@@ -539,31 +571,39 @@ function daysTable(days) {
     return tr;
   }
   var head = document.createElement("thead");
-  row(head, [{ text: "" }, { text: "", cls: "sep" }, { text: t("reception.aircraft"), span: 4, cls: "sep" },
-    { text: t("reception.tile_positions"), span: 3, cls: "sep" }, { text: "", span: 2, cls: "sep" }], "th").className = "grp";
+  row(head, [{ text: "" }, { text: "", cls: "sep" }, { text: t("reception.aircraft"), span: 5, cls: "sep" },
+    { text: t("reception.tile_positions"), span: 3, cls: "sep" }, { text: "", span: 3, cls: "sep" }], "th").className = "grp";
   row(head, [{ text: t("reception.col_day") }, { text: t("reception.msgs"), cls: "sep" },
-    { text: "ADS-B", cls: "sep" }, { text: "MLAT" }, { text: t("reception.col_nopos") }, { text: t("reception.col_total") },
+    { text: "ADS-B", cls: "sep" }, { text: "MLAT" }, { text: t("reception.col_nopos") }, { text: t("reception.col_total") }, { text: t("reception.col_new") },
     { text: "ADS-B", cls: "sep" }, { text: "MLAT" }, { text: t("reception.col_total") },
-    { text: t("reception.tile_avail"), cls: "sep" }, { text: t("reception.tile_range") }], "th");
+    { text: t("reception.tile_avail"), cls: "sep" }, { text: t("reception.col_missing") }, { text: t("reception.tile_range") }], "th");
   tb.appendChild(head);
   var body = document.createElement("tbody");
   days.forEach(function(d) {
-    var pct = Math.floor(d.availability * 1000) / 10, a = d.aircraft;
+    var pct = d.availability, a = d.aircraft;
     var tr = row(body, [
-      { text: dayLabel(d.date) + (d.today ? " (" + t("reception.so_far") + ")" : "") },
-      { text: big(d.messages), cls: "sep" },
-      { text: whole(a.adsb), cls: "sep" }, { text: whole(a.mlat) }, { text: whole(a.nopos) }, { text: whole(a.total), cls: "tot" },
-      { text: big(d.pos_adsb), cls: "sep" }, { text: big(d.pos_mlat) }, { text: big(d.pos_adsb + d.pos_mlat), cls: "tot" },
-      { text: I18N.num(pct, 1) + " %", cls: pct < 100 ? "sep low" : "sep" },
+      { text: (d.cut ? t("reception.day_from", { day: dayLabel(d.date), time: stamp(d.from, true) }) : dayLabel(d.date)) + (d.today ? " (" + t("reception.so_far") + ")" : "") },
+      { text: big(d.messages), exact: exact(d.messages), cls: "sep" },
+      { text: whole(a.adsb), cls: "sep" }, { text: whole(a.mlat) }, { text: whole(a.nopos) }, { text: whole(a.total) }, { text: whole(d.new), cls: "tot" },
+      { text: big(d.pos_adsb), exact: exact(d.pos_adsb), cls: "sep" }, { text: big(d.pos_mlat), exact: exact(d.pos_mlat) }, { text: big(d.pos_adsb + d.pos_mlat), exact: exact(d.pos_adsb + d.pos_mlat), cls: "tot" },
+      { text: I18N.num(pct, 1) + " %", cls: pct < 100 ? "sep low" : "sep" }, { text: whole(d.missing_minutes) },
       { text: d.range_m ? dist(d.range_m / 1000 / U.size("dist")) : "–" }]);
     var first = tr.firstChild;
     first.title = first.dataset.full ? first.dataset.full + "\n" + d.date : d.date;
   });
   tb.appendChild(body);
+  // Sum row: the aircraft only under "New" (a plane seen on two days counts once there).
+  var foot = document.createElement("tfoot"), none = "–";
+  row(foot, [{ text: t("reception.col_sum") }, { text: big(T.messages), exact: exact(T.messages), cls: "sep" },
+    { text: none, cls: "sep" }, { text: none }, { text: none }, { text: none }, { text: whole(T.aircraft.total), cls: "tot" },
+    { text: big(T.pos_adsb), exact: exact(T.pos_adsb), cls: "sep" }, { text: big(T.pos_mlat), exact: exact(T.pos_mlat) }, { text: big(T.pos_adsb + T.pos_mlat), exact: exact(T.pos_adsb + T.pos_mlat), cls: "tot" },
+    { text: I18N.num(T.availability, 1) + " %", cls: T.availability < 100 ? "sep low" : "sep" }, { text: whole(T.missing_minutes) },
+    { text: T.range_m ? dist(T.range_m / 1000 / U.size("dist")) : none }]).className = "sum";
+  tb.appendChild(foot);
 }
 // Distance bands: fixed in km (80 ... 400), named in the unit chosen, rounded.
 var BAND_KM = [80, 160, 240, 320, 400];
-function bandsView(bands) {
+function bandsView(bands, shares) {
   var box = $("bands"), sum = 0, top = 0, unit = U.sym("dist");
   box.textContent = "";
   bands.forEach(function(n) { sum += n; if (n > top) top = n; });
@@ -581,7 +621,7 @@ function bandsView(bands) {
     x = document.createElement("div");
     var a = document.createElement("span"), b = document.createElement("span");
     a.className = "n"; a.textContent = big(n);
-    b.className = "p"; b.textContent = I18N.num(n / sum * 100, 1) + " %";
+    b.className = "p"; b.textContent = I18N.num(shares[i], 0) + " %";
     x.appendChild(a); e.appendChild(x); e.appendChild(b);
     box.appendChild(e);
   });
@@ -594,44 +634,37 @@ function stamp(ms, onlyTime) {
 }
 function dayOf(ms) { return new Intl.DateTimeFormat("en-CA", { timeZone: I18N.tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms)); }
 function rangeName(name) { return t("reception.range." + name); }
-// What the block shows, from the answer of /api/reception/days (chosen days, Max) or /api/reception/window (buttons).
-function ofDays(d, name) {
-  var T = d.totals, none = !T.days, since = "";
-  if (name === "dates") since = none ? t("reception.no_days") : d.since > win.from ? t("reception.since", { date: dateText(d.since) }) : "";
-  else if (none) since = t("reception.no_days");
-  var avg = name === "dates" || T.avg_days >= 7;
+// What the block shows, from the answer of /api/reception (the server has done all the counting).
+function ofReception(d, name) {
+  var T = d.totals, none = !T.minutes && !T.messages, first = d.partial && d.count_start ? d.count_start : d.start;
+  var table = !!(d.days && d.days.length), since = "";
+  if (none) since = t("reception.no_days");
+  else if (d.partial) since = t(table ? "reception.since" : "reception.since_window", { date: table ? dateText(dayOf(d.count_start)) : stamp(d.count_start) });
+  var avg = T.avg_days > 0;
   return { none: none, title: name === "dates" ? t("reception.totals", { period: periodText() })
-      : d.since ? t("reception.totals_window", { range: rangeName(name), start: dateText(d.since) }) : t("reception.totals", { period: rangeName(name) }),
-    note: t("reception.totals_note", { zone: d.zone }), since: since, days: d.days, T: T,
+      : name === "max" ? t("reception.totals_window", { range: rangeName(name), start: dateText(dayOf(first)) })
+      : t("reception.totals_window", { range: rangeName(name), start: stamp(first) }),
+    note: table ? t("reception.totals_note", { zone: d.zone }) : "", since: since, days: d.days || [], T: T,
     avgMsgs: avg ? T.avg_messages : null, avgAC: avg ? T.avg_aircraft : null, avgPos: avg ? T.avg_pos_adsb + T.avg_pos_mlat : null,
-    rangeDay: T.range_m ? dateText(T.range_date) : "", avail: d.since ? T.availability : null, missing: T.missing_minutes,
-    from: name === "dates" ? win.from : d.since || today(), to: today() };
-}
-function ofWindow(d, name) {
-  var T = d.totals, none = !d.since, first = d.partial ? d.since : d.start;
-  var long = T.expected >= 7 * 1440, f = long ? 1440 / T.expected : 0;
-  return { none: none, title: t("reception.totals_window", { range: rangeName(name), start: stamp(first) }), note: "",
-    since: d.partial ? t("reception.since_window", { date: stamp(d.since) }) : none ? t("reception.no_days") : "", days: [], T: T,
-    avgMsgs: long ? T.messages * f : null, avgAC: null, avgPos: long ? (T.pos_adsb + T.pos_mlat) * f : null,
-    rangeDay: T.range_m ? (long ? dateText(dayOf(T.range_ts)) : stamp(T.range_ts, dayOf(T.range_ts) === dayOf(d.end))) : "",
+    rangeDay: T.range_ts ? (table ? dateText(dayOf(T.range_ts)) : stamp(T.range_ts, dayOf(T.range_ts) === dayOf(d.end))) : "",
     avail: none ? null : T.availability, missing: T.missing_minutes, from: dayOf(first), to: dayOf(d.end) };
 }
 function totals(d, name) {
-  var m = name === "dates" || name === "max" ? ofDays(d, name) : ofWindow(d, name), T = m.T, none = m.none, dash = "–";
+  var m = ofReception(d, name), T = m.T, none = m.none, dash = "–";
   $("totalsTitle").textContent = m.title;
   $("totalsNote").textContent = m.note;
   if (name !== "dates") { $("d-from").value = m.from; $("d-to").value = m.to; } // the days the buttons touch, grey
   $("tiles").textContent = "";
-  var perDay = function(v) { return v == null ? [] : [t("reception.per_day", { value: big(v) })]; };
-  tile(t("reception.msgs"), none ? dash : big(T.messages), none ? [] : perDay(m.avgMsgs));
+  var perDay = function(v) { return v == null ? [] : [tn("reception.per_day", T.avg_days, { value: big(v) })]; };
+  tile(t("reception.msgs"), none ? dash : big(T.messages), none ? [] : perDay(m.avgMsgs), none ? "" : exact(T.messages));
   tile(t("reception.tile_aircraft"), none ? dash : whole(T.aircraft.total), none ? [] : [
     t("reception.ac_split", { adsb: whole(T.aircraft.adsb), mlat: whole(T.aircraft.mlat), nopos: whole(T.aircraft.nopos) })].concat(perDay(m.avgAC)));
   tile(t("reception.tile_positions"), none ? dash : big(T.pos_adsb + T.pos_mlat), none ? [] : [
-    t("reception.pos_split", { adsb: big(T.pos_adsb), mlat: big(T.pos_mlat) })].concat(perDay(m.avgPos)));
+    t("reception.pos_split", { adsb: big(T.pos_adsb), mlat: big(T.pos_mlat) })].concat(T.pos_no_dist ? [t("reception.no_dist", { n: big(T.pos_no_dist) })] : [], perDay(m.avgPos)), none ? "" : exact(T.pos_adsb + T.pos_mlat));
   tile(t("reception.tile_range"), T.range_m ? dist(T.range_m / 1000 / U.size("dist")) : dash, T.range_m ? [t("reception.adsb_only", { day: m.rangeDay })] : []);
-  tile(t("reception.tile_avail"), m.avail != null ? I18N.num(m.avail * 100, 1) + " %" : dash, m.avail != null ? [t("reception.missing", { n: whole(m.missing) })] : []);
-  daysTable(m.days);
-  bandsView(T.bands);
+  tile(t("reception.tile_avail"), m.avail != null ? I18N.num(m.avail, 1) + " %" : dash, m.avail != null ? [t("reception.missing", { n: whole(m.missing) })] : []);
+  daysTable(m.days, T);
+  bandsView(T.bands, T.band_pct);
   $("totalsSince").textContent = m.since;
 }
 function receiverState(kind, text) {
@@ -682,7 +715,6 @@ function picked() {
   if (to < from) { if (this === $("d-from")) to = from; else from = to; }
   choose("dates", { from: from, to: to });
 }
-$("d-from").max = $("d-to").max = today();
 $("d-from").onchange = $("d-to").onchange = picked;
 $("q-yest").onclick = function() { var d = shift(today(), -1); choose("dates", { from: d, to: d }); };
 // Monday to Sunday of the week before this one
@@ -692,8 +724,14 @@ $("q-week").onclick = function() {
 };
 
 // Updated only while the page can be seen.
-function due() { if (!document.hidden && Date.now() - loaded >= interval() - 1000) load(); }
+// After a failure again after a minute, however long the range is.
+function due() { if (!document.hidden && Date.now() - loaded >= ($("err").textContent ? 60000 : interval()) - 1000) load(); }
 document.addEventListener("visibilitychange", due);
+var converting = false;
+document.addEventListener("figureswork", function(e) {
+  if (converting && e.detail !== "converting") load(); // the old figures are there now
+  converting = e.detail === "converting";
+});
 setInterval(due, 5000);
 setInterval(function() { if (!document.hidden) status(); }, 15000);
 mark();

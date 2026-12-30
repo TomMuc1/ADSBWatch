@@ -40,6 +40,7 @@ const (
 	PhaseDownload = "download" // fetching from the address or receiving the upload
 	PhaseImport   = "import"
 	PhaseApply    = "apply" // bringing the known aircraft in line
+	PhaseHeld     = "held"  // no work on the list: databases are being uploaded, replaced or cleared (claim.go)
 )
 
 // ErrBusy refuses a job while another one is running.
@@ -52,7 +53,7 @@ var ErrNotLoaded = i18n.E("err.reflist.not_loaded")
 type Job struct {
 	Running bool
 	Phase   string
-	Part    int   // address being loaded (1-based) of Parts, 0 = not a load from addresses
+	Part    int // address being loaded (1-based) of Parts, 0 = not a load from addresses
 	Parts   int
 	Done    int64 // bytes of the current phase
 	Total   int64 // 0 = unknown
@@ -66,6 +67,14 @@ type State struct {
 	Job    Job
 }
 
+// ID tells one loaded list from another; "" = none.
+func (s State) ID() string {
+	if !s.Loaded {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d", s.Origin.TimeMs(), s.Origin.Entries)
+}
+
 // Options configure a Manager.
 type Options struct {
 	// Dir is the data folder (the one with aircraft.db); it is asked before every job.
@@ -74,11 +83,13 @@ type Options struct {
 	Free func(dir string) (uint64, error)
 	// Changed is called after a list was installed (loaded = true) or removed, while the
 	// job still counts as running. It is never called with a lock of the Manager held.
-	Changed func(loaded bool)
+	// The context ends when the service stops.
+	Changed func(ctx context.Context, loaded bool)
 	Logf    func(format string, args ...interface{}) // optional
 
 	maxBytes int64         // tests; 0 = MaxBytes
 	stall    time.Duration // tests; 0 = stallTimeout
+	deleting func()        // tests; called before the file of a list is deleted
 }
 
 // Manager is safe for concurrent use.
@@ -166,25 +177,30 @@ func (m *Manager) OpenExisting() error {
 }
 
 // CopyTo copies the loaded list to a new file at dst. A list never changes after it was
-// built, so a copy of the file is consistent; the lock keeps it from being replaced meanwhile.
+// built, and an open file stays readable when it is replaced or deleted: copying needs no lock,
+// which every lookup would wait for.
 func (m *Manager) CopyTo(dst string) error {
 	m.listMu.RLock()
-	defer m.listMu.RUnlock()
 	if m.list == nil {
+		m.listMu.RUnlock()
+		if _, err := Open(filepath.Join(m.opt.Dir(), FileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err // there is one, but it is damaged
+		}
 		return ErrNotLoaded
 	}
-	if err := m.copyList(m.path, dst); err != nil {
+	src, err := os.Open(m.path)
+	m.listMu.RUnlock()
+	if err == nil {
+		defer src.Close()
+		err = copyList(src, dst)
+	}
+	if err != nil {
 		return i18n.E("err.reflist.write", "error", err.Error())
 	}
 	return nil
 }
 
-func (m *Manager) copyList(from, to string) error {
-	src, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
+func copyList(src io.Reader, to string) error {
 	if err := removeDB(to); err != nil {
 		return err
 	}
@@ -386,23 +402,31 @@ func (m *Manager) Remove() error {
 		return err
 	}
 	m.listMu.Lock()
+	old, path := m.list, m.path
+	m.list = nil
+	m.listMu.Unlock()
 	var err error
-	if m.list == nil {
+	if old == nil {
 		// A damaged file is not open but must be removable too.
-		m.path = filepath.Join(m.opt.Dir(), FileName)
-		if _, e := os.Stat(m.path); e != nil {
+		path = filepath.Join(m.opt.Dir(), FileName)
+		if _, e := os.Stat(path); e != nil {
 			err = ErrNotLoaded
 		}
 	}
 	if err == nil {
-		if e := removeDB(m.path); e != nil {
+		// Without the lock: the card can take seconds, and every lookup would wait.
+		if m.opt.deleting != nil {
+			m.opt.deleting()
+		}
+		if e := removeDB(path); e != nil {
 			err = i18n.E("err.reflist.write", "error", e.Error())
-		} else if m.list != nil {
-			m.list.Close()
-			m.list = nil
+			m.listMu.Lock()
+			m.list = old
+			m.listMu.Unlock()
+		} else if old != nil {
+			old.Close()
 		}
 	}
-	m.listMu.Unlock()
 	if err != nil {
 		m.finish(err)
 		return err
@@ -416,7 +440,7 @@ func (m *Manager) Remove() error {
 
 func (m *Manager) changed(loaded bool) {
 	if m.opt.Changed != nil {
-		m.opt.Changed(loaded)
+		m.opt.Changed(m.ctx, loaded)
 	}
 }
 
@@ -582,8 +606,6 @@ func (m *Manager) install(dir string, files []source) (err error) {
 }
 
 func (m *Manager) replace(part, final string) error {
-	m.listMu.Lock()
-	defer m.listMu.Unlock()
 	if err := os.Rename(part, final); err != nil {
 		return i18n.E("err.reflist.write", "error", err.Error())
 	}
@@ -591,10 +613,13 @@ func (m *Manager) replace(part, final string) error {
 	if err != nil {
 		return err
 	}
-	if m.list != nil {
-		m.list.Close()
-	}
+	m.listMu.Lock()
+	old := m.list
 	m.list, m.path = l, final
+	m.listMu.Unlock()
+	if old != nil {
+		old.Close() // frees the space of the old file, which can take seconds
+	}
 	return nil
 }
 

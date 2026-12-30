@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"adsbwatch/internal/backup"
 	"adsbwatch/internal/i18n"
 )
 
@@ -35,7 +36,8 @@ type backupJobs struct {
 type jobResult struct {
 	token string
 	at    time.Time
-	err   error // nil = done
+	err   error  // nil = done
+	note  string // packed, what is to be said about a done one
 }
 
 // errBusy is the answer while another job runs.
@@ -69,12 +71,28 @@ func (j *backupJobs) start(kind, token string, now time.Time) error {
 }
 
 // finish frees the slot and keeps the outcome of its token (err nil = done).
-func (j *backupJobs) finish(now time.Time, err error) {
+func (j *backupJobs) finish(now time.Time, err error) { j.finishNote(now, err, "") }
+
+// finishNote is finish with a packed note about what is done.
+func (j *backupJobs) finishNote(now time.Time, err error, note string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.record(j.token, now, err)
+	if n := len(j.results); j.token != "" && err == nil {
+		j.results[n-1].note = note
+	}
 	j.kind, j.started, j.token = "", time.Time{}, ""
 }
+
+// running reports whether the slot is taken.
+func (j *backupJobs) running() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.kind != ""
+}
+
+// CopiesOnCard reports whether a backup or a restore may have copies of the databases on the card for now.
+func (s *Server) CopiesOnCard() bool { return s.jobs.running() || s.pending.any() }
 
 // failed keeps a failure for token without taking the slot.
 func (j *backupJobs) failed(token string, now time.Time, err error) {
@@ -122,6 +140,38 @@ type backupJobDTO struct {
 	// Token is the state of the asked token: running, done, failed or unknown.
 	Token string `json:"token"`
 	Error string `json:"error,omitempty"`
+	Note  string `json:"note,omitempty"` // about a done download, e.g. what it lacks
+	// Replaces is what a checked upload, whose id is the token, would replace while it waits.
+	Replaces []backup.Kind `json:"replaces,omitempty"`
+	// BootMS is the start of this process. Result is what a restore or "Clear" has done at that start.
+	BootMS int64      `json:"boot_ms"`
+	Result *resultDTO `json:"result,omitempty"`
+}
+
+// resultDTO is the outcome of a restore or "Clear".
+type resultDTO struct {
+	TimeMS   int64         `json:"time_ms"`
+	Kinds    []backup.Kind `json:"kinds"`
+	Cleared  bool          `json:"cleared"`
+	LimitOff bool          `json:"limit_off"`
+	// PasswordMissing: the restored settings need a mail password and there is none.
+	PasswordMissing bool   `json:"password_missing"`
+	Error           string `json:"error,omitempty"`
+}
+
+// result is shown for jobKeep.
+func (s *Server) result(r *http.Request) *resultDTO {
+	x := s.Restored
+	if x == nil || s.now().Sub(x.Time) > jobKeep {
+		return nil
+	}
+	out := &resultDTO{TimeMS: x.Time.UnixMilli(), Kinds: x.Kinds, Cleared: x.Cleared, LimitOff: x.LimitOff}
+	if x.Err != nil {
+		out.Error = s.msg(r, x.Err)
+	} else if x.Has(backup.KindSettings) && s.Config != nil {
+		out.PasswordMissing = s.Config.Get().Mail.User != "" && !s.Config.MailPasswordSet()
+	}
+	return out
 }
 
 // state describes the slot and token for a reply in lang.
@@ -142,7 +192,7 @@ func (j *backupJobs) state(token, lang string, now time.Time) backupJobDTO {
 			if r.token != token {
 				continue
 			}
-			out.Token = "done"
+			out.Token, out.Note = "done", i18n.Unpack(lang, r.note)
 			if r.err != nil {
 				out.Token, out.Error = "failed", i18n.Msg(lang, r.err)
 			}
@@ -152,7 +202,7 @@ func (j *backupJobs) state(token, lang string, now time.Time) backupJobDTO {
 }
 
 // backupJob serves GET /api/backup/job[?token=…]: which job runs since when, and the state
-// of the download with this token.
+// of the download with this token or of the uploaded backup with this id.
 func (s *Server) backupJob(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
@@ -163,5 +213,8 @@ func (s *Server) backupJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid token", http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, s.jobs.state(token, s.lang(r), s.now()))
+	out := s.jobs.state(token, s.lang(r), s.now())
+	out.Replaces = s.pending.waiting(token)
+	out.BootMS, out.Result = s.Started.UnixMilli(), s.result(r)
+	writeJSON(w, out)
 }

@@ -221,3 +221,20 @@ func TestNoGermanInPages(t *testing.T) {
 		}
 	}
 }
+
+// Every language has the abbreviations of large numbers (fmt.million, fmt.billion) and the decimal sign.
+func TestNumberAbbreviations(t *testing.T) {
+	for _, lang := range Columns {
+		for _, key := range []string{"fmt.million", "fmt.billion"} {
+			if s := T(lang, key, "n", "X"); !strings.Contains(s, "X") || len(s) < 2 {
+				t.Errorf("%s %s: %q", lang, key, s)
+			}
+			if raw, ok := table[key]; !ok || raw[lang] == "" {
+				t.Errorf("%s %s: no own text", lang, key)
+			}
+		}
+		if table["fmt.decimal"][lang] == "" {
+			t.Errorf("%s: no decimal sign", lang)
+		}
+	}
+}

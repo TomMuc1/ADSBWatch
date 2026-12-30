@@ -6,20 +6,24 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
-	"strings"
 	"sync"
 	"time"
 
 	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/ownreceiver"
 	"adsbwatch/internal/safe"
 )
 
 const (
+	// SampleEvery is how often the service reads the values of this computer.
+	SampleEvery = 5 * time.Second
+	// minStatsWindow is the shortest statistics window taken, in seconds.
+	minStatsWindow = 30.0
+
 	// stats.json is fetched once per clock minute, in its second half, so that
 	// every minute record gets exactly one set of statistics.
 	statsSecond = 30
@@ -27,8 +31,8 @@ const (
 	// rest of the minute is left for the answer to arrive and be taken.
 	statsLastSecond = 50
 
-	receiverEvery = time.Hour
-	retryEvery    = time.Minute // receiver.json after a failure other than 404
+	receiverEvery = time.Minute // the receiver may be switched by hand
+	retryEvery    = time.Minute // status.json after a failure
 	checkEvery    = 5 * time.Second
 	fetchTimeout  = 5 * time.Second
 	maxBody       = 1 << 20
@@ -54,11 +58,17 @@ const (
 // is kept in memory only and never logged.
 type Receiver struct {
 	Logf func(format string, args ...interface{}) // default log.Printf
+	// OnFile, if set, gets every file taken over, by its source name ("stats", "receiver",
+	// "status") and the time of the request: new windows of stats.json, receiver.json ("{}"
+	// when there is none) and status.json. It is called with the lock of the Receiver held
+	// and must not call back into it. For the counter of the core v2 (figures/count).
+	OnFile func(src string, body []byte, at time.Time)
 
 	aircraftURL func() string
 	client      *http.Client
-	statusPath  string                // PiAware's status.json on this computer
+	statusPath  string                 // PiAware's status.json on this computer
 	isLocal     func(host string) bool // whether a host name or address is this computer
+	wake        chan struct{}
 
 	mu           sync.Mutex
 	base         string    // aircraft.json URL the values below belong to
@@ -71,6 +81,7 @@ type Receiver struct {
 	pending      *adsb.Stats // not yet taken
 	lastEnd      float64     // end of the newest statistics window seen
 	lat, lon     *float64
+	decoder      string // named by receiver.json
 	nextStatus   schedule
 	host         adsb.Host       // last status.json
 	hostTime     *float64        // last time stamp seen in it
@@ -105,9 +116,9 @@ func (s schedule) due(now time.Time) bool {
 // NewReceiver creates a Receiver. aircraftURL returns the aircraft.json URL
 // currently in use, "" if there is none (replay).
 func NewReceiver(aircraftURL func() string) *Receiver {
-	return &Receiver{Logf: log.Printf, aircraftURL: aircraftURL, client: &http.Client{},
-		statusPath: piawareStatusPath, isLocal: isLocalHost, reported: map[string]bool{},
-		fr24Port: fr24DefaultPort}
+	return &Receiver{Logf: log.Printf, aircraftURL: aircraftURL, client: ownreceiver.NewClient(),
+		statusPath: piawareStatusPath, isLocal: ownreceiver.IsLocalHost, reported: map[string]bool{},
+		fr24Port: fr24DefaultPort, wake: make(chan struct{}, 1)}
 }
 
 // Run keeps the values up to date until ctx is cancelled.
@@ -120,7 +131,21 @@ func (r *Receiver) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-r.wake:
 		}
+	}
+}
+
+// Refresh fetches receiver.json again at once and forgets the values of the decoder: another
+// one may run at the same address now.
+func (r *Receiver) Refresh() {
+	r.mu.Lock()
+	r.nextReceiver = schedule{}
+	r.decoderAt, r.decoderUptime, r.samplesDropped = time.Time{}, nil, nil
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -169,19 +194,21 @@ func (r *Receiver) Host(now time.Time) (temp, cpu *float64) {
 
 // HostInfo returns what is known about the receiver's device: status lights,
 // versions, uptime, temperature and load from status.json (under the same
-// conditions as Host), the light of Flightradar24's feeder, and from stats.json
-// the uptime of the decoder and the share of lost radio samples. It is nil when
+// conditions as Host), the light of Flightradar24's feeder, the decoder
+// named by receiver.json, and from stats.json the uptime of the decoder and the share of lost radio samples. It is nil when
 // there is nothing of all this.
 func (r *Receiver) HostInfo(now time.Time) *adsb.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.sync()
 	out := &adsb.Host{}
-	if r.hostValid(now) { // also forgets everything after a change of the address
+	if r.hostValid(now) {
 		h := r.host
 		out.Services = append(out.Services, h.Services...)
 		out.PiAwareVersion, out.Dump1090Version, out.Uptime = h.PiAwareVersion, h.Dump1090Version, h.Uptime
 		out.Temp, out.CPU = h.Temp, h.CPU
 	}
+	out.Decoder = r.decoder
 	if s := r.fr24.service(); s != nil {
 		out.Services = append(out.Services, *s)
 	}
@@ -195,7 +222,7 @@ func (r *Receiver) HostInfo(now time.Time) *adsb.Host {
 		}
 		out.SamplesDropped = r.samplesDropped
 	}
-	if len(out.Services) == 0 && out.PiAwareVersion == "" && out.Dump1090Version == "" && out.Uptime == nil &&
+	if len(out.Services) == 0 && out.Decoder == "" && out.PiAwareVersion == "" && out.Dump1090Version == "" && out.Uptime == nil &&
 		out.Temp == nil && out.CPU == nil && out.DecoderUptime == nil && out.SamplesDropped == nil {
 		return nil
 	}
@@ -258,7 +285,7 @@ func (r *Receiver) sync() {
 	r.base = u
 	r.statsAt, r.nextReceiver = time.Time{}, schedule{}
 	r.statsAsked, r.missAt, r.missing = false, time.Time{}, false
-	r.pending, r.lastEnd, r.lat, r.lon = nil, 0, nil, nil
+	r.pending, r.lastEnd, r.lat, r.lon, r.decoder = nil, 0, nil, nil, ""
 	r.nextStatus, r.host, r.hostTime, r.hostChanged = schedule{}, adsb.Host{}, nil, time.Time{}
 	r.reported = map[string]bool{}
 	r.decoderAt, r.decoderUptime, r.samplesDropped = time.Time{}, nil, nil
@@ -305,6 +332,7 @@ func (r *Receiver) updateStats(ctx context.Context, base string, now time.Time) 
 		r.statsAt, r.missAt, r.missing = now, time.Time{}, false
 		r.pending, r.lastEnd = s, *s.End
 		r.noteDecoder(s, now)
+		r.onFile("stats", body, now)
 		return
 	}
 	if now.Second() >= statsSecond { // before, it was only the first request after the start
@@ -330,12 +358,12 @@ func (r *Receiver) updateReceiver(ctx context.Context, base string, now time.Tim
 	r.report(receiverFile, err)
 	switch {
 	case err == nil:
-		r.lat, r.lon = rc.Lat, rc.Lon
+		r.lat, r.lon, r.decoder = rc.Lat, rc.Lon, rc.Decoder
+		r.onFile("receiver", body, now)
 	case code == http.StatusNotFound:
-		r.lat, r.lon = nil, nil
-	default: // keep the location and try again soon
-		r.nextReceiver.wait = retryEvery
-	}
+		r.lat, r.lon, r.decoder = nil, nil, ""
+		r.onFile("receiver", []byte("{}"), now)
+	} // after another failure the values are kept
 }
 
 func (r *Receiver) updateStatus(ctx context.Context, base string, now time.Time) {
@@ -367,6 +395,7 @@ func (r *Receiver) updateStatus(ctx context.Context, base string, now time.Time)
 		return
 	}
 	r.host = *h
+	r.onFile("status", body, now)
 	if h.Time != nil {
 		if r.hostTime != nil && *r.hostTime != *h.Time {
 			r.hostChanged = now
@@ -401,32 +430,10 @@ func (r *Receiver) localStatus(base string, now time.Time) ([]byte, bool) {
 	return b, true
 }
 
-// isLocalHost reports whether host (name or address, from a URL) is this computer.
-func isLocalHost(host string) bool {
-	return localHost(host, net.InterfaceAddrs)
-}
-
-func localHost(host string, addrs func() ([]net.Addr, error)) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
+func (r *Receiver) onFile(src string, body []byte, at time.Time) {
+	if r.OnFile != nil {
+		r.OnFile(src, body, at)
 	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	if ip.IsLoopback() {
-		return true
-	}
-	list, err := addrs()
-	if err != nil {
-		return false
-	}
-	for _, a := range list {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // report logs a failing file once, until it has worked again. r.mu must be held.

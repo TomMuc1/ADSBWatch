@@ -68,7 +68,7 @@ func (s *Store) writeSecrets(fd fileData, fields ...string) error {
 		return err
 	}
 	file, values := map[string]json.RawMessage{}, map[string]json.RawMessage{}
-	if err := json.Unmarshal(b, &file); err != nil {
+	if err := json.Unmarshal(TrimBOM(b), &file); err != nil {
 		return err
 	}
 	if b, err = json.Marshal(fd); err != nil {

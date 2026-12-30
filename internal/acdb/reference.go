@@ -1,9 +1,11 @@
 package acdb
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"adsbwatch/internal/reflist"
 )
@@ -113,14 +115,17 @@ func withRef(refFields, name string, on bool) string {
 }
 
 // MissionFlags is the PiAware flags value with the list's military and interesting flags
-// added (OR), in PiAware notation: first character military, second interesting.
+// added, in PiAware notation: first character military, second interesting. "2" says that only
+// the list knows it (einsatz.Input).
 func (in Info) MissionFlags() string {
 	b := []byte(in.Flags)
 	set := func(i int) {
 		for len(b) <= i {
 			b = append(b, '0')
 		}
-		b[i] = '1'
+		if b[i] != '1' {
+			b[i] = '2'
+		}
 	}
 	if in.Military == FlagYes {
 		set(0)
@@ -142,9 +147,8 @@ func (l *Lookup) SetReference(ref RefFunc) {
 
 // fillFromList (mu held) applies a list entry (have = false: not in the list) to r.
 // Fields the list filled before are set again, also to empty; empty fields are filled;
-// fields with a receiver value stay. Changes of stored aircraft go into the history.
-// Reports whether anything changed.
-func (l *Lookup) fillFromList(r *rec, e reflist.Entry, have bool, now time.Time) bool {
+// fields with a receiver value stay. Reports whether anything changed.
+func (l *Lookup) fillFromList(r *rec, e reflist.Entry, have bool) bool {
 	changed := false
 	for _, f := range listFields {
 		cur, inRef := f.get(&r.Info), hasRef(r.RefFields, f.name)
@@ -156,9 +160,6 @@ func (l *Lookup) fillFromList(r *rec, e reflist.Entry, have bool, now time.Time)
 			v = f.from(e)
 		}
 		if v != cur {
-			if r.Status != "" {
-				l.hist = append(l.hist, histRow{r.Hex, f.name, cur, v, now.UnixMilli()})
-			}
 			f.set(&r.Info, v)
 			changed = true
 		}
@@ -174,13 +175,13 @@ func (l *Lookup) fillFromList(r *rec, e reflist.Entry, have bool, now time.Time)
 }
 
 // checkRef (mu held) applies the list to r once per run.
-func (l *Lookup) checkRef(r *rec, now time.Time) {
+func (l *Lookup) checkRef(r *rec) {
 	if r.refChecked || l.ref == nil {
 		return
 	}
 	r.refChecked = true
 	e, ok := l.ref(r.Hex)
-	l.fillFromList(r, e, ok, now)
+	l.fillFromList(r, e, ok)
 }
 
 // mergeReceiver (mu held) keeps list values where the receiver result e has nothing and
@@ -207,8 +208,8 @@ func mergeReceiver(e *Info, prev Info) (lost bool) {
 // ReapplyReference brings every known aircraft in line with the current list (after an
 // import) or empties the list fields (after SetReference(nil)). Lookups run outside the
 // lock, refBlock at a time. Stops early if the list changes meanwhile (another call
-// follows then). Returns the number of changed aircraft.
-func (l *Lookup) ReapplyReference() int {
+// follows then) or ctx ends. Returns the number of changed aircraft.
+func (l *Lookup) ReapplyReference(ctx context.Context) int {
 	l.mu.Lock()
 	ref, gen := l.ref, l.refGen
 	hexes := make([]string, 0, len(l.cache))
@@ -221,7 +222,7 @@ func (l *Lookup) ReapplyReference() int {
 		ok bool
 	}
 	changed := 0
-	for i := 0; i < len(hexes); i += refBlock {
+	for i := 0; i < len(hexes) && ctx.Err() == nil; i += refBlock {
 		block := hexes[i:]
 		if len(block) > refBlock {
 			block = block[:refBlock]
@@ -237,11 +238,10 @@ func (l *Lookup) ReapplyReference() int {
 			l.mu.Unlock()
 			return changed
 		}
-		now := l.now()
 		for j, h := range block {
 			if r := l.cache[h]; r != nil {
 				r.refChecked = true
-				if l.fillFromList(r, res[j].e, res[j].ok, now) {
+				if l.fillFromList(r, res[j].e, res[j].ok) {
 					changed++
 				}
 			}
@@ -249,4 +249,30 @@ func (l *Lookup) ReapplyReference() int {
 		l.mu.Unlock()
 	}
 	return changed
+}
+
+// metaList is the key of the list in meta.
+const metaList = "list"
+
+// Applied returns which list (reflist.State.ID, "" = none) the stored aircraft were last brought in line with
+// completely. ok is false if the file is not open.
+func (l *Lookup) Applied() (id string, ok bool) {
+	l.io.Lock()
+	defer l.io.Unlock()
+	if l.db == nil {
+		return "", false
+	}
+	err := l.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, metaList).Scan(&id)
+	return id, err == nil || errors.Is(err, sql.ErrNoRows)
+}
+
+// SetApplied notes that list id is applied and written. Until then the next start does it again.
+func (l *Lookup) SetApplied(id string) error {
+	l.io.Lock()
+	defer l.io.Unlock()
+	if l.db == nil {
+		return nil
+	}
+	_, err := l.db.Exec(`INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaList, id)
+	return err
 }

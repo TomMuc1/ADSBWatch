@@ -2,11 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
-	"math"
 	"net"
 	"net/http"
 	"os"
@@ -22,31 +21,56 @@ import (
 	"adsbwatch/internal/alarm"
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
-	"adsbwatch/internal/daily"
+	"adsbwatch/internal/figures"
+	"adsbwatch/internal/figures/count"
+	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/logx"
 	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/ownreceiver"
 	"adsbwatch/internal/poller"
 	"adsbwatch/internal/record"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/safe"
+	"adsbwatch/internal/selection"
+	"adsbwatch/internal/sqlitedrv"
 	"adsbwatch/internal/store"
-	"adsbwatch/internal/swap"
 	"adsbwatch/internal/sysinfo"
 	"adsbwatch/internal/tracker"
 	"adsbwatch/internal/web"
 	"adsbwatch/internal/zone"
 )
 
+// errRestart: the service has ended to be started again at once, which exchanges files (backup.Start).
+var errRestart = errors.New("restart")
+
+// lockFolder keeps a second service away from the files in dir until this process ends or restarts. Where
+// folders cannot be locked, it does nothing.
+func lockFolder(dir string) (release func(), err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == syscall.EWOULDBLOCK {
+		f.Close()
+		return nil, fmt.Errorf("%s is in use by another adsbwatchd", dir)
+	}
+	return func() { f.Close() }, nil
+}
+
 // cmdServe runs poller, tracker and the web server.
-func cmdServe(args []string) error {
+func cmdServe(args []string) (err error) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	url := fs.String("url", defaultURL, "URL of aircraft.json (overrides the setting)")
-	cfgDir := fs.String("config-dir", "", "folder containing config.json (default: the user's settings folder)")
+	cfgDir := fs.String("config_dir", "", "folder containing config.json (default: the user's settings folder)")
 	replay := fs.String("replay", "", "replay a recording (.ndjson) instead of polling the receiver")
 	port := fs.Int("port", 8090, "web port (overrides the setting)")
-	logDir := fs.String("log-dir", "", "folder for log files (default: the user's log folder)")
-	logLevel := fs.String("log-level", "info", "log level: info or debug")
+	logDir := fs.String("log_dir", "", "folder for log files (default: the user's log folder)")
+	logLevel := fs.String("log_level", "info", "log level: info or debug")
+	runDir := fs.String("run_dir", "/run", "folder where our receiver and its helper keep their files")
 	fs.Parse(args)
 	ld := *logDir
 	if ld == "" {
@@ -61,6 +85,11 @@ func cmdServe(args []string) error {
 		return fmt.Errorf("log: %w", err)
 	}
 	defer closeLog()
+	defer func() {
+		if err != nil && err != errRestart {
+			log.Printf("stopped: %v", err) // main tells the system log, which not everybody looks into
+		}
+	}()
 	log.Printf("adsbwatchd %s starting (log: %s, level %s)", version, ld, *logLevel)
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
@@ -73,7 +102,13 @@ func cmdServe(args []string) error {
 		}
 		dir = d
 	}
-	cs, err := config.Open(dir)
+	unlock, err := lockFolder(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// A restore or clear exchanges the files now, before anything uses them.
+	cs, restored, err := backup.Start(dir, time.Now(), log.Printf)
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
@@ -95,20 +130,42 @@ func cmdServe(args []string) error {
 	}
 
 	tr := tracker.New(tracker.Config{})
-	// Figures per calendar day (internal/daily). The time zone is kept: reading it again for
-	// every value would load the zone data each time.
+	// The time zone of the settings, kept: reading it again for every use would load the zone
+	// data each time. The conversion of the figures of 1.x needs it.
 	var tzLoc atomic.Pointer[time.Location]
 	tzLoc.Store(cs.Get().Location())
 	cs.Subscribe(func(old, n config.Config) { tzLoc.Store(n.Location()) })
-	dc := daily.New(func() *time.Location { return tzLoc.Load() })
-	var dailyAt func() daily.Location // set when the receiver values exist
-	h := func(s *adsb.Snapshot, recv time.Time) {
-		tr.Update(s, recv)
-		if dailyAt != nil {
-			dc.Poll(s, recv, dailyAt())
+	// Counter of the figures (SPEC 3, 8): it writes q60/q60_ac/q1 of metrics.db.
+	fc := count.New()
+	var pollEvery atomic.Int64 // poll interval in ns, for the counter
+	pollEvery.Store(int64(cfg.Receiver.IntervalSec * float64(time.Second)))
+	cs.Subscribe(func(old, n config.Config) {
+		pollEvery.Store(int64(n.Receiver.IntervalSec * float64(time.Second)))
+	})
+	fc.Interval = func() time.Duration { return time.Duration(pollEvery.Load()) }
+	var house atomic.Pointer[[2]float64]
+	setHouse := func(c config.Config) {
+		if h := c.House; h.Lat != nil && h.Lon != nil {
+			house.Store(&[2]float64{*h.Lat, *h.Lon})
+		} else {
+			house.Store(nil)
 		}
 	}
+	setHouse(cfg)
+	cs.Subscribe(func(old, n config.Config) { setHouse(n) })
+	fc.House = func() (float64, float64, bool) {
+		if h := house.Load(); h != nil {
+			return h[0], h[1], true
+		}
+		return 0, 0, false
+	}
+	h := func(s *adsb.Snapshot, recv time.Time) {
+		tr.Update(s, recv)
+		fc.FeedAircraft(s, recv)
+	}
 	var p *poller.Poller
+	var source *ownreceiver.Source // nil with --url and --replay
+	var recvStats *metrics.Receiver
 	if *replay != "" {
 		f, err := os.Open(*replay)
 		if err != nil {
@@ -121,11 +178,31 @@ func cmdServe(args []string) error {
 		}
 		p = poller.New(record.NewReplayFetcher(es), h)
 	} else {
+		if !given["url"] {
+			source = ownreceiver.NewSource(*runDir, func() string { return cs.Get().Receiver.URL }, func(u string, moved bool) {
+				if moved || p.Status().URL != u { // the poller may have found another address meanwhile
+					log.Printf("receiver: reading %s", u)
+					p.SetURL(u)
+					fc.NewSource()
+				}
+				recvStats.Refresh()
+			})
+			*url = source.URL()
+		}
 		p = poller.NewHTTP(*url, h)
+		p.Moved = fc.NewSource
+		if source != nil {
+			p.Exact = source.Ours
+		}
 		p.SetInterval(time.Duration(cfg.Receiver.IntervalSec * float64(time.Second)))
 		cs.Subscribe(func(old, n config.Config) {
 			if n.Receiver.URL != old.Receiver.URL {
-				p.SetURL(n.Receiver.URL)
+				if source != nil {
+					source.Refresh()
+				} else {
+					p.SetURL(n.Receiver.URL)
+					fc.NewSource()
+				}
 			}
 			if n.Receiver.IntervalSec != old.Receiver.IntervalSec {
 				p.SetInterval(time.Duration(n.Receiver.IntervalSec * float64(time.Second)))
@@ -140,13 +217,27 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("port %d not available: %w", *port, err)
 	}
-	// What an interrupted restore or clear left behind goes before the databases are opened.
-	if err := backup.Clean(cs.DBPath()); err != nil {
-		log.Printf("database: %v", err)
-	}
 	// Aircraft database (aircraft.db next to adsbwatch.db): type/country per hex, looked up at the receiver.
 	ac := acdb.New(func() string { return filepath.Join(filepath.Dir(cs.DBPath()), acdb.FileName) },
-		func() string { return acdb.BaseFromReceiverURL(cs.Get().Receiver.URL) }, store.FlushEvery)
+		func() string {
+			if source != nil && source.WithoutWeb() {
+				return "" // only our receiver: nobody to ask
+			}
+			if u := p.Status().URL; u != "" && !strings.HasPrefix(u, "file:") {
+				return acdb.BaseFromReceiverURL(u)
+			}
+			return acdb.BaseFromReceiverURL(cs.Get().Receiver.URL) // there are no such data next to a file
+		}, store.FlushEvery)
+	// What is known about downloads, free space and damage; needed before the databases are opened, which creates
+	// those that are not there.
+	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}
+	if err := bstate.Started(time.Now()); err != nil {
+		log.Printf("backup: %v", err)
+	}
+	gone, err := bstate.Look(backup.Paths{Settings: dir, DB: cs.DBPath()}, restored, time.Now())
+	if err != nil {
+		log.Printf("backup state: %v", err)
+	}
 	if err := ac.Load(); err != nil {
 		log.Printf("aircraft database: %v (polling continues in memory)", err)
 	}
@@ -159,17 +250,25 @@ func cmdServe(args []string) error {
 		Dir:  ac.Dir,
 		Free: store.FreeBytes,
 		Logf: log.Printf,
-		Changed: func(loaded bool) {
-			n := applyReference(ac, refs, loaded)
+		Changed: func(ctx context.Context, loaded bool) {
+			n := applyReference(ctx, ac, refs, loaded)
 			if err := ac.Flush(time.Now()); err != nil {
 				log.Printf("aircraft database: %v", err)
+				return
+			}
+			if ctx.Err() != nil {
+				return // the next start goes on (finishList)
 			}
 			wr.Reclassify()
+			if err := ac.SetApplied(refs.State().ID()); err != nil {
+				log.Printf("aircraft database: %v", err)
+			}
 			log.Printf("aircraft list: %d aircraft changed", n)
 		},
 	})
-	if err := refs.OpenExisting(); err != nil {
-		log.Printf("aircraft list: %v", i18n.Unpack(i18n.Default, i18n.Pack(err)))
+	listErr := refs.OpenExisting()
+	if listErr != nil {
+		log.Printf("aircraft list: %v", i18n.Unpack(i18n.Default, i18n.Pack(listErr)))
 	}
 	if refs.State().Loaded {
 		ac.SetReference(refs.Lookup)
@@ -179,7 +278,12 @@ func cmdServe(args []string) error {
 	// re-evaluation of old passes, which needs Peek.
 	wr = store.NewWriter(cs.DBPath)
 	wr.Logf = log.Printf
-	wr.Daily = dc
+	wr.Damaged = func() bool { return bstate.Load().Damage.Any() }
+	fc.Stored = func(ts, span int64) (*figures.Block, error) { return storedBlock(wr, ts, span) }
+	wr.Loc = tzLoc.Load
+	wr.House = fc.House
+	wr.FormDay = query.FormDay
+	wr.FormHour = query.FormHour
 	wr.Legacy = filepath.Join(dir, "alarmlog.ndjson")
 	wr.Enrich = func(hex string) (string, string, string, string, string) {
 		in := ac.Get(hex)
@@ -193,12 +297,34 @@ func cmdServe(args []string) error {
 		in := ac.Peek(hex)
 		return in.Registration, in.Operator, in.MissionFlags()
 	}
-	if err := wr.Flush(time.Now()); err != nil {
+	if err := wr.OpenFiles(time.Now()); err != nil {
 		log.Printf("database: %v (the service keeps running and buffers)", err)
 	}
-	if err := wr.RestoreDaily(time.Now()); err != nil {
-		log.Printf("daily figures: %v", err)
+	// The counter goes on with the periods written at the last stop, if they are still running.
+	if bs, err := wr.LoadOpen(time.Now()); err != nil {
+		log.Printf("figures: %v", err)
+	} else {
+		fc.Resume(bs)
 	}
+	wr.StartCounting(time.Now())
+	if restored != nil {
+		reportRestore(wr, bstate, restored)
+		// Only new aircraft data changes what is known about the overflights: those of another Pi would lose
+		// what is known about aircraft this one has never seen.
+		if restored.Has(backup.KindList) || restored.Has(backup.KindAircraft) && (!restored.Cleared || refs.State().Loaded) {
+			if c, err := refs.Claim(); err == nil {
+				c.Finish(true)
+			}
+		}
+	}
+	if listErr == nil { // else the aircraft keep what they have from it, and the settings show the error
+		finishList(ac, refs)
+	}
+	for _, name := range gone {
+		wr.SystemEvent(time.Now(), "error", i18n.PackKey("event.db_missing", "name", name))
+	}
+	acEvent := unusableEvent(acdb.FileName, wr.SystemEvent)
+	acEvent(ac.Unusable())
 	if pwReset {
 		log.Printf("settings password removed (%s)", config.ResetPasswordFile)
 		wr.SystemEvent(time.Now(), "info", i18n.PackKey("event.settings_password_reset"))
@@ -206,85 +332,91 @@ func cmdServe(args []string) error {
 	if len(problems) > 0 { // the count only: the messages may name mail addresses
 		wr.SystemEvent(time.Now(), "warn", i18n.PackKey("event.settings_invalid", "n", len(problems)))
 	}
-	// Automatic backup (SPEC 8), only with a backup folder (set by the installer on the Pi).
-	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}
-	if err := bstate.Started(time.Now()); err != nil {
-		log.Printf("backup: %v", err)
-	}
-	var auto *backup.Auto
-	bdir := os.Getenv("ADSBWATCH_BACKUP_DIR")
-	if bdir != "" {
-		auto = &backup.Auto{Dir: bdir, State: bstate, Free: store.FreeBytes, Total: store.TotalBytes, Logf: log.Printf,
-			Event: wr.SystemEvent,
-			Build: func(w io.Writer, now time.Time) error {
-				b, err := backup.Prepare(backup.Source{Dir: ac.Dir(),
-					Overflights: func(dst string) error { return wr.CopyTo(dst, time.Now()) },
-					Metrics:     func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
-					Aircraft:    func(dst string) error { return ac.CopyTo(dst, time.Now()) },
-					List:        refs.CopyTo, Settings: cs.Export})
-				if err != nil {
-					return err
-				}
-				defer b.Close()
-				return b.Write(w, now)
-			}}
+	dbBytes := func() uint64 {
+		a, _ := store.FileSize(cs.DBPath())
+		b, _ := store.FileSize(store.MetricsPath(cs.DBPath()))
+		return uint64(a + b)
 	}
 	// Values for the reception page: stats.json and receiver.json next to aircraft.json,
 	// status.json at the root of the same server.
-	recvStats := metrics.NewReceiver(func() string { return p.Status().URL })
-	dailyAt = func() daily.Location { // the antenna as in sample(): receiver.json, else the house
-		var l daily.Location
-		l.Lat, l.Lon, l.OK = recvStats.Location()
-		if h := cs.Get().House; !l.OK && h.Lat != nil && h.Lon != nil {
-			l.Lat, l.Lon, l.OK = *h.Lat, *h.Lon, true
+	recvStats = metrics.NewReceiver(func() string { return p.Status().URL })
+	recvStats.OnFile = func(src string, body []byte, at time.Time) {
+		if err := fc.Feed(count.Source(src), body, at); err != nil {
+			logx.Debugf("figures: %s: %v", src, err)
 		}
-		return l
 	}
 	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
+	own := ownreceiver.NewControl(*runDir)
+	own.House = fc.House
+	own.Finished = func(j ownreceiver.Job) {
+		log.Printf("receiver: %s has ended, worked: %v", j.Action, j.OK())
+		if source != nil {
+			source.Refresh()
+		}
+		recvStats.Refresh()
+		if key, ok := map[string]string{"enable": "event.own_enabled", "disable": "event.own_disabled", "remove": "event.own_removed"}[j.Action]; !j.OK() {
+			wr.SystemEvent(time.Now(), "warn", i18n.PackKey("event.own_failed"))
+		} else if ok {
+			wr.SystemEvent(time.Now(), "info", i18n.PackKey(key))
+		}
+	}
+	cs.Subscribe(func(old, n config.Config) {
+		same := func(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
+		if !same(old.House.Lat, n.House.Lat) || !same(old.House.Lon, n.House.Lon) {
+			own.Locate()
+		}
+	})
 	machine := zone.New()
 	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
-	srv := &http.Server{
-		Handler: (&web.Server{Tracker: tr, Poller: p, Config: cs, BackupState: bstate, BackupDir: bdir, Alarms: proto, Lookup: ac.Get, RefList: refs, RefCopy: refs.CopyTo, Free: store.FreeBytes,
-			ClearDB: func() error {
-				old, err := wr.Replace(time.Now(), "")
-				if err == nil && old != "" {
-					err = swap.Remove(old)
-				}
-				return err
-			},
-			ClearMetrics: func() error { return wr.ClearMetrics(time.Now()) },
-			ClearAircraft: func() error {
-				old, err := ac.Replace(time.Now(), "")
-				if err == nil && old != "" {
-					err = swap.Remove(old)
-				}
-				return err
-			},
-			Restore: func(files *backup.Prepared, list func(string) error) error {
-				return files.Apply(backup.Targets{
-					Overflights: func(src string) (string, error) { return wr.Replace(time.Now(), src) },
-					Metrics:     func(src string) (string, error) { return wr.ReplaceMetrics(time.Now(), src) },
-					Aircraft:    func(src string) (string, error) { return ac.Replace(time.Now(), src) },
-					List:        list, Settings: cs.PrepareImport, Logf: log.Printf,
-				})
-			},
-			ACStats: ac.Stats, ACCopy: func(dst string) error { return ac.CopyTo(dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, Metrics: wr, Days: wr, Window: wr, System: sys.Last, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(dst string) error { return wr.CopyTo(dst, time.Now()) }, MetricsCopy: func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) },
-			AlarmList: func() ([]alarm.Entry, error) { return listAlarms(wr, ac.Peek) }, Version: version, Started: time.Now(),
-			InZone: func() int { return int(inZone.Load()) },
-			ReceiverHost: recvStats.HostInfo,
-			DBStatus: func() web.DBStatusDTO {
-				st := wr.Status()
-				return web.DBStatusDTO{OK: st.OK, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush)}
-			}}).Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigs, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, end := context.WithCancel(sigs)
+	defer end()
+	var restarting atomic.Bool
+	pages := &web.Server{Ctx: ctx, Restored: restored, Paths: func() backup.Paths { return backup.Paths{Settings: dir, DB: cs.DBPath()} },
+		Restart: func(kinds []backup.Kind) {
+			var gone backup.Result // what waits for these files belongs to the previous ones
+			gone.Kinds = kinds
+			wr.Discard(gone.Has(backup.KindOverflights), gone.Has(backup.KindMetrics))
+			if gone.Has(backup.KindAircraft) {
+				ac.Discard()
+			}
+			log.Printf("restarting to replace %v", kinds)
+			restarting.Store(true)
+			end()
+		},
+		Tracker: tr, Poller: p, Config: cs, BackupState: bstate, Alarms: proto, OwnReceiver: own, WithoutWeb: func() bool { return source != nil && source.WithoutWeb() }, Direct: func() bool { return source != nil && source.Ours() && source.URL() != cs.Get().Receiver.URL }, Lookup: ac.Get, RefList: refs, RefCopy: refs.CopyTo, Free: store.FreeBytes, DBBytes: dbBytes,
+		ACStats: ac.Stats, ACCopy: func(ctx context.Context, dst string) error { return ac.CopyTo(ctx, dst, time.Now()) }, ACDir: ac.Dir, DB: wr.DB, CurrentDB: wr.Current, NewestDB: wr.Newest, System: sys.Last, Event: wr.SystemEvent, Events: wr.Events, ImportantEvents: wr.ImportantEvents, EventCounts: wr.EventCounts, DBCopy: func(ctx context.Context, dst string) error { return wr.CopyTo(ctx, dst, time.Now()) }, MetricsCopy: wr.CopyMetricsTo,
+		AlarmList: func(pg store.AlarmPaging) ([]alarm.Entry, int, error) { return listAlarms(wr, pg, ac.Peek) }, Version: version, Started: time.Now(),
+		InZone:       func() int { return int(inZone.Load()) },
+		ReceiverHost: recvStats.HostInfo,
+		ConvertError: wr.ConvertError, Work: wr.Work, Jobs: wr.Jobs,
+		Unusable: func() (names []string) {
+			main, metrics := wr.Unusable()
+			for _, f := range []struct {
+				name string
+				err  error
+			}{{filepath.Base(cs.DBPath()), main}, {filepath.Base(store.MetricsPath(cs.DBPath())), metrics}, {acdb.FileName, ac.Unusable()}} {
+				if f.err != nil {
+					names = append(names, f.name)
+				}
+			}
+			return names
+		},
+		Query: &query.Q{Src: wr, Passes: wr},
+		DBStatus: func() web.DBStatusDTO {
+			st := wr.Status()
+			return web.DBStatusDTO{OK: st.OK, Full: st.Full, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush), Writing: st.Writing}
+		}}
+	// The requests end with the service: the live stream at once, a backup being made, too.
+	srv := &http.Server{Handler: pages.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx }}
+	if source != nil {
+		safe.Go("receiver source", func() { source.Run(ctx) })
+	}
+	safe.Go("receiver jobs", func() { own.Run(ctx) })
 	safe.Go("poller", func() { p.Run(ctx) })
 	safe.Go("receiver statistics", func() { recvStats.Run(ctx) })
-	collector := metrics.NewCollector()
 	eng := alarm.NewEngine(cs)
-	defer eng.Close()
 	eng.BaseURL = func() string {
 		host := alarm.LocalIPv4()
 		if host == "" {
@@ -295,15 +427,22 @@ func cmdServe(args []string) error {
 		}
 		return fmt.Sprintf("http://%s:%d", host, *port)
 	}
+	eng.ReceiverURL = func() string {
+		if source != nil {
+			return source.URL()
+		}
+		return cs.Get().Receiver.URL
+	}
 	eng.Lookup = func(hex string) (string, string, string, string) {
 		in := ac.Get(hex)
 		return in.Registration, in.TypeCode, in.Operator, in.MissionFlags()
 	}
-	eng.Event = wr.SystemEvent
+	eng.Event, eng.Backup, eng.Version = wr.SystemEvent, bstate, version
 	eng.OutageOpen = func() (bool, error) { return alarm.OutageOpen(wr, time.Now()) }
+	gate := &alarmGate{add: wr.AddAlarm}
 	eng.Log = func(e alarm.Entry) {
 		proto.Add(e)
-		wr.AddAlarm(store.AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time, Trigger: e.Trigger,
+		gate.Add(store.AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time, Trigger: e.Trigger,
 			Recipients: e.Recipients, Status: e.Status, Attempt: e.Attempt, Error: e.Error,
 			Callsign: e.Callsign, Registration: e.Registration, Einsatz: e.Einsatz, EinsatzGrund: e.EinsatzGrund})
 		log.Printf("Alarm [%s] %s (%s): %s %s", e.Rule, e.Aircraft, strings.Join(e.Recipients, ","), e.Status, i18n.Unpack(i18n.Default, e.Error))
@@ -314,7 +453,8 @@ func cmdServe(args []string) error {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		var sampled time.Time
-		undervoltage := false // as last read
+		var openWritten time.Time // when the open periods of the counter were last queued
+		undervoltage := false     // as last read
 		for {
 			select {
 			case <-ctx.Done():
@@ -324,21 +464,29 @@ func cmdServe(args []string) error {
 				// and the rates of the computer would be taken over too short a time.
 				now := time.Now()
 				safe.Do("tick", func() {
+					tr.See(now)
+					st := p.Status()
+					if !st.Online {
+						tr.Expire(now)
+					}
 					all := tr.All()
 					// half a second of slack for the jitter of the ticker
 					if d := now.Sub(sampled); d >= metrics.SampleEvery-500*time.Millisecond || d < 0 {
 						sampled = now
-						sm := sample(now, all, p.Status(), recvStats)
-						temp, load := recvStats.Host(now)
 						snap := sys.Read(now)
 						undervoltage = snap != nil && snap.Power != nil && snap.Power.Now
-						sm.System = addHostValues(systemValues(snap), temp, load)
-						rec := collector.Add(sm)
-						dc.Apply(rec) // before the write: positions and ranges of the counter
-						wr.AddMetrics(rec)
-						dc.Minute(rec)
+						fc.FeedSystem(systemValues(snap), now)
 					}
-					eng.Tick(all, now)
+					// Ended periods every second, the open ones once a minute: what a power
+					// failure costs is the same as with the old figures.
+					wr.AddBlocks(fc.Closed(now))
+					if d := now.Sub(openWritten); d >= time.Minute || d < 0 {
+						openWritten = now
+						wr.AddBlocks(fc.Open())
+					}
+					gate.Hold()
+					defer gate.Release() // after the overflights below
+					fired := eng.Tick(all, now)
 					for _, a := range all { // fills aircraft.db from aircraft.json or in the background
 						if in, ok := acdb.InfoFromAircraft(a.Aircraft); ok {
 							ac.Offer(a.Hex, in)
@@ -347,58 +495,43 @@ func cmdServe(args []string) error {
 						}
 					}
 					if zp, ok := zone.ParamsFrom(cs.Get()); ok {
-						wr.Add(machine.Tick(all, now, zp))
+						zp.Aircraft = func(t *tracker.Track) selection.Aircraft { return ac.Peek(t.Hex).Aircraft(t) }
+						wr.Add(machine.Tick(all, now, zp, fired...))
 						inZone.Store(int32(machine.InZone()))
 					} else {
+						wr.Add(machine.CloseAll(now)) // the house was removed: nothing would end them
 						inZone.Store(0)
 					}
 					dbs := wr.Status()
 					eng.DBTick(dbs.Failing, dbs.Since, dbs.Error, now)
-					st := p.Status()
 					eng.SystemTick(st.Online, st.OfflineSince, st.LastError, now)
 					eng.EventTick(st.Online, st.OfflineSince, undervoltage, now)
 				})
 			}
 		}
 	}()
-	// Nightly maintenance at 03:30 (SPEC 8): retention, optimize, checkpoint, monthly VACUUM.
-	maintDone := make(chan struct{})
-	go func() {
-		defer close(maintDone)
-		last := store.MaintInitial(time.Now(), cs.Get().Location())
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-t.C:
-				safe.Do("weekly summary", func() {
-					// An unreachable database is reported elsewhere; the next minute tries again.
-					if err := eng.WeekTick(wr, now); err != nil && err != store.ErrNoDB {
-						log.Printf("weekly summary: %v", err)
-					}
-				})
-				safe.Do("maintenance", func() {
-					loc := cs.Get().Location() // read each time: the setting applies at once
-					if !store.MaintDue(now, last, loc) {
-						return
-					}
-					res, err := wr.Maintain(now, cs.Get().Database.RetentionMonths)
-					if err == store.ErrNoDB {
-						return // database unreachable: try again next minute
-					}
-					last = now
-					if err != nil {
-						log.Printf("maintenance failed: %v", err)
-					} else {
-						log.Printf("maintenance: %d positions deleted, vacuumed: %v", res.DeletedPositions, res.Vacuumed)
-					}
-					auto.Run(ctx, time.Now().In(loc))
-				})
-			}
+	checked := func() []alarm.CheckedFile { // monthly, for damage
+		return []alarm.CheckedFile{{Kind: backup.KindOverflights, Path: cs.DBPath()}, {Kind: backup.KindMetrics, Path: store.MetricsPath(cs.DBPath())}}
+	}
+	spaceDone := everyMinute(ctx, "free space", func(now time.Time) {
+		// What a backup or compacting takes is free again soon and no reason to warn or to delete.
+		passing := func() bool { return pages.CopiesOnCard() || store.Compacting() }
+		if passing() {
+			return
 		}
-	}()
+		if d := store.Disk(cs.DBPath()); !passing() {
+			eng.SpaceTick(d, wr.Used, bstate, now)
+		}
+	})
+	damageDone := everyMinute(ctx, "damage", func(now time.Time) { eng.DamageTick(checked(), bstate, now) })
+	weekDone := everyMinute(ctx, "weekly summary", func(now time.Time) {
+		// An unreachable database is reported elsewhere; the next minute tries again.
+		if err := eng.WeekTick(wr, &query.Q{Src: wr, Passes: wr}, now); err != nil && err != store.ErrNoDB {
+			log.Printf("weekly summary: %v", err)
+		}
+	})
+	up := &upkeep{started: time.Now(), wr: wr, cs: cs, state: bstate, eng: eng, files: checked, changed: pages.OverflightsChanged}
+	maintDone := everyMinute(ctx, "maintenance", func(now time.Time) { up.tick(ctx, now) })
 	flushDone := make(chan struct{})
 	go func() {
 		defer close(flushDone)
@@ -408,15 +541,17 @@ func cmdServe(args []string) error {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-t.C:
+			case <-t.C:
 				safe.Do("flush", func() {
+					now := time.Now()
 					if err := wr.Tick(now); err != nil {
 						log.Printf("database: %v", err)
 					}
-					if err := ac.Tick(now); err != nil {
+					if err := ac.Tick(now); sqlitedrv.Full(err) {
 						log.Printf("aircraft database: %v", err)
 					}
-					logx.Debugf("Schreibtakt: %d Positionen gepuffert", wr.Status().Buffered)
+					acEvent(ac.Unusable())
+					logx.Debugf("write tick: %d positions buffered", wr.Status().Buffered)
 				})
 			}
 		}
@@ -428,55 +563,81 @@ func cmdServe(args []string) error {
 	})
 	log.Printf("ADSBWatch running: http://localhost:%d (settings: %s)", *port, filepath.Join(dir, config.FileName))
 	<-ctx.Done()
+	wr.Ending()
 	sctx, c := context.WithTimeout(context.Background(), 3*time.Second)
 	defer c()
-	err = srv.Shutdown(sctx)
-	if err != nil {
+	if srv.Shutdown(sctx) != nil {
 		srv.Close() // cuts what is still running, e.g. a hanging upload that refs.Close would wait for
 	}
 	// Clean shutdown (SPEC 11): end open passes and write the buffer.
 	<-flushDone
+	<-spaceDone
+	<-damageDone
+	<-weekDone
 	<-maintDone
 	<-tickDone   // the zone machine is single-goroutine: wait before touching it
 	refs.Close() // stops a running import; before the databases it works on are closed
 	now := time.Now()
 	wr.Add(machine.CloseAll(now))
-	rec := collector.Flush() // the minute begun
-	dc.Apply(rec)
-	wr.AddMetrics(rec)
-	dc.Minute(rec)
+	wr.AddBlocks(fc.Closed(now))
+	wr.AddBlocks(fc.End())
+	eng.Close() // the results of the last mails belong into the log
 	if e := ac.Close(now); e != nil {
 		log.Printf("aircraft database on shutdown: %v", e)
 	}
 	if e := wr.Close(now); e != nil {
 		log.Printf("database on shutdown: %v (%d positions were lost)", e, wr.Status().Buffered)
 	}
-	return err
+	if restarting.Load() && sigs.Err() == nil {
+		return errRestart
+	}
+	return nil
 }
 
-// sample puts together what the reception values are made of.
-func sample(now time.Time, all []tracker.Track, st poller.Status, rs *metrics.Receiver) metrics.Sample {
-	s := metrics.Sample{Now: now, Online: st.Online, MsgPerSec: st.MsgPerSec, Aircraft: all, Stats: rs.TakeStats()}
-	if !st.RateKnown {
-		s.MsgPerSec = math.NaN() // no value, not 0
+// unusableEvent returns a function that records as system events when the database name cannot be used (err) and when
+// it can again. The writer does that itself for its two.
+func unusableEvent(name string, event func(time.Time, string, string)) func(err error) {
+	bad := false
+	return func(err error) {
+		switch {
+		case err != nil && !bad:
+			event(time.Now(), "error", i18n.PackKey("event.db_unusable", "name", name, "error", err))
+		case err == nil && bad:
+			event(time.Now(), "info", i18n.PackKey("event.db_usable", "name", name))
+		}
+		bad = err != nil
 	}
-	return s
 }
 
-// addHostValues adds the values of the receiver's device (status.json) to those of
-// this computer, so they are kept while the receiver counts as offline too. out may
-// be nil; nil values are left out.
-func addHostValues(out map[metrics.Key]float64, temp, load *float64) map[metrics.Key]float64 {
-	for k, v := range map[metrics.Key]*float64{metrics.RcvTemp: temp, metrics.RcvCPU: load} {
-		if v == nil {
-			continue
+// reportRestore records what the exchange of files at this start has done.
+func reportRestore(wr *store.Writer, st *backup.StateFile, r *backup.Result) {
+	now := time.Now()
+	var replaced []backup.Kind
+	defer func() {
+		// Written before the result is forgotten; if that fails, it is written later like every event.
+		if err := wr.OpenFiles(now); err != nil {
+			log.Printf("database: %v", err)
 		}
-		if out == nil { // no values of this computer (not Linux)
-			out = map[metrics.Key]float64{}
+		if err := st.Reported(replaced...); err != nil {
+			log.Printf("backup state: %v", err)
 		}
-		out[k] = *v
+	}()
+	if r.Err != nil {
+		log.Printf("restore of %v failed, the previous files are back: %v", r.Kinds, i18n.Msg(i18n.Default, r.Err))
+		wr.SystemEvent(now, "error", i18n.PackKey("event.restore_failed", "error", r.Err))
+		return
 	}
-	return out
+	log.Printf("replaced: %v, cleared: %v", r.Kinds, r.Cleared)
+	if r.Has(backup.KindOverflights) {
+		wr.SystemEvent(now, "info", i18n.PackKey("event.db_replaced"))
+	}
+	if r.Cleared && r.Has(backup.KindMetrics) {
+		wr.SystemEvent(now, "info", i18n.PackKey("event.metricsdb_cleared"))
+	}
+	if r.LimitOff {
+		wr.SystemEvent(now, "warn", i18n.PackKey("event.limit_off", "gb", r.LimitGB))
+	}
+	replaced = r.Kinds
 }
 
 // systemValues picks the values of this computer that are kept over time.
@@ -506,25 +667,31 @@ func systemValues(s *sysinfo.Snapshot) map[metrics.Key]float64 {
 
 // applyReference brings the aircraft database in line with the list after it was loaded
 // or removed, and returns the number of changed aircraft.
-func applyReference(ac *acdb.Lookup, refs *reflist.Manager, loaded bool) int {
+func applyReference(ctx context.Context, ac *acdb.Lookup, refs *reflist.Manager, loaded bool) int {
 	if loaded {
 		ac.SetReference(refs.Lookup)
 	} else {
 		ac.SetReference(nil)
 	}
-	return ac.ReapplyReference()
+	return ac.ReapplyReference(ctx)
 }
 
-// maxAlarmList caps the alarm log sent to the web page. The page loads the whole list
-// and sorts and pages it in the browser; the cap bounds memory and transfer time on a
-// Pi Zero (about 300 bytes per entry). Keep in sync with MAX_ALARMS in alarms.html.
-const maxAlarmList = 20000
+// finishList brings the known aircraft in line with the list in the background if that was interrupted, or if one of
+// the two files was replaced without the other.
+func finishList(ac *acdb.Lookup, refs *reflist.Manager) {
+	if id, ok := ac.Applied(); !ok || id == refs.State().ID() {
+		return
+	}
+	if c, err := refs.Claim(); err == nil {
+		c.Finish(true)
+	}
+}
 
-// listAlarms reads the newest maxAlarmList alarm log entries from the database as protocol entries.
-func listAlarms(wr *store.Writer, peek func(hex string) acdb.Info) ([]alarm.Entry, error) {
-	recs, err := wr.ListAlarms(maxAlarmList)
+// listAlarms reads a page of the alarm log from the database as protocol entries, and the number of all.
+func listAlarms(wr *store.Writer, pg store.AlarmPaging, peek func(hex string) acdb.Info) ([]alarm.Entry, int, error) {
+	recs, total, err := wr.ListAlarms(pg)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make([]alarm.Entry, len(recs))
 	for i, r := range recs {
@@ -534,7 +701,7 @@ func listAlarms(wr *store.Writer, peek func(hex string) acdb.Info) ([]alarm.Entr
 			MinHeightM: r.MinHeightM, MinDistM: r.MinDistM}
 		completeAlarm(&out[i], peek)
 	}
-	return out, nil
+	return out, total, nil
 }
 
 // completeAlarm fills, for display only, what neither the alarm nor its zone pass has: the
@@ -555,4 +722,22 @@ func nextMS(t time.Time) int64 {
 		return 0
 	}
 	return t.UnixMilli()
+}
+
+// storedBlock returns the stored block of one period (nil = none); an error while metrics.db is
+// not reachable (the counter merges the period when it is back).
+func storedBlock(w *store.Writer, ts, span int64) (*figures.Block, error) {
+	bs, ok, err := w.ReadBlocks(ts, ts+1, span)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("metrics.db not reachable")
+	}
+	for _, b := range bs {
+		if b.TS == ts && b.Span == span {
+			return b, nil
+		}
+	}
+	return nil, nil
 }

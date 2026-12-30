@@ -64,13 +64,7 @@ func TestTimezoneOfOldFiles(t *testing.T) {
 		if got := s.Get().Timezone; got != want {
 			t.Errorf("open %s: %q, want %q", file, got, want)
 		}
-		apply, err := s.PrepareImport([]byte(file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := apply(); err != nil {
-			t.Fatal(err)
-		}
+		s = importInto(t, s, []byte(file))
 		if got := s.Get().Timezone; got != want {
 			t.Errorf("import %s: %q, want %q", file, got, want)
 		}

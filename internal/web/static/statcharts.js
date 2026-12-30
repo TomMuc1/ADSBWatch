@@ -81,9 +81,10 @@
     this.svg = el("svg", { tabindex: "0", role: "img", focusable: "true" }, root);
     this.empty = div("chart-empty", root, t("chart.no_data"));
     this.tip = div("chart-tip", root);
+    this.note = div("chart-note", root, t("chart.overflow"));
     this.live = div("chart-live", root);
     this.live.setAttribute("aria-live", "polite");
-    this.tip.hidden = this.empty.hidden = true;
+    this.tip.hidden = this.empty.hidden = this.note.hidden = true;
     this.listen();
     function resized() { if (root.clientWidth !== self.width) self.draw(); }
     if (window.ResizeObserver) new ResizeObserver(resized).observe(root);
@@ -101,6 +102,7 @@
   View.prototype.draw = function() {
     var svg = this.svg, W = this.width = this.root.clientWidth, H = this.height;
     this.hide();
+    this.note.hidden = true;
     this.geo = null;
     svg.textContent = "";
     svg.setAttribute("width", W);
@@ -186,7 +188,7 @@
       var max = Math.max.apply(null, v.concat([0]));
       if (!(max > 0)) return;
       var cut = Chart.limit(v), end = cut != null ? cut : max;
-      var T = kind === "line" || cut != null ? 18 : 8, B = 20, R = 6;
+      var T = cut != null ? Chart.OVER : kind === "line" ? 18 : 8, B = 20, R = 6;
       var ys = Chart.scale(0, kind === "hist" ? Math.max(end, 4) : end, 4);
       var texts = ys.ticks.map(function(x) { return I18N.num(x, ys.digits); });
       var L = 10 + 6.6 * Math.max.apply(null, texts.map(function(s) { return s.length; }).concat([3]));
@@ -230,7 +232,7 @@
       v.forEach(function(value, i) {
         if (value > ys.hi) marks.push({ x: x(i), v: value, format: data.format, attrs: { "class": "over main" } });
       });
-      Chart.overflow(svg, marks, T, W);
+      Chart.overflow(svg, view.note, marks, T, W);
       var cursor = el("g", { "class": "cursor", visibility: "hidden" }, svg);
       var rule = el("line", { y1: T, y2: H - B }, cursor);
       var dot = el("circle", { r: 3.5, "class": "main" }, cursor);

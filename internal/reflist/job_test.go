@@ -1,6 +1,7 @@
 package reflist
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ func newFixture(t *testing.T, o Options) *jobFixture {
 	t.Helper()
 	f := &jobFixture{dir: t.TempDir()}
 	o.Dir = func() string { return f.dir }
-	o.Changed = func(loaded bool) {
+	o.Changed = func(_ context.Context, loaded bool) {
 		f.State() // must not deadlock
 		f.Lookup("f00001")
 		if loaded {
@@ -176,6 +177,44 @@ func TestJobUploadRemoveAndReopen(t *testing.T) {
 	if err := f.Remove(); !errors.Is(err, ErrNotLoaded) {
 		t.Fatalf("second remove: %v", err)
 	}
+}
+
+func TestCopyOfDamagedList(t *testing.T) {
+	f := newFixture(t, Options{})
+	dst := filepath.Join(t.TempDir(), "copy.db")
+	if err := f.CopyTo(dst); err != ErrNotLoaded {
+		t.Errorf("no list: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, FileName), []byte("no list"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CopyTo(dst); err == nil || err == ErrNotLoaded {
+		t.Errorf("damaged list: %v", err)
+	}
+}
+
+// Deleting a large file takes seconds on a slow card. The live data ask the list all the time and must not wait for it.
+func TestLookupWhileFileIsDeleted(t *testing.T) {
+	deleting, goOn := make(chan bool), make(chan bool)
+	f := newFixture(t, Options{deleting: func() { deleting <- true; <-goOn }})
+	if err := f.Upload("a.csv", strings.NewReader(goodList), -1); err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
+	removed, asked := make(chan error), make(chan bool)
+	go func() { removed <- f.Remove() }()
+	<-deleting
+	go func() { f.Lookup("f00001"); f.State(); close(asked) }()
+	select {
+	case <-asked:
+	case <-time.After(2 * time.Second):
+		t.Error("the lookup waits until the file is deleted")
+	}
+	close(goOn)
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
 }
 
 func TestJobDamagedListCanBeRemoved(t *testing.T) {

@@ -50,7 +50,11 @@ func fr24URL(aircraft, port string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(u.Hostname(), port), Path: "/" + fr24File}).String(), nil
+	host := u.Hostname()
+	if host == "" { // a file of this computer
+		host = "localhost"
+	}
+	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/" + fr24File}).String(), nil
 }
 
 // fr24Status asks the feeder; ok is false without a usable answer.

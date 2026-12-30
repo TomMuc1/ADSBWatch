@@ -2,9 +2,10 @@ package alarm
 
 import (
 	"sort"
-	"strconv"
 	"time"
 
+	"adsbwatch/internal/backup"
+	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/metrics"
 	"adsbwatch/internal/store"
@@ -12,12 +13,15 @@ import (
 
 // ReportSource is what the weekly report reads (*store.Writer).
 type ReportSource interface {
-	Figures(from, to time.Time) (store.Figures, error)
 	PassCount(from, to time.Time) (int, error)
 	WeekItems(from, to time.Time) ([]store.WeekItem, error)
-	ReadMetrics(res, from, to int64, fn func(ts int64, v *metrics.Values)) (bool, error)
 	KeyEvents(keys []string, from, to time.Time) ([]store.Event, *store.Event, error)
 	Disk() store.DiskInfo
+}
+
+// WeekQuery is the reader of the reception figures and the figures of the passes (*query.Q).
+type WeekQuery interface {
+	Week(r query.Range) (query.Week, error)
 }
 
 // WeekItemsShown is the number of missions and alarms listed in the weekly summary.
@@ -36,10 +40,11 @@ type WeekReport struct {
 
 	Reception, PrevReception Reception
 	RangePerDay              [7]*float64 // largest range per day (m)
-	Reach                    Reachability
+	Avail                    Availability
 
 	Pi       PiWeek
 	Receiver DeviceWeek // device of the receiver, only if it reported values
+	Backup   BackupWeek // now
 }
 
 // Reception is the reception of one week.
@@ -49,11 +54,13 @@ type Reception struct {
 	Msgs         *float64 // messages per second, mean
 }
 
-// Reachability are the receiver outages within the week.
-type Reachability struct {
-	Outages int
-	Down    time.Duration
-	Percent float64 // share of the week the receiver was reachable
+// Availability is the share of the minutes with messages from the receiver among the minutes
+// counted in the week (query.Figures.AvailPct: cut to 0.1, not rounded; 100 only without a
+// missing minute) and the time that is missing.
+type Availability struct {
+	Known   bool // minutes were counted; otherwise the line is left out
+	Percent float64
+	Missing time.Duration
 }
 
 // DeviceWeek are temperature (°C) and CPU (%) of a device over the week.
@@ -70,9 +77,28 @@ type PiWeek struct {
 	LastUndervoltage time.Time      // zero without one
 }
 
+// BackupWeek says whether a backup is due (SPEC 8) and how many days ago the last one was downloaded.
+type BackupWeek struct {
+	Due  bool
+	Days int // -1 = never
+}
+
+func backupWeek(f *backup.StateFile, now time.Time) BackupWeek {
+	if f == nil {
+		return BackupWeek{}
+	}
+	s, b := f.Load(), BackupWeek{Days: -1}
+	b.Due = s.Due(now) && !s.Damage.Any()
+	if d, ok := s.Days(now); ok {
+		b.Days = d
+	}
+	return b
+}
+
 // BuildWeekReport collects the figures of the week starting at monday (local 00:00) and of the
-// week before.
-func BuildWeekReport(src ReportSource, monday time.Time) (WeekReport, error) {
+// week before. The reception, the figures of the passes and the values of the devices come
+// from q.
+func BuildWeekReport(src ReportSource, q WeekQuery, monday time.Time) (WeekReport, error) {
 	loc := monday.Location()
 	day := func(i int) time.Time {
 		y, m, d := monday.Date()
@@ -80,13 +106,15 @@ func BuildWeekReport(src ReportSource, monday time.Time) (WeekReport, error) {
 	}
 	r := WeekReport{From: monday, To: day(7)}
 	prev := day(-7)
-	var err error
-	if r.Week, err = src.Figures(r.From, r.To); err != nil {
+	week, err := q.Week(query.Range{From: r.From, To: r.To, Loc: loc})
+	if err != nil {
 		return r, err
 	}
-	if r.Prev, err = src.Figures(prev, r.From); err != nil {
+	before, err := q.Week(query.Range{From: prev, To: r.From, Loc: loc})
+	if err != nil {
 		return r, err
 	}
+	r.Week, r.Prev = week.Stats.Passes, before.Stats.Passes
 	for i := range r.PassesPerDay {
 		if r.PassesPerDay[i], err = src.PassCount(day(i), day(i+1)); err != nil {
 			return r, err
@@ -109,35 +137,19 @@ func BuildWeekReport(src ReportSource, monday time.Time) (WeekReport, error) {
 	}
 	r.Items = items
 
-	// Reception and devices from the hourly values.
-	var week, before metrics.Merger
-	var days [7]metrics.Merger
-	_, err = src.ReadMetrics(3600, prev.UnixMilli(), r.To.UnixMilli()-1, func(ts int64, v *metrics.Values) {
-		t := time.UnixMilli(ts)
-		if t.Before(r.From) {
-			before.Add(v)
-			return
+	w := week.Reception.Total
+	r.Reception, r.PrevReception = receptionOf(w), receptionOf(before.Reception.Total)
+	for i, d := range week.Reception.Days {
+		if i < len(r.RangePerDay) && d.RangeMaxM > 0 {
+			r.RangePerDay[i] = ptr(d.RangeMaxM)
 		}
-		week.Add(v)
-		for i := 6; i >= 0; i-- {
-			if !t.Before(day(i)) {
-				days[i].Add(v)
-				break
-			}
-		}
-	})
-	if err != nil {
-		return r, err
 	}
-	w, b := week.Values(), before.Values()
-	r.Reception, r.PrevReception = reception(&w), reception(&b)
-	for i := range days {
-		v := days[i].Values()
-		r.RangePerDay[i] = vmax(v[metrics.RangeMax])
+	if w.Expected > 0 {
+		r.Avail = Availability{Known: true, Percent: w.AvailPct(), Missing: time.Duration(w.Missing) * time.Minute}
 	}
-	r.Pi.DeviceWeek = device(w[metrics.SysTemp], w[metrics.SysCPU])
-	r.Pi.MemMax = vmax(w[metrics.SysMem])
-	r.Receiver = device(w[metrics.RcvTemp], w[metrics.RcvCPU])
+	r.Pi.DeviceWeek = device(w.Vals[metrics.SysTemp], w.Vals[metrics.SysCPU])
+	r.Pi.MemMax = vmax(w.Vals[metrics.SysMem])
+	r.Receiver = device(w.Vals[metrics.RcvTemp], w.Vals[metrics.RcvCPU])
 	r.Pi.Disk = src.Disk()
 
 	uv, _, err := src.KeyEvents([]string{EventUndervoltage}, r.From, r.To)
@@ -148,91 +160,45 @@ func BuildWeekReport(src ReportSource, monday time.Time) (WeekReport, error) {
 	if len(uv) > 0 {
 		r.Pi.LastUndervoltage = time.UnixMilli(uv[len(uv)-1].TS)
 	}
-
-	ev, last, err := src.KeyEvents([]string{EventReceiverOffline, EventReceiverOnline}, r.From, r.To)
-	if err != nil {
-		return r, err
-	}
-	r.Reach = reach(ev, last, r.From, r.To)
 	return r, nil
 }
 
-func reception(v *metrics.Values) Reception {
-	return Reception{vmax(v[metrics.RangeMax]), vavg(v[metrics.RangeMed]), vavg(v[metrics.Msgs])}
-}
+func ptr(v float64) *float64 { return &v }
 
-func device(temp, cpu metrics.Value) DeviceWeek {
-	return DeviceWeek{vmax(temp), vavg(temp), vavg(cpu), vmax(cpu)}
-}
-
-func vavg(v metrics.Value) *float64 {
-	if !v.OK() {
+// vmax is the largest value of v, nil without one.
+func vmax(v query.Value) *float64 {
+	if v.N == 0 {
 		return nil
 	}
-	f := float64(v.Avg)
-	return &f
+	return ptr(v.Max)
 }
 
-func vmax(v metrics.Value) *float64 {
-	if !v.OK() {
-		return nil
+// receptionOf takes the reception of a week from its figures; what is not there stays nil
+// (the median range is only there for weeks without converted rows of version 1.x).
+func receptionOf(f query.Figures) Reception {
+	var r Reception
+	if f.RangeMaxM > 0 {
+		r.RangeMax = ptr(f.RangeMaxM)
 	}
-	f := float64(v.Max)
-	return &f
-}
-
-// reach turns the outage events (oldest first, last = newest before from) into the outages
-// within [from, to). An outage runs from its "since" to the next "online"; a second "offline"
-// before that belongs to the same outage. One still open at the end runs to the end.
-func reach(ev []store.Event, last *store.Event, from, to time.Time) Reachability {
-	var r Reachability
-	down := false
-	var start time.Time
-	offline := func(e store.Event) {
-		if down {
-			return
-		}
-		down = true
-		start = time.UnixMilli(e.TS)
-		if ms, err := strconv.ParseInt(i18n.PackedArg(e.Message, "since"), 10, 64); err == nil && ms > 0 && ms <= e.TS {
-			start = time.UnixMilli(ms)
-		}
+	if f.RangeMedM > 0 {
+		r.RangeTypical = ptr(f.RangeMedM)
 	}
-	end := func(t time.Time) {
-		down = false
-		s := start
-		if s.Before(from) {
-			s = from
-		}
-		if t.After(to) {
-			t = to
-		}
-		if t.After(s) {
-			r.Outages++
-			r.Down += t.Sub(s)
-		}
-	}
-	if last != nil && i18n.PackedKey(last.Message) == EventReceiverOffline {
-		offline(*last)
-	}
-	for _, e := range ev {
-		switch i18n.PackedKey(e.Message) {
-		case EventReceiverOffline:
-			offline(e)
-		case EventReceiverOnline:
-			if down {
-				end(time.UnixMilli(e.TS))
-			}
-		}
-	}
-	if down {
-		end(to)
-	}
-	r.Percent = 100
-	if span := to.Sub(from); span > 0 {
-		r.Percent = 100 * (1 - float64(r.Down)/float64(span))
+	if f.Minutes > 0 {
+		r.Msgs = ptr(f.MsgsPerSec())
 	}
 	return r
+}
+
+// device is the temperature and the CPU load of a device, each only with values.
+func device(temp, cpu query.Value) DeviceWeek {
+	var d DeviceWeek
+	if temp.N > 0 {
+		d.TempMax, d.TempAvg = ptr(temp.Max), ptr(temp.Mean)
+	}
+	if cpu.N > 0 {
+		d.CPUMax, d.CPUAvg = ptr(cpu.Max), ptr(cpu.Mean)
+	}
+	return d
 }
 
 // OutageOpen reports whether the newest receiver event before now is "offline": an outage

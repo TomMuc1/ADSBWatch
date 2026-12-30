@@ -17,7 +17,7 @@ import (
 
 // MailIcon is the app icon in the head of the weekly mail (64 px, built by tools/favicon).
 //
-//go:embed mail-icon.png
+//go:embed mail_icon.png
 var MailIcon []byte
 
 //go:embed weekmail.html
@@ -30,9 +30,8 @@ const mailIconCID = "icon@adsbwatch"
 
 // Limits for red values in the weekly mail (SPEC 7).
 const (
-	weekHotC        = 70   // temperature from this value on
-	weekLowDisk     = 0.10 // free share of the memory card below this value
-	weekMaxDowntime = time.Hour
+	weekHotC       = 70 // temperature from this value on
+	weekMaxMissing = time.Hour
 )
 
 // nbsp keeps a number and its unit together, in the HTML and in the text.
@@ -97,11 +96,15 @@ type weekFmt struct {
 	days, months []string
 }
 
+// thousands is the separator between groups of digits; fmt.thousands is "1,000" in the format of the language.
+func thousands(lang string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(i18n.T(lang, "fmt.thousands"), "1"), "000")
+}
+
 func newWeekFmt(lang, system string, loc *time.Location) weekFmt {
 	return weekFmt{lang: lang, system: system, loc: loc,
-		dec: i18n.T(lang, "fmt.decimal"),
-		// fmt.thousands is "1,000" in the format of the language: the separator is between.
-		sep: strings.TrimSuffix(strings.TrimPrefix(i18n.T(lang, "fmt.thousands"), "1"), "000"),
+		dec:  i18n.T(lang, "fmt.decimal"),
+		sep:  thousands(lang),
 		days: strings.Fields(i18n.T(lang, "fmt.weekdays")), months: strings.Fields(i18n.T(lang, "fmt.months"))}
 }
 
@@ -114,20 +117,42 @@ func (f weekFmt) num(v float64, digits int) string {
 	if i := strings.IndexByte(s, '.'); i >= 0 {
 		whole, frac = s[:i], f.dec+s[i+1:]
 	}
-	var b strings.Builder
-	for i, c := range whole {
-		if i > 0 && (len(whole)-i)%3 == 0 {
-			b.WriteString(f.sep)
-		}
-		b.WriteRune(c)
-	}
 	if neg {
-		return "-" + b.String() + frac
+		return "-" + units.Group(whole, f.sep) + frac
 	}
-	return b.String() + frac
+	return units.Group(whole, f.sep) + frac
 }
 
-func (f weekFmt) count(n int) string { return f.num(float64(n), 0) }
+func (f weekFmt) count(n int) string { return f.big(float64(n)) }
+
+// big formats a count: below one million in full, above with three significant digits and the
+// abbreviation of the language ("11,7 Mio.", "1,04 Mrd."); the same rule as I18N.abbr in the pages.
+func (f weekFmt) big(v float64) string {
+	v = math.Round(v)
+	if math.Abs(v) < 1e6 {
+		return f.num(v, 0)
+	}
+	digits := func(x float64) int {
+		switch a := math.Abs(x); {
+		case a >= 100:
+			return 0
+		case a >= 10:
+			return 1
+		}
+		return 2
+	}
+	round := func(x float64) float64 {
+		p := math.Pow(10, float64(digits(x)))
+		return math.Round(x*p) / p
+	}
+	key, x := "fmt.million", v/1e6
+	r := round(x)
+	if math.Abs(v) >= 1e9 || math.Abs(r) >= 1000 {
+		key, x = "fmt.billion", v/1e9
+		r = round(x)
+	}
+	return i18n.T(f.lang, key, "n", f.num(r, digits(r)))
+}
 
 // dist is a distance in metres in the unit of the interface, without decimals.
 func (f weekFmt) dist(m float64) string {
@@ -136,7 +161,7 @@ func (f weekFmt) dist(m float64) string {
 
 func (f weekFmt) temp(c float64) string { return f.num(c, 1) + nbsp + "°C" }
 func (f weekFmt) pct(p float64) string  { return f.num(p, 0) + nbsp + "%" }
-func (f weekFmt) gb(b uint64) string    { return f.num(float64(b)/1e9, 1) + nbsp + "GB" }
+func (f weekFmt) gb(b uint64) string    { return f.num(float64(b)/(1<<30), 1) + nbsp + "GB" }
 
 // weekday is the short name of the day (Monday = 0 in fmt.weekdays).
 func (f weekFmt) weekday(t time.Time) string {
@@ -272,7 +297,7 @@ func (e *Engine) weekView(lang, system string, r WeekReport) weekView {
 	}
 	switch {
 	case r.MoreItems > 0:
-		v.ItemsEnd = i18n.N(lang, "mail.week.more", r.MoreItems)
+		v.ItemsEnd = i18n.N(lang, "mail.week.more", r.MoreItems, "n", f.count(r.MoreItems))
 	case len(r.Items) == 0:
 		v.ItemsEnd = t("mail.week.items_none")
 	}
@@ -292,23 +317,20 @@ func (e *Engine) weekView(lang, system string, r WeekReport) weekView {
 	rec(t("mail.week.range_typ"), r.Reception.RangeTypical, r.PrevReception.RangeTypical, f.dist)
 	rec(t("mail.week.msgs"), r.Reception.Msgs, r.PrevReception.Msgs, func(x float64) string { return f.num(x, 0) })
 
-	v.ReachLabel = t("mail.week.reach")
-	reach := 100.0
-	if r.Reach.Outages > 0 {
-		// Rounded down, so that a short outage never reads 100 %.
-		reach = math.Min(math.Floor(r.Reach.Percent*10)/10, 99.9)
+	if a := r.Avail; a.Known {
+		v.ReachLabel = t("mail.week.reach")
+		digits := 1
+		if a.Percent == 100 {
+			digits = 0
+		}
+		v.ReachValue = f.num(a.Percent, digits) + nbsp + "% · "
+		if a.Missing == 0 {
+			v.ReachValue += t("mail.week.avail_full")
+		} else {
+			v.ReachValue += t("mail.week.missing", "dur", f.duration(a.Missing))
+		}
+		v.ReachRed = a.Missing >= weekMaxMissing
 	}
-	digits := 1
-	if reach == 100 {
-		digits = 0
-	}
-	v.ReachValue = f.num(reach, digits) + nbsp + "% · "
-	if r.Reach.Outages == 0 {
-		v.ReachValue += t("mail.week.outages.none")
-	} else {
-		v.ReachValue += i18n.N(lang, "mail.week.outages", r.Reach.Outages, "dur", f.duration(r.Reach.Down))
-	}
-	v.ReachRed = r.Reach.Down > weekMaxDowntime
 	for _, x := range r.RangePerDay {
 		if x != nil {
 			v.RangeTitle = t("mail.week.range_per_day", "unit", units.Sym(system, "dist"))
@@ -328,13 +350,20 @@ func (e *Engine) weekView(lang, system string, r WeekReport) weekView {
 	if d := r.Pi.Disk; d.Error == "" && d.TotalBytes > 0 {
 		pi.Rows = append(pi.Rows, weekRow{Label: t("status.pi.card"),
 			Value: t("mail.week.disk", "free", f.gb(d.FreeBytes), "total", f.gb(d.TotalBytes)),
-			Red:   float64(d.FreeBytes) < weekLowDisk*float64(d.TotalBytes)})
+			Red:   d.Low(false)})
 	}
 	power := weekRow{Label: t("status.pi.power"), Value: t("mail.week.power_ok")}
 	if n := r.Pi.Undervoltage; n > 0 {
 		power.Value, power.Red = i18n.N(lang, "mail.week.uv", n, "time", f.when(r.Pi.LastUndervoltage)), true
 	}
 	pi.Rows = append(pi.Rows, power)
+	if b := r.Backup; b.Due {
+		row := weekRow{Label: t("mail.week.backup"), Value: t("settings.dbs.due_never")}
+		if b.Days >= 0 {
+			row.Value = t("settings.dbs.due_days", "n", f.num(float64(b.Days), 0))
+		}
+		pi.Rows = append(pi.Rows, row)
+	}
 	v.Devices = append(v.Devices, pi)
 	if rows := f.deviceRows(r.Receiver); len(rows) > 0 {
 		v.Devices = append(v.Devices, weekDevice{Title: t("mail.week.receiver"), Rows: rows})
@@ -421,7 +450,9 @@ func weekText(v weekView) string {
 	for _, tile := range v.RecTiles {
 		line(tile.Label, ": ", tile.Value, sub(tile.Sub))
 	}
-	line(v.ReachLabel, ": ", v.ReachValue)
+	if v.ReachLabel != "" {
+		line(v.ReachLabel, ": ", v.ReachValue)
+	}
 	if v.RangeBars != nil {
 		line(v.RangeTitle, ": ", bars(v.RangeBars))
 	}

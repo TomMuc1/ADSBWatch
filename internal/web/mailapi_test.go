@@ -10,6 +10,7 @@ import (
 
 	"adsbwatch/internal/alarm"
 	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/store"
 
 	"adsbwatch/internal/i18n"
 )
@@ -72,7 +73,7 @@ func TestMailTest(t *testing.T) {
 	if w := post(s, "/api/mail/test", ""); w.Code != 415 {
 		t.Errorf("content type not enforced: %d", w.Code)
 	}
-	if w := post(s, "/api/mail/test", "application/json"); w.Code != 422 || !strings.Contains(w.Body.String(), "recipient") {
+	if w := post(s, "/api/mail/test", "application/json"); w.Code != 422 || !strings.Contains(w.Body.String(), "mail address") {
 		t.Errorf("no recipient: %d %s", w.Code, w.Body)
 	}
 	put(s, `{"mail":{"preset":"web.de","server":"smtp.web.de","port":587,"security":"starttls","user":"u@web.de","from":"","recipients":["a@b.de"],"max_per_hour":20},"mail_password":"pw1"}`, "application/json")
@@ -117,10 +118,14 @@ func TestAlarmsAPI(t *testing.T) {
 	p.Add(alarm.Entry{Rule: "Neu", Status: "Fehler", Error: "boom", Attempt: 1})
 	s.Alarms = p
 	w := get(s.Handler(), "/api/alarms", "127.0.0.1:1")
-	var got []map[string]interface{}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 2 {
+	var rep struct {
+		Total  int
+		Alarms []map[string]interface{}
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || len(rep.Alarms) != 2 || rep.Total != 2 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	got := rep.Alarms
 	if got[0]["rule"] != "Neu" || got[0]["error"] != "boom" || got[1]["rule"] != "Alt" {
 		t.Errorf("order/content: %v", got)
 	}
@@ -129,16 +134,19 @@ func TestAlarmsAPI(t *testing.T) {
 func TestAlarmsAPIFromDatabaseWithFallback(t *testing.T) {
 	s := cfgServer(t)
 	id := int64(7)
-	s.AlarmList = func() ([]alarm.Entry, error) {
-		return []alarm.Entry{{Rule: "DB", PassID: &id, Status: "gesendet"}}, nil
+	s.AlarmList = func(store.AlarmPaging) ([]alarm.Entry, int, error) {
+		return []alarm.Entry{{Rule: "DB", PassID: &id, Status: "gesendet"}}, 201, nil
 	}
 	w := get(s.Handler(), "/api/alarms", "127.0.0.1:1")
-	var got []map[string]interface{}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 1 || got[0]["rule"] != "DB" || got[0]["pass_id"] != float64(7) {
+	var rep struct {
+		Total  int
+		Alarms []map[string]interface{}
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || len(rep.Alarms) != 1 || rep.Total != 201 || rep.Alarms[0]["rule"] != "DB" || rep.Alarms[0]["pass_id"] != float64(7) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	// Database down: without memory log -> 503, with it -> memory entries.
-	s.AlarmList = func() ([]alarm.Entry, error) { return nil, errors.New("weg") }
+	s.AlarmList = func(store.AlarmPaging) ([]alarm.Entry, int, error) { return nil, 0, errors.New("weg") }
 	if w := get(s.Handler(), "/api/alarms", "127.0.0.1:1"); w.Code != 503 {
 		t.Errorf("no fallback: %d", w.Code)
 	}
@@ -146,12 +154,36 @@ func TestAlarmsAPIFromDatabaseWithFallback(t *testing.T) {
 	p.Add(alarm.Entry{Rule: "Mem", Status: "gesendet"})
 	s.Alarms = p
 	w = get(s.Handler(), "/api/alarms", "127.0.0.1:1")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Mem"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Mem"`) || !strings.Contains(w.Body.String(), `"error":"Alert log not reachable"`) {
 		t.Errorf("fallback: %d %s", w.Code, w.Body)
 	}
+	if w := get(s.Handler(), "/api/alarms?page=2", "127.0.0.1:1"); w.Code != 200 || strings.Contains(w.Body.String(), `"Mem"`) {
+		t.Errorf("fallback, page 2: %d %s", w.Code, w.Body)
+	}
+	for _, q := range []string{"sort=nope", "page=0", "page=x"} {
+		if w := get(s.Handler(), "/api/alarms?"+q, "127.0.0.1:1"); w.Code != 400 {
+			t.Errorf("%s: %d", q, w.Code)
+		}
+	}
 	// Empty database list is [] not null.
-	s.AlarmList = func() ([]alarm.Entry, error) { return nil, nil }
-	if w := get(s.Handler(), "/api/alarms", "127.0.0.1:1"); strings.TrimSpace(w.Body.String()) != "[]" {
+	s.AlarmList = func(store.AlarmPaging) ([]alarm.Entry, int, error) { return nil, 0, nil }
+	if w := get(s.Handler(), "/api/alarms", "127.0.0.1:1"); !strings.Contains(w.Body.String(), `"alarms":[]`) {
 		t.Errorf("empty: %s", w.Body)
+	}
+}
+
+// The test mail names the time in the zone of the settings.
+func TestMailTestZone(t *testing.T) {
+	s := cfgServer(t)
+	s.Now = func() time.Time { return time.Date(2026, 12, 29, 20, 15, 0, 0, time.UTC) }
+	c := s.Config.Get()
+	c.Timezone, c.Mail.Server, c.Mail.User, c.Mail.From, c.Mail.Recipients = "Asia/Kolkata", "mail.example.com", "a@example.com", "a@example.com", []string{"b@example.com"}
+	if err := s.Config.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	text := ""
+	s.MailSender = func(_ mailer.Settings, _ []string, m mailer.Message) error { text = m.Text; return nil }
+	if w := post(s, "/api/mail/test", "application/json"); w.Code != 200 || !strings.Contains(text, "30/12/2026 01:45:00") {
+		t.Errorf("%d %s: %s", w.Code, w.Body, text)
 	}
 }

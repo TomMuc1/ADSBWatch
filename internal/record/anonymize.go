@@ -27,7 +27,7 @@ type AnonymizeOptions struct {
 // Everything else is dropped, including other fields that carry positions.
 var keptFields = []string{
 	"hex", "flight", "alt_baro", "alt_geom", "gs", "track", "baro_rate", "geom_rate",
-	"squawk", "emergency", "category", "lat", "lon", "seen", "seen_pos", "rssi", "mlat", "tisb",
+	"squawk", "emergency", "category", "lat", "lon", "seen", "seen_pos", "rssi", "messages", "mlat", "tisb",
 }
 
 type anonDoc struct {

@@ -47,7 +47,7 @@ func sortedKeys(m map[string]json.RawMessage) []string {
 	return keys
 }
 
-// walk goes down to the single values. Alarm rules and the lists of addresses are read
+// walk goes down to the single values. Alarm rules and the lists of texts are read
 // entry by entry.
 func (l *lenient) walk(path []string, raw json.RawMessage) {
 	name := strings.ToLower(strings.Join(path, "."))
@@ -56,7 +56,7 @@ func (l *lenient) walk(path []string, raw json.RawMessage) {
 	case name == "alarm.rules" && isArray:
 		l.rules(raw)
 		return
-	case (name == "mail.recipients" || name == "reflist.urls") && isArray:
+	case (name == "mail.recipients" || name == "reflist.urls" || name == "zone.only" || name == "web.names") && isArray:
 		var all []json.RawMessage
 		if json.Unmarshal(raw, &all) == nil {
 			good := []string{}

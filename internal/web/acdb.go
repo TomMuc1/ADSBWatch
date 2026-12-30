@@ -15,6 +15,6 @@ func (s *Server) acdbInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.ACStats()
-	st.Error = s.tr(r, st.Error)
+	st.Error, st.FileError = s.tr(r, st.Error), s.tr(r, st.FileError)
 	writeJSON(w, st)
 }

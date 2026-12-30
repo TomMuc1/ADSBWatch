@@ -1,0 +1,9 @@
+[Unit]
+Description=ADSBWatch: switch and set the receiver dump1090-aw
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/bin/bash /usr/local/lib/adsbwatch/receiver_helper.sh
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal

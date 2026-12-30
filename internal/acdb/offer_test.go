@@ -41,12 +41,6 @@ func TestOfferFillsKeepsAndNeverAsksReceiver(t *testing.T) {
 		in.Flags != "10" || in.Country != "DE" {
 		t.Fatalf("%+v", in)
 	}
-	l.mu.Lock()
-	hist := append([]histRow(nil), l.hist...)
-	l.mu.Unlock()
-	if len(hist) != 1 || hist[0].field != "type_code" || hist[0].oldV != "A320" || hist[0].newV != "A20N" {
-		t.Errorf("history: %+v", hist)
-	}
 	l.Offer("~123456", Info{TypeCode: "A320"}) // non-ICAO address: ignored
 	time.Sleep(50 * time.Millisecond)
 	n := 0

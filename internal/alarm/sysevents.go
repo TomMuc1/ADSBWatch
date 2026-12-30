@@ -28,13 +28,7 @@ func (e *Engine) EventTick(online bool, offlineSince time.Time, undervoltage boo
 		e.lastUndervoltage = now
 		e.Event(now, "warn", i18n.PackKey(EventUndervoltage))
 	}
-	if online && !e.offlineEvent && !e.outageChecked && e.OutageOpen != nil {
-		// An outage recorded before a restart still needs its end; until the database
-		// answers, the next tick asks again.
-		if open, err := e.OutageOpen(); err == nil {
-			e.outageChecked, e.offlineEvent = true, open
-		}
-	}
+	e.checkOutage()
 	limit := time.Duration(e.Store.Get().Receiver.OfflineMinutes) * time.Minute
 	switch {
 	case !online && !offlineSince.IsZero() && !e.offlineEvent && now.Sub(offlineSince) >= limit:
@@ -43,5 +37,16 @@ func (e *Engine) EventTick(online bool, offlineSince time.Time, undervoltage boo
 	case online && e.offlineEvent:
 		e.offlineEvent = false
 		e.Event(now, "info", i18n.PackKey(EventReceiverOnline))
+	}
+}
+
+// checkOutage asks once after the start for an outage recorded before: it is not reported again, but needs its
+// end. Until the database answers, the next tick asks again.
+func (e *Engine) checkOutage() {
+	if e.offlineEvent || e.outageChecked || e.OutageOpen == nil {
+		return
+	}
+	if open, err := e.OutageOpen(); err == nil {
+		e.outageChecked, e.offlineEvent = true, open
 	}
 }

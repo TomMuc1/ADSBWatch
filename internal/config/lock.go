@@ -17,7 +17,7 @@ import (
 
 // ResetPasswordFile removes the settings password at the next start when it exists in the
 // settings folder.
-const ResetPasswordFile = "reset-settings-password"
+const ResetPasswordFile = "reset_settings_password"
 
 const (
 	saltBytes   = 16

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -136,6 +137,7 @@ type Host struct {
 	Uptime          *float64 // seconds since the device booted
 
 	// Not part of status.json; filled in by internal/metrics.
+	Decoder        string   // the running decoder if receiver.json names it (Receiver.Decoder)
 	DecoderUptime  *float64 // seconds since the decoder started
 	SamplesDropped *float64 // share of lost radio samples, 0 to 1
 }
@@ -211,7 +213,12 @@ func ParseHost(data []byte) (*Host, error) {
 // Receiver holds the values ADSBWatch uses from receiver.json.
 type Receiver struct {
 	Lat, Lon *float64 // antenna location; both set or both nil
+	// Decoder is the running decoder, name and number ("dump1090-aw 0.9.0"), empty if the version
+	// does not name it (dump1090-fa only gives the number).
+	Decoder string
 }
+
+var namedVersion = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]* v?[0-9]`)
 
 // ParseReceiver decodes a receiver.json document.
 func ParseReceiver(data []byte) (*Receiver, error) {
@@ -219,9 +226,13 @@ func ParseReceiver(data []byte) (*Receiver, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	lat, lon := num(doc, "lat"), num(doc, "lon")
-	if lat == nil || lon == nil || *lat < -90 || *lat > 90 || *lon < -180 || *lon > 180 {
-		return &Receiver{}, nil
+	r := &Receiver{}
+	if v := cleanText(str(doc, "version"), maxVersion); namedVersion.MatchString(v) {
+		r.Decoder = v
 	}
-	return &Receiver{Lat: lat, Lon: lon}, nil
+	lat, lon := num(doc, "lat"), num(doc, "lon")
+	if lat != nil && lon != nil && *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180 {
+		r.Lat, r.Lon = lat, lon
+	}
+	return r, nil
 }

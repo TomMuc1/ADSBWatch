@@ -1,15 +1,19 @@
 // Command adsbwatchd is the ADSBWatch background service.
-// Phase 0 provides only the "record", "stats" and "version" subcommands.
+// "serve" is the service itself, the other subcommands are for development and for looking at data.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"syscall"
 	"time"
 	_ "time/tzdata" // zone data even where the system has none
@@ -22,6 +26,8 @@ var version = "dev"
 const defaultURL = "http://localhost:8080/data/aircraft.json"
 
 func main() {
+	// Before an installer can put another file there: Linux would then name one that is gone.
+	program, _ := os.Executable()
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -32,8 +38,13 @@ func main() {
 		fmt.Println("adsbwatchd", version)
 	case "record":
 		err = cmdRecord(os.Args[2:])
+	case "capture":
+		err = cmdCapture(os.Args[2:])
 	case "serve":
-		err = cmdServe(os.Args[2:])
+		if err = cmdServe(os.Args[2:]); err == errRestart {
+			// The same process with the same number: the service manager need not start another one.
+			err = fmt.Errorf("restart: %w", syscall.Exec(program, os.Args, os.Environ()))
+		}
 	case "live":
 		err = cmdLive(os.Args[2:])
 	case "show":
@@ -42,6 +53,8 @@ func main() {
 		err = cmdAnonymize(os.Args[2:])
 	case "stats":
 		err = cmdStats(os.Args[2:])
+	case "figures":
+		err = cmdFigures(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -55,11 +68,13 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   adsbwatchd record [--minutes 30] [--out testdata/] [--url URL] [--interval 1s]
+  adsbwatchd capture --base http://HOST:8080 --out DIR [--min_free_gb 10]
   adsbwatchd serve [--port 8090] [--url URL] [--replay file.ndjson]
   adsbwatchd live [--url URL] [--replay file.ndjson] [--seconds N]
   adsbwatchd show [--url URL] [--watch] [--limit 25] [--file file.ndjson]
   adsbwatchd stats <file.ndjson>...
-  adsbwatchd anonymize --in file.ndjson --out new.ndjson [--minutes 10] [--center 50.0,8.0] [--radius-km 0]
+  adsbwatchd figures [--house 50.0,8.0] [--minutes] <recording.ndjson[.gz]>...
+  adsbwatchd anonymize --in file.ndjson --out new.ndjson [--minutes 10] [--center 50.0,8.0] [--radius_km 0]
   adsbwatchd version`)
 }
 
@@ -95,6 +110,50 @@ func cmdRecord(args []string) error {
 		err = fmt.Errorf("not a single poll succeeded – is the receiver reachable at %s?", *url)
 	}
 	return err
+}
+
+// cmdCapture records aircraft.json, stats.json, receiver.json and status.json
+// into daily gzip files until stopped (SPEC 3).
+func cmdCapture(args []string) error {
+	fs := flag.NewFlagSet("capture", flag.ExitOnError)
+	base := fs.String("base", "", "receiver base URL, e.g. http://192.168.1.10:8080")
+	out := fs.String("out", "", "output folder")
+	minFree := fs.Float64("min_free_gb", 10, "stop when less disk space is free (GB)")
+	fs.Parse(args)
+	if *base == "" || *out == "" {
+		return fmt.Errorf("--base and --out are required")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	keepAwake()
+	log.Printf("capture %s from %s into %s", version, *base, *out)
+	err := record.Capture(ctx, record.CaptureOptions{
+		Base:    *base,
+		Dir:     *out,
+		MinFree: uint64(*minFree * (1 << 30)),
+		Logf:    log.Printf,
+	})
+	if errors.Is(err, record.ErrLowDisk) {
+		log.Printf("capture stopped: %v", err)
+		return nil // a normal end: the service is not restarted
+	}
+	if err == nil {
+		log.Printf("capture stopped")
+	}
+	return err
+}
+
+// keepAwake keeps a Mac from idle sleep while this process runs.
+func keepAwake() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	c := exec.Command("/usr/bin/caffeinate", "-i", "-s", "-w", strconv.Itoa(os.Getpid()))
+	if err := c.Start(); err != nil {
+		log.Printf("caffeinate: %v", err)
+		return
+	}
+	go c.Wait()
 }
 
 func cmdStats(files []string) error {

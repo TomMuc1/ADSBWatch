@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,16 +22,11 @@ import (
 
 // live is a data folder with running databases.
 type live struct {
-	dir    string
-	wr     *store.Writer
-	ac     *acdb.Lookup
-	refs   *reflist.Manager
-	claim  *reflist.Claim
-	failM  bool
-	failO  bool
-	failAC bool
-	failL  bool
-	free   func(string) (uint64, error)
+	dir  string
+	wr   *store.Writer
+	ac   *acdb.Lookup
+	refs *reflist.Manager
+	free func(string) (uint64, error)
 }
 
 // metricsSQL opens the metrics.db of l beside the writer's own connection.
@@ -45,35 +41,41 @@ func (l *live) metricsSQL(t *testing.T) *sql.DB {
 
 func newLive(t *testing.T, mark string) *live {
 	t.Helper()
-	l := &live{dir: t.TempDir()}
-	db := filepath.Join(l.dir, DBName)
-	l.wr = store.NewWriter(func() string { return db })
-	if err := l.wr.Flush(time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	l := openLive(t, t.TempDir())
 	d, _ := l.wr.DB()
 	if _, err := d.SQL.Exec(`INSERT INTO meta(key, value) VALUES ('mark', ?)`, mark); err != nil {
 		t.Fatal(err)
 	}
 	m := l.metricsSQL(t)
-	if _, err := m.Exec(`INSERT INTO metrics(res, ts, data) VALUES (60, 1, ?)`, mark); err != nil {
+	if _, err := m.Exec(`INSERT INTO meta(key, value) VALUES ('mark', ?)`, mark); err != nil {
 		t.Fatal(err)
 	}
 	m.Close()
-	l.ac = acdb.New(func() string { return filepath.Join(l.dir, acdb.FileName) }, func() string { return "" }, time.Hour)
-	if err := l.ac.Load(); err != nil {
-		t.Fatal(err)
-	}
 	l.ac.Offer("f00001", acdb.Info{Registration: mark})
 	if err := l.ac.Flush(time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	return l
+}
+
+// openLive opens the databases in dir.
+func openLive(t *testing.T, dir string) *live {
+	t.Helper()
+	l := &live{dir: dir}
+	db := filepath.Join(l.dir, DBName)
+	l.wr = store.NewWriter(func() string { return db })
+	if err := l.wr.Flush(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	l.ac = acdb.New(func() string { return filepath.Join(l.dir, acdb.FileName) }, func() string { return "" }, time.Hour)
+	if err := l.ac.Load(); err != nil {
+		t.Fatal(err)
+	}
 	l.refs = reflist.NewManager(reflist.Options{Dir: func() string { return l.dir }})
-	t.Cleanup(func() {
-		l.refs.Close()
-		l.ac.Close(time.Now())
-		l.wr.Close(time.Now())
-	})
+	if err := l.refs.OpenExisting(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.stop)
 	return l
 }
 
@@ -86,53 +88,58 @@ func (l *live) loadList(t *testing.T, reg string) {
 	l.refs.Wait()
 }
 
-func (l *live) targets() Targets {
-	return Targets{
-		Overflights: func(src string) (string, error) {
-			if l.failO {
-				return "", errors.New("overflights fail")
-			}
-			return l.wr.Replace(time.Now(), src)
-		},
-		Metrics: func(src string) (string, error) {
-			if l.failM {
-				l.failM = false // taking back must work
-				return "", errors.New("metrics fail")
-			}
-			return l.wr.ReplaceMetrics(time.Now(), src)
-		},
-		Aircraft: func(src string) (string, error) {
-			if l.failAC {
-				return "", errors.New("aircraft fail")
-			}
-			return l.ac.Replace(time.Now(), src)
-		},
-		List: func(src string) error {
-			if l.failL {
-				return errors.New("list fail")
-			}
-			return l.claim.Restore(src)
-		},
-	}
+// stop ends the service, start opens it again on the same folder.
+func (l *live) stop() {
+	l.refs.Close()
+	l.ac.Close(time.Now())
+	l.wr.Close(time.Now())
 }
 
-func (l *live) restore(t *testing.T, zipPath string, change func(*Targets)) error {
+func (l *live) paths() Paths { return Paths{Settings: l.dir, DB: filepath.Join(l.dir, DBName)} }
+
+func (l *live) prepare(t *testing.T, files ...string) (*Prepared, error) {
 	t.Helper()
-	c, err := l.refs.Claim()
+	var u []Upload
+	for i, f := range files {
+		u = append(u, l.upload(t, i, f))
+	}
+	cs, err := config.Open(l.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.claim = c
-	defer c.Finish(false)
-	tg := l.targets()
-	if change != nil {
-		change(&tg)
-	}
-	p, err := PrepareRestore(context.Background(), []Upload{l.upload(t, 0, zipPath)}, l.dir, l.free)
+	return PrepareRestore(context.Background(), u, l.paths(), l.free, cs.Import)
+}
+
+// restore does what the service does: check, release, end, exchange, start.
+func (l *live) restore(t *testing.T, files ...string) error {
+	t.Helper()
+	p, err := l.prepare(t, files...)
 	if err != nil {
 		return err
 	}
-	return p.Apply(tg)
+	return l.exchange(t, p)
+}
+
+func (l *live) exchange(t *testing.T, p *Prepared) error {
+	t.Helper()
+	cs, err := config.Open(l.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Release(cs.Import); err != nil {
+		return err
+	}
+	l.stop()
+	_, res, err := Start(l.dir, time.Now(), t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := openLive(t, l.dir)
+	l.wr, l.ac, l.refs = n.wr, n.ac, n.refs
+	if res == nil {
+		t.Fatal("no exchange")
+	}
+	return res.Err
 }
 
 // upload copies the file at path into the data folder, as the web server receives it.
@@ -168,7 +175,7 @@ func (l *live) state(t *testing.T) string {
 	m := l.metricsSQL(t)
 	defer m.Close()
 	var mm string
-	if err := m.QueryRow(`SELECT COALESCE(MAX(CAST(data AS TEXT)), '-') FROM metrics WHERE res = 60 AND ts = 1`).Scan(&mm); err != nil {
+	if err := m.QueryRow(`SELECT COALESCE(MAX(value), '-') FROM meta WHERE key = 'mark'`).Scan(&mm); err != nil {
 		t.Fatal(err)
 	}
 	return mark + " " + mm + " " + l.ac.Peek("f00001").Registration + " " + e.Registration
@@ -180,9 +187,9 @@ func (l *live) files(t *testing.T) map[string][]byte {
 	tmp := t.TempDir()
 	out := map[string][]byte{}
 	for name, cp := range map[string]func(string) error{
-		DBName:           func(d string) error { return l.wr.CopyTo(d, time.Now()) },
-		MetricsName:      func(d string) error { return l.wr.CopyMetricsTo(d, time.Now()) },
-		acdb.FileName:    func(d string) error { return l.ac.CopyTo(d, time.Now()) },
+		DBName:           func(d string) error { return l.wr.CopyTo(context.Background(), d, time.Now()) },
+		MetricsName:      func(d string) error { return l.wr.CopyMetricsTo(context.Background(), d) },
+		acdb.FileName:    func(d string) error { return l.ac.CopyTo(context.Background(), d, time.Now()) },
 		reflist.FileName: l.refs.CopyTo,
 	} {
 		p := filepath.Join(tmp, name)
@@ -227,6 +234,28 @@ func makeZip(t *testing.T, files map[string][]byte) string {
 	return p
 }
 
+// lyingZip is a ZIP with metrics.db whose directory names another size than it has.
+func lyingZip(t *testing.T, data []byte, change func(uint64) uint64) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "b.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: MetricsName, Method: zip.Store, CRC32: crc32.ChecksumIEEE(data),
+		CompressedSize64: uint64(len(data)), UncompressedSize64: change(uint64(len(data)))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(data)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // clean fails if the restore left files behind.
 func (l *live) clean(t *testing.T) {
 	t.Helper()
@@ -249,7 +278,7 @@ func source(t *testing.T, list bool) map[string][]byte {
 
 func TestRestore(t *testing.T) {
 	l := newLive(t, "old")
-	if err := l.restore(t, makeZip(t, source(t, true)), nil); err != nil {
+	if err := l.restore(t, makeZip(t, source(t, true))); err != nil {
 		t.Fatal(err)
 	}
 	if got := l.state(t); got != "new new new LIST-NEW" {
@@ -258,7 +287,7 @@ func TestRestore(t *testing.T) {
 	l.clean(t)
 	// without a list in the backup the loaded one stays
 	s := newLive(t, "other")
-	if err := l.restore(t, makeZip(t, s.files(t)), nil); err != nil {
+	if err := l.restore(t, makeZip(t, s.files(t))); err != nil {
 		t.Fatal(err)
 	}
 	if got := l.state(t); got != "other other other LIST-NEW" {
@@ -321,7 +350,7 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 		"broken metrics":  {makeZip(t, with(MetricsName, garbage)), MetricsName},
 		"newer metrics":   {makeZip(t, with(MetricsName, newer(MetricsName))), MetricsName},
 	} {
-		err := l.restore(t, c.zip, nil)
+		err := l.restore(t, c.zip)
 		if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -333,38 +362,38 @@ func TestRestoreRefusesAndChangesNothing(t *testing.T) {
 
 	z := makeZip(t, good)
 	l.free = func(string) (uint64, error) { return 100, nil }
-	if err := l.restore(t, z, nil); err == nil {
+	if err := l.restore(t, z); err == nil {
 		t.Error("restored without space")
 	}
+	// Room for all of it unpacked and 1 GB more is needed, to the byte.
+	size := uint64(0)
+	for _, b := range good {
+		size += uint64(len(b))
+	}
+	l.free = func(string) (uint64, error) { return SpareBytes + size - 1, nil }
+	if err := l.restore(t, z); err == nil || !strings.Contains(err.Error(), "MB needed") {
+		t.Errorf("one byte short: %v", err)
+	}
+	// Sizes that are not true.
 	l.free = nil
-	defer func(n uint64) { maxUnpacked = n }(maxUnpacked)
-	maxUnpacked = 1000
-	if err := l.restore(t, z, nil); err == nil {
-		t.Error("too large accepted")
+	for name, change := range map[string]func(real uint64) uint64{
+		"smaller": func(n uint64) uint64 { return n - 100 },
+		"larger":  func(n uint64) uint64 { return n + 100 },
+		"huge":    func(n uint64) uint64 { return 1<<63 + n },
+	} {
+		if err := l.restore(t, lyingZip(t, good[MetricsName], change)); err == nil {
+			t.Errorf("size %s: accepted", name)
+		}
+		l.clean(t)
+	}
+	l.free = func(string) (uint64, error) { return 40 << 30, nil }
+	if err := l.restore(t, lyingZip(t, good[MetricsName], func(uint64) uint64 { return 50 << 30 })); err == nil || !strings.Contains(err.Error(), "52224 MB needed, 40960 MB free") {
+		t.Errorf("50 GB on a 40 GB disk: %v", err)
 	}
 	if got := l.state(t); got != want {
 		t.Errorf("changed: %s", got)
 	}
 	l.clean(t)
-}
-
-// If a later step fails, the databases already replaced are taken back.
-func TestRestoreRollsBack(t *testing.T) {
-	l := newLive(t, "old")
-	l.loadList(t, "LIST-OLD")
-	want := l.state(t)
-	z := makeZip(t, source(t, true))
-	for _, step := range []*bool{&l.failM, &l.failO, &l.failAC, &l.failL} {
-		*step = true
-		if err := l.restore(t, z, nil); err == nil {
-			t.Fatal("no error")
-		}
-		*step = false
-		if got := l.state(t); got != want {
-			t.Errorf("not taken back: %s, want %s", got, want)
-		}
-		l.clean(t)
-	}
 }
 
 // A backup of 1.10.0 has no metrics.db: its reception values and events are in its overflight
@@ -381,8 +410,40 @@ func TestRestoreBackupWithoutMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// schema 7 had both tables in the overflight database (step 8 drops them)
+	// schema 7 had both tables in the overflight database (step 8 drops them) and no
+	// zone_inside_ms (step 9)
 	for _, q := range []string{
+		`DROP TABLE tracks`,
+		`DROP INDEX alarms_trigger`,
+		`DROP INDEX passes_open`,
+		`DROP INDEX passes_emergency`,
+		`DROP TRIGGER passes_added`,
+		`DROP TRIGGER passes_named`,
+		`DROP TRIGGER passes_moved`,
+		`DROP TRIGGER passes_changed`,
+		`DROP TRIGGER passes_removed`,
+		`DROP TRIGGER passes_counted`,
+		`DROP TRIGGER passes_uncounted`,
+		`DELETE FROM meta WHERE key = 'pass_count'`,
+		`DROP TABLE hexes`,
+		`DROP TABLE callsigns`,
+		`DROP TABLE registrations`,
+		`DROP TABLE types`,
+		`DROP TABLE pass_days`,
+		`DROP TABLE pass_lists`,
+		`DROP TABLE pass_sums`,
+		`DROP TABLE pass_dirty`,
+		`DROP INDEX passes_near`,
+		`DROP TABLE type_hexes`,
+		`ALTER TABLE passes DROP COLUMN h1_m`,
+		`ALTER TABLE passes DROP COLUMN h2_m`,
+		`ALTER TABLE passes DROP COLUMN h5_m`,
+		`ALTER TABLE passes DROP COLUMN h10_m`,
+		`ALTER TABLE passes DROP COLUMN h20_m`,
+		`ALTER TABLE passes DROP COLUMN h50_m`,
+		`ALTER TABLE passes DROP COLUMN h100_m`,
+		`ALTER TABLE passes DROP COLUMN h200_m`,
+		`ALTER TABLE passes DROP COLUMN zone_inside_ms`,
 		`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID`,
 		`CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT)`,
 		`INSERT INTO metrics(res, ts, data) VALUES (60, 1, 'v110'), (60, 61000, 'x')`,
@@ -397,17 +458,19 @@ func TestRestoreBackupWithoutMetrics(t *testing.T) {
 	if files[DBName], err = os.ReadFile(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.restore(t, makeZip(t, files), nil); err != nil {
+	if err := l.restore(t, makeZip(t, files)); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.state(t); got != "new v110 new -" {
+	if got := l.state(t); got != "new - new -" { // the previous metrics.db is gone
 		t.Errorf("state: %s", got)
 	}
 	m := l.metricsSQL(t)
 	defer m.Close()
 	var n int
-	if err := m.QueryRow(`SELECT COUNT(*) FROM metrics`).Scan(&n); err != nil || n != 2 {
-		t.Errorf("values in metrics.db: %d %v (the previous ones must be gone)", n, err)
+	// The values of the backup are in metrics.db: still in the table of 1.x, or converted.
+	if err := m.QueryRow(`SELECT (SELECT COUNT(*) FROM q1 WHERE old = 1) +
+(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'metrics')`).Scan(&n); err != nil || n == 0 {
+		t.Errorf("values of the backup in metrics.db: %d %v", n, err)
 	}
 	if err := m.QueryRow(`SELECT COUNT(*) FROM events WHERE message = 'from 1.10.0'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("event of the backup: %d %v", n, err)
@@ -436,6 +499,37 @@ func TestRestoreOverflightsAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, q := range []string{
+				`DROP TABLE tracks`,
+				`DROP INDEX alarms_trigger`,
+				`DROP INDEX passes_open`,
+				`DROP INDEX passes_emergency`,
+				`DROP TRIGGER passes_added`,
+				`DROP TRIGGER passes_named`,
+				`DROP TRIGGER passes_moved`,
+				`DROP TRIGGER passes_changed`,
+				`DROP TRIGGER passes_removed`,
+				`DROP TRIGGER passes_counted`,
+				`DROP TRIGGER passes_uncounted`,
+				`DELETE FROM meta WHERE key = 'pass_count'`,
+				`DROP TABLE hexes`,
+				`DROP TABLE callsigns`,
+				`DROP TABLE registrations`,
+				`DROP TABLE types`,
+				`DROP TABLE pass_days`,
+				`DROP TABLE pass_lists`,
+				`DROP TABLE pass_sums`,
+				`DROP TABLE pass_dirty`,
+				`DROP INDEX passes_near`,
+				`DROP TABLE type_hexes`,
+				`ALTER TABLE passes DROP COLUMN h1_m`,
+				`ALTER TABLE passes DROP COLUMN h2_m`,
+				`ALTER TABLE passes DROP COLUMN h5_m`,
+				`ALTER TABLE passes DROP COLUMN h10_m`,
+				`ALTER TABLE passes DROP COLUMN h20_m`,
+				`ALTER TABLE passes DROP COLUMN h50_m`,
+				`ALTER TABLE passes DROP COLUMN h100_m`,
+				`ALTER TABLE passes DROP COLUMN h200_m`,
+				`ALTER TABLE passes DROP COLUMN zone_inside_ms`,
 				`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID`,
 				`CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT)`,
 				`PRAGMA user_version = 7`,
@@ -447,7 +541,7 @@ func TestRestoreOverflightsAlone(t *testing.T) {
 			db.Close()
 		}
 		l := newLive(t, "old")
-		if err := l.restore(t, p, nil); err != nil {
+		if err := l.restore(t, p); err != nil {
 			t.Fatal(err)
 		}
 		if got := l.state(t); got != c.want {
@@ -471,6 +565,10 @@ func TestClean(t *testing.T) {
 	write("aircraft.db.restore.tmp-wal", "x")
 	write("restore0.part", "x")
 	write("restorez1.part", "x")
+	write("restore0.part-shm", "x")
+	write("restorez1.part-wal", "x")
+	write("backup-1.dl.tmp", "x")
+	write("backup-2.dl.tmp-journal", "x")
 	write("adsbwatch-20261101-0800.zip", "archive of an older version")
 	if err := Clean(db); err != nil {
 		t.Fatal(err)
@@ -512,7 +610,7 @@ func TestRestoreSettings(t *testing.T) {
 
 	l := newLive(t, "old")
 	l.loadList(t, "LIST-OLD")
-	cs, err := config.Open(t.TempDir())
+	cs, err := config.Open(l.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,17 +622,24 @@ func TestRestoreSettings(t *testing.T) {
 	if err := cs.SetMailPassword("device"); err != nil {
 		t.Fatal(err)
 	}
-	use := func(tg *Targets) { tg.Settings = cs.PrepareImport }
+	now := func() (float64, string, string, string) {
+		t.Helper()
+		cs, err := config.Open(l.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs.Get().Zone.RadiusKm, cs.Get().Mail.User, cs.DBPath(), cs.MailPassword()
+	}
 	unchanged := func(what string) {
 		t.Helper()
-		if got := cs.Get(); got.Zone.RadiusKm != 3 || got.Mail.User != "" || cs.MailPassword() != "device" {
-			t.Errorf("%s: settings changed: radius %v, user %q", what, got.Zone.RadiusKm, got.Mail.User)
+		if radius, user, _, pw := now(); radius != 3 || user != "" || pw != "device" {
+			t.Errorf("%s: settings changed: radius %v, user %q", what, radius, user)
 		}
 	}
 	files := source(t, true)
 
 	// without config.json the settings stay
-	if err := l.restore(t, makeZip(t, files), use); err != nil {
+	if err := l.restore(t, makeZip(t, files)); err != nil {
 		t.Fatal(err)
 	}
 	unchanged("no config.json")
@@ -542,9 +647,9 @@ func TestRestoreSettings(t *testing.T) {
 	// a broken or invalid config.json changes nothing
 	before := l.state(t)
 	other := source(t, false)
-	for _, bad := range []string{"{broken", `{"zone":{"radius_km":-1}}`} {
+	for _, bad := range []string{"{broken", `{"receiver":{},"database":{},"zone":{"radius_km":-1}}`} {
 		other[ConfigName] = []byte(bad)
-		if err := l.restore(t, makeZip(t, other), use); err == nil {
+		if err := l.restore(t, makeZip(t, other)); err == nil {
 			t.Fatalf("%s: no error", bad)
 		}
 		unchanged(bad)
@@ -554,24 +659,32 @@ func TestRestoreSettings(t *testing.T) {
 		l.clean(t)
 	}
 
-	// a later failure takes the settings back
 	files[ConfigName] = settings
-	l.failL = true
-	if err := l.restore(t, makeZip(t, files), use); err == nil {
-		t.Fatal("no error")
-	}
-	l.failL = false
-	unchanged("rolled back")
-
-	if err := l.restore(t, makeZip(t, files), use); err != nil {
+	if err := l.restore(t, makeZip(t, files)); err != nil {
 		t.Fatal(err)
 	}
-	got := cs.Get()
-	if got.Zone.RadiusKm != 7 || got.Mail.User != "from-backup" {
-		t.Errorf("not taken over: radius %v, user %q", got.Zone.RadiusKm, got.Mail.User)
+	radius, user, path, pw := now()
+	if radius != 7 || user != "from-backup" {
+		t.Errorf("not taken over: radius %v, user %q", radius, user)
 	}
-	if got.Database.Path != filepath.Join(l.dir, DBName) || cs.MailPassword() != "device" {
-		t.Errorf("path %q or password changed", got.Database.Path)
+	if path != filepath.Join(l.dir, DBName) || pw != "" {
+		t.Errorf("path %q changed or password kept for another account", path)
+	}
+	l.clean(t)
+
+	// For the same account the password of the device stays.
+	cs, err = config.Open(l.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.SetMailPassword("device"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.restore(t, makeZip(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, pw := now(); pw != "device" {
+		t.Error("password lost for the same account")
 	}
 	l.clean(t)
 }
@@ -598,7 +711,7 @@ func TestRestoreSingleFiles(t *testing.T) {
 		for _, path := range []string{single, folder} {
 			l := newLive(t, "old")
 			l.loadList(t, "LIST-OLD")
-			p, err := PrepareRestore(context.Background(), []Upload{l.upload(t, 0, path)}, l.dir, nil)
+			p, err := l.prepare(t, path)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
@@ -606,15 +719,9 @@ func TestRestoreSingleFiles(t *testing.T) {
 				t.Errorf("%s replaces %v", name, got)
 			}
 			if got := l.state(t); got != "old old old LIST-OLD" {
-				t.Errorf("%s: changed before Apply: %s", name, got)
+				t.Errorf("%s: changed before Release: %s", name, got)
 			}
-			cl, err := l.refs.Claim()
-			if err != nil {
-				t.Fatal(err)
-			}
-			l.claim = cl
-			err = p.Apply(l.targets())
-			cl.Finish(false)
+			err = l.exchange(t, p)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
@@ -647,7 +754,7 @@ func TestRestoreSeveralFiles(t *testing.T) {
 		for i, p := range paths {
 			u = append(u, l.upload(t, i, p))
 		}
-		return PrepareRestore(context.Background(), u, l.dir, nil)
+		return PrepareRestore(context.Background(), u, l.paths(), nil, nil)
 	}
 	for says, paths := range map[string][]string{
 		"same kind":  {db, db},
@@ -694,10 +801,85 @@ func TestRestoreCopyOfRunningDatabase(t *testing.T) {
 	if err := os.WriteFile(u.Path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := PrepareRestore(context.Background(), []Upload{u}, l.dir, nil)
+	p, err := PrepareRestore(context.Background(), []Upload{u}, l.paths(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.Discard()
+	l.clean(t)
+}
+
+// A database with damaged pages, which still opens, is refused; so is one of each other kind.
+func TestRestoreRefusesDamage(t *testing.T) {
+	good := source(t, true)
+	l := newLive(t, "old")
+	l.loadList(t, "LIST-OLD")
+	want := l.state(t)
+	for name, b := range good {
+		for _, at := range []int{25, 50, 75, 99} { // percent
+			bad := append([]byte(nil), b...)
+			from := len(bad) / 4096 * at / 100 * 4096
+			if from == 0 {
+				from = 4096
+			}
+			for i := from; i < from+4096 && i < len(bad); i++ {
+				bad[i] = byte(i*31 + 7)
+			}
+			for what, files := range map[string]string{"zip": makeZip(t, map[string][]byte{name: bad}), "single": filepath.Join(t.TempDir(), "x.db")} {
+				if what == "single" {
+					if err := os.WriteFile(files, bad, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if p, err := l.prepare(t, files); err == nil {
+					p.Discard()
+					t.Errorf("%s as %s with damage at %d %% accepted", name, what, at)
+				}
+				l.clean(t)
+			}
+		}
+	}
+	if got := l.state(t); got != want {
+		t.Error(got)
+	}
+}
+
+// A database that lacks a table would only fail in use.
+func TestRestoreRefusesMissingTable(t *testing.T) {
+	good := source(t, false)
+	l := newLive(t, "old")
+	want := l.state(t)
+	for name, table := range map[string]string{DBName: "alarms", MetricsName: "q60_ac", acdb.FileName: "meta"} {
+		file := filepath.Join(t.TempDir(), "x.db")
+		if err := os.WriteFile(file, good[name], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", "file:"+file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`DROP TABLE ` + table); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		if p, err := l.prepare(t, file); err == nil || !strings.Contains(err.Error(), table) {
+			t.Errorf("%s without %s: %v", name, table, err)
+			p.Discard()
+		}
+		l.clean(t)
+	}
+	if got := l.state(t); got != want {
+		t.Error(got)
+	}
+}
+
+func TestRestoreCheckCancelled(t *testing.T) {
+	l := newLive(t, "old")
+	u := l.upload(t, 0, makeZip(t, source(t, false)))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if p, err := PrepareRestore(ctx, []Upload{u}, l.paths(), nil, nil); p != nil || err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Errorf("%v", err)
+	}
 	l.clean(t)
 }

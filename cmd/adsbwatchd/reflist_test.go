@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -13,9 +14,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/web"
@@ -41,7 +44,7 @@ func startService(t *testing.T, dir string) *service {
 	logDir := t.TempDir()
 	go func() {
 		s.done <- cmdServe([]string{"--replay", "../../testdata/sample.ndjson",
-			"--config-dir", dir, "--log-dir", logDir, "--port", port})
+			"--config_dir", dir, "--log_dir", logDir, "--port", port})
 	}()
 	t.Cleanup(s.stop)
 	// The web server answers only after the signal handler is in place, so stop is safe then.
@@ -180,6 +183,7 @@ func TestServeAircraftList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	list = append(list, "\nabcdef;XX-ZZZ;A320;00;;;;\n"...) // not in the replay
 
 	// What an interrupted import leaves behind; an unfinished archive is not its business.
 	parts := []string{reflist.DownloadPartName, reflist.PartName}
@@ -232,6 +236,71 @@ func TestServeAircraftList(t *testing.T) {
 		t.Fatal("the list is gone after a restart")
 	}
 	check(s, "after a restart", "XX-AAA", "A20N")
+
+	s.stop()
+
+	// The service died while it brought the known aircraft in line: the next start goes on, also with those that
+	// are not received any more.
+	rows := func(query string) (n int) {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, acdb.FileName)+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if strings.HasPrefix(query, "SELECT") {
+			err = db.QueryRow(query).Scan(&n)
+		} else {
+			_, err = db.Exec(query)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return n
+	}
+	rows(`INSERT INTO aircraft(hex, status) VALUES('abcdef', 'unknown')`)
+	const filled = `SELECT count(*) FROM aircraft WHERE hex = 'abcdef' AND registration <> ''`
+	s = startService(t, dir)
+	s.listIdle()
+	if rows(filled) != 0 {
+		t.Error("a list that is applied completely is applied again")
+	}
+	s.stop()
+	rows(`DELETE FROM meta WHERE key = 'list'`)
+	s = startService(t, dir)
+	s.listIdle()
+	if rows(filled) != 1 {
+		t.Error("the interrupted work was not finished")
+	}
+	check(s, "after finishing", "XX-AAA", "A20N")
+	s.stop()
+
+	// A list that cannot be read any more: nothing is taken away for that, and the page says so.
+	file := filepath.Join(dir, reflist.FileName)
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Repeat("damaged ", 1000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = startService(t, dir)
+	var info struct {
+		Loaded bool
+		Job    struct{ Error string }
+	}
+	if err := s.get("/api/reflist", &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Loaded || rows(filled) != 1 || info.Job.Error == "" {
+		t.Errorf("unreadable list: %d aircraft keep its data, error %q", rows(filled), info.Job.Error)
+	}
+	s.stop()
+	if err := os.WriteFile(file, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = startService(t, dir)
+	s.listIdle()
 
 	s.post("/api/reflist/remove", "application/json", []byte("{}"))
 	if s.listIdle() {

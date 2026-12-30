@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"adsbwatch/internal/i18n"
-	"adsbwatch/internal/zone"
 )
 
 // v7DB is a synthetic overflight database of release 1.10.0 (schema 7, built from the
@@ -149,18 +148,17 @@ func TestMoveWaitsForMetricsDB(t *testing.T) {
 	w := NewWriter(func() string { return p })
 	t.Cleanup(w.recalcWG.Wait)
 	addPass(w, 2, "def456")
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	if err := w.Flush(t0); err == nil {
 		t.Fatal("expected the failure of metrics.db")
 	}
-	if w.db == nil || w.db.MoveErr == nil {
-		t.Fatalf("overflight database not in use or move not pending: %v", w.db)
+	// Later steps (schema 9: zone_inside_ms) need the move, so the overflight database
+	// waits too: nothing is written, everything stays buffered.
+	if w.db != nil {
+		t.Fatal("overflight database in use at schema 7")
 	}
-	if v, _ := w.db.Version(); v != 7 || count(t, w.db, `SELECT count(*) FROM passes`) != 2 {
-		t.Fatalf("version %d, passes %d", v, count(t, w.db, `SELECT count(*) FROM passes`))
-	}
-	if len(w.metrics) != 1 || len(w.queue) != 0 {
-		t.Fatalf("waiting: %d values, %d passes", len(w.metrics), len(w.queue))
+	if len(w.blocks) != 1 || len(w.queue) != 1 {
+		t.Fatalf("waiting: %d values, %d passes", len(w.blocks), len(w.queue))
 	}
 	st := w.Status()
 	if st.OK || !st.Failing || !strings.Contains(i18n.Unpack("en", st.Error), "metrics.db") {
@@ -170,14 +168,15 @@ func TestMoveWaitsForMetricsDB(t *testing.T) {
 	if err := w.Flush(t0.Add(RetryEvery)); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := w.db.Version(); v != SchemaVersion() || w.db.MoveErr != nil {
-		t.Fatalf("version %d, %v", v, w.db.MoveErr)
+	if v, _ := w.db.Version(); v != SchemaVersion() || w.db.MoveErr != nil || count(t, w.db, `SELECT count(*) FROM passes`) != 2 {
+		t.Fatalf("version %d, %v, passes %d", v, w.db.MoveErr, count(t, w.db, `SELECT count(*) FROM passes`))
 	}
 	if n := count(t, w.mdb, `SELECT count(*) FROM events WHERE (id, ts) IN (VALUES (1, 1000), (2, 2000), (5, 3000))`); n != 3 {
 		t.Errorf("moved events lost their ids: %d", n)
 	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 5 {
-		t.Errorf("values: %d", n)
+	// The moved values of 1.x are converted with the same write, their table dropped.
+	if tableExists(t, w.mdb, "metrics") || count(t, w.mdb, `SELECT count(*) FROM q60 WHERE old = 1`) == 0 {
+		t.Errorf("moved values not converted")
 	}
 	if evCount(t, w, `{"k":"event.metrics_moved","a":{"n":"7"}}`) != 1 || evCount(t, w, `{"k":"event.metricsdb_back"%`) != 1 ||
 		evCount(t, w, `{"k":"event.metricsdb_unreachable"%`) != 1 {
@@ -204,12 +203,12 @@ func TestMetricsDBFailsAlone(t *testing.T) {
 	}
 	os.WriteFile(mp, []byte("not a database, but long enough to be read as one"), 0o600)
 	addPass(w, 1, "abc123")
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	if err := w.Flush(t0.Add(time.Minute)); err == nil {
 		t.Fatal("expected failure")
 	}
-	if count(t, w.db, `SELECT count(*) FROM passes`) != 1 || len(w.metrics) != 1 {
-		t.Fatalf("passes %d, waiting values %d", count(t, w.db, `SELECT count(*) FROM passes`), len(w.metrics))
+	if count(t, w.db, `SELECT count(*) FROM passes`) != 1 || len(w.blocks) != 1 {
+		t.Fatalf("passes %d, waiting values %d", count(t, w.db, `SELECT count(*) FROM passes`), len(w.blocks))
 	}
 	// The overflight database keeps its own rhythm: not due again before FlushEvery.
 	w.FlushEvery = time.Hour
@@ -224,7 +223,7 @@ func TestMetricsDBFailsAlone(t *testing.T) {
 	if err := w.Tick(t0.Add(2*time.Minute + RetryEvery)); err != nil {
 		t.Fatal(err)
 	}
-	if w.mdb == nil || count(t, w.mdb, `SELECT count(*) FROM metrics`) != 1 {
+	if w.mdb == nil || count(t, w.mdb, `SELECT count(*) FROM q1`) != 1 {
 		t.Fatal("values not written after metrics.db came back")
 	}
 }
@@ -241,12 +240,12 @@ func TestOverflightDBFailsAlone(t *testing.T) {
 	w.mu.Unlock()
 	w.Open = func(string) (*DB, error) { return nil, os.ErrPermission }
 	addPass(w, 1, "abc123")
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	if err := w.Flush(t0.Add(time.Minute)); err == nil {
 		t.Fatal("expected failure")
 	}
-	if len(w.queue) != 1 || len(w.metrics) != 0 || count(t, w.mdb, `SELECT count(*) FROM metrics`) != 1 {
-		t.Fatalf("waiting passes %d, values %d", len(w.queue), len(w.metrics))
+	if len(w.queue) != 1 || len(w.blocks) != 0 || count(t, w.mdb, `SELECT count(*) FROM q1`) != 1 {
+		t.Fatalf("waiting passes %d, values %d", len(w.queue), len(w.blocks))
 	}
 	if evCount(t, w, `{"k":"event.db_unreachable"%`) != 1 {
 		t.Error("outage of the overflight database not recorded in metrics.db")
@@ -283,30 +282,4 @@ func TestInspectMetrics(t *testing.T) {
 	if mi := InspectMetrics(filepath.Join(dir, "x.db")); mi.Valid || mi.Error == "" {
 		t.Errorf("broken: %+v", mi)
 	}
-}
-
-func TestReplaceWithOldBackupMovesItsValues(t *testing.T) {
-	w, p := newW(t)
-	addPass(w, 1, "abc123")
-	if err := w.Flush(t0); err != nil {
-		t.Fatal(err)
-	}
-	old := filepath.Join(t.TempDir(), "backup.db")
-	v7DB(t, old)
-	prev, err := w.Replace(t0.Add(time.Minute), old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Remove(prev)
-	if v, _ := w.db.Version(); v != SchemaVersion() {
-		t.Fatalf("version %d", v)
-	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 4 {
-		t.Errorf("values of the backup: %d", n)
-	}
-	if evCount(t, w, `{"k":"event.metrics_moved"%`) != 1 {
-		t.Error("move not recorded")
-	}
-	_ = p
-	_ = zone.Closed
 }

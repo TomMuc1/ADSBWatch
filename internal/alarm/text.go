@@ -83,7 +83,7 @@ func stamp(lang string, t time.Time) string {
 
 // value is a metric value in the unit system, in the number format of the language.
 func value(lang, system, kind string, v float64) string {
-	return units.Format(system, kind, v, i18n.T(lang, "fmt.decimal"))
+	return units.Format(system, kind, v, i18n.T(lang, "fmt.decimal"), thousands(lang))
 }
 
 // Subject: ADS-B alert: <name> – <altitude>, <distance>
@@ -183,7 +183,7 @@ func mailRows(lang, system string, i Info, links config.Links) []mailRow {
 		}
 		var extra []string
 		if units.Sym(system, "alt") != "ft" {
-			extra = append(extra, fmt.Sprintf("%.0f ft", ft))
+			extra = append(extra, units.Format(units.Aviation, "alt", ft*0.3048, "", thousands(lang)))
 		}
 		if ft >= 1000 {
 			extra = append(extra, fmt.Sprintf("FL%03.0f", ft/100))
@@ -199,7 +199,7 @@ func mailRows(lang, system string, i Info, links config.Links) []mailRow {
 	}
 	if i.Bearing != nil {
 		line(i18n.T(lang, "mail.bearing"), i18n.T(lang, "mail.bearing_value",
-			"dir", Compass(lang, *i.Bearing), "deg", fmt.Sprintf("%.0f", *i.Bearing)))
+			"dir", Compass(lang, *i.Bearing), "deg", fmt.Sprintf("%.0f", math.Mod(math.Round(*i.Bearing), 360))))
 	}
 	if i.SpeedKmh != nil {
 		speed := value(lang, system, "speed", *i.SpeedKmh)
@@ -211,7 +211,9 @@ func mailRows(lang, system string, i Info, links config.Links) []mailRow {
 	if i.ClimbMs != nil {
 		v := value(lang, system, "vrate", math.Abs(*i.ClimbMs))
 		s := i18n.T(lang, "mail.climbing", "value", v)
-		if *i.ClimbMs < 0 {
+		if v == value(lang, system, "vrate", 0) {
+			s = i18n.T(lang, "mail.level")
+		} else if *i.ClimbMs < 0 {
 			s = i18n.T(lang, "mail.descending", "value", v)
 		}
 		line(i18n.T(lang, "mail.vrate"), s)

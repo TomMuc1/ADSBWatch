@@ -50,10 +50,10 @@ func (w *Writer) AddAlarm(a AlarmRec) {
 	w.alarms = append(w.alarms, a)
 }
 
-// writeAlarmsTx stores queued alarms in tx, linking each to the pass of the same aircraft that
+// writeAlarmsTx stores alarms in tx, linking each to the pass of the same aircraft that
 // was active at trigger time, and marks that pass alarm_sent when the mail went out.
-func (w *Writer) writeAlarmsTx(tx *sql.Tx) error {
-	for _, a := range w.alarms {
+func writeAlarmsTx(tx *sql.Tx, alarms []AlarmRec) error {
+	for _, a := range alarms {
 		if err := insertAlarm(tx, a); err != nil {
 			return err
 		}
@@ -68,7 +68,7 @@ func insertAlarm(tx *sql.Tx, a AlarmRec) error {
 	} else if a.Hex != "" && !a.Trigger.IsZero() {
 		t := a.Trigger.UnixMilli()
 		var id int64
-		err := tx.QueryRow(`SELECT id FROM passes WHERE lower(hex)=? AND first_ts<=? AND COALESCE(last_ts,?)>=? ORDER BY first_ts DESC LIMIT 1`,
+		err := tx.QueryRow(`SELECT id FROM passes WHERE hex=? AND first_ts<=? AND COALESCE(last_ts,?)>=? ORDER BY first_ts DESC LIMIT 1`,
 			strings.ToLower(a.Hex), t, t, t-60000).Scan(&id)
 		switch {
 		case err == nil:
@@ -92,17 +92,59 @@ func insertAlarm(tx *sql.Tx, a AlarmRec) error {
 	return nil
 }
 
-// ListAlarms returns the newest limit alarm entries from the database, newest first.
+// AlarmPaging chooses a page of the alarm log. Sort is a key of alarmSorts ("" = time).
+type AlarmPaging struct {
+	Sort          string
+	Desc          bool
+	Page, PerPage int // Page counts from 0
+}
+
+// alarmSorts are the columns the alarm log can be sorted by; empty values become NULL.
+var alarmSorts = map[string]string{
+	"time":         "a.ts",
+	"rule":         "NULLIF(a.rule_name,'') COLLATE NOCASE",
+	"callsign":     "COALESCE(NULLIF(a.callsign,''), NULLIF(p.callsign,''), NULLIF(a.hex,'')) COLLATE NOCASE",
+	"registration": "COALESCE(NULLIF(a.registration,''), NULLIF(p.registration,'')) COLLATE NOCASE",
+	"mission":      "NULLIF(CASE WHEN a.einsatz IS NULL THEN p.einsatz ELSE a.einsatz END, '')",
+	"alt":          "p.min_height_m",
+	"dist":         "p.min_dist_m",
+	"recipients":   "NULLIF(a.recipients,'') COLLATE NOCASE",
+	"status":       "NULLIF(a.status,'')",
+	"attempt":      "NULLIF(a.attempt,0)",
+	"error":        "NULLIF(a.error,'') COLLATE NOCASE",
+	"pass":         "a.pass_id",
+}
+
+// ValidAlarmSort reports whether the alarm log can be sorted by s.
+func ValidAlarmSort(s string) bool { return s == "" || alarmSorts[s] != "" }
+
+// ListAlarms returns one page of the alarm log and the number of all entries.
 // Callsign, registration and mission that an alarm does not have come from its zone pass;
 // an empty mission stays empty, only rows from before schema 7 take the one of the pass.
 // It needs an open database; it never opens one itself.
-func (w *Writer) ListAlarms(limit int) ([]AlarmRec, error) {
-	w.flushIfPending()
+func (w *Writer) ListAlarms(pg AlarmPaging) ([]AlarmRec, int, error) {
+	w.flushSoon()
 	w.mu.Lock()
 	db := w.db
 	w.mu.Unlock()
 	if db == nil {
-		return nil, ErrNoDB
+		return nil, 0, ErrNoDB
+	}
+	var total int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM alarms`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	// By time the index alarms_ts gives the order. Otherwise missing values come last in both
+	// directions and equal ones newest first.
+	dir := " " + dirSQL(pg.Desc)
+	order := "a.ts" + dir + ", a.id" + dir
+	if col := alarmSorts[pg.Sort]; pg.Sort != "" && pg.Sort != "time" {
+		order = col + dir + " NULLS LAST, a.ts DESC, a.id DESC"
+	}
+	page := ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
+	if !strings.Contains(order, "p.") {
+		// The entries of the page first: else the overflight of every entry before it would be read, too.
+		page = ` WHERE a.id IN (SELECT a.id FROM alarms a` + page + `) ORDER BY ` + order
 	}
 	rows, err := db.SQL.Query(`SELECT a.id, a.pass_id, COALESCE(a.rule_name,''), COALESCE(a.aircraft,''), COALESCE(a.hex,''), a.ts, a.trigger_ts,
 		COALESCE(a.recipients,''), COALESCE(a.status,''), COALESCE(a.attempt,0), COALESCE(a.error,''),
@@ -110,12 +152,14 @@ func (w *Writer) ListAlarms(limit int) ([]AlarmRec, error) {
 		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz ELSE a.einsatz END, ''),
 		COALESCE(CASE WHEN a.einsatz IS NULL THEN p.einsatz_grund ELSE a.einsatz_grund END, ''),
 		p.min_height_m, p.min_dist_m
-		FROM alarms a LEFT JOIN passes p ON p.id = a.pass_id ORDER BY a.ts DESC, a.id DESC LIMIT ?`, limit)
+		FROM alarms a LEFT JOIN passes p ON p.id = a.pass_id`+page,
+		pg.PerPage, pg.Page*pg.PerPage)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	return scanAlarms(rows)
+	l, err := scanAlarms(rows)
+	return l, total, err
 }
 
 func scanAlarms(rows *sql.Rows) ([]AlarmRec, error) {
@@ -157,7 +201,7 @@ type legacyEntry struct {
 }
 
 // importLegacy moves the phase-3 alarm file into the table once: after a successful import the
-// file is renamed to <name>.imported, so it is never read twice. Called with w.mu held.
+// file is renamed to <name>.imported, so it is never read twice. Called with w.io held.
 func (w *Writer) importLegacy() {
 	if w.Legacy == "" {
 		return
@@ -203,5 +247,5 @@ func (w *Writer) importLegacy() {
 		w.logf("could not rename alert log file: %v", err)
 		return
 	}
-	w.sysEvent(time.Now(), "info", i18n.PackKey("event.alarmlog_imported", "n", len(recs)))
+	w.SystemEvent(time.Now(), "info", i18n.PackKey("event.alarmlog_imported", "n", len(recs)))
 }

@@ -2,17 +2,20 @@ package alarm
 
 import (
 	"context"
+	"errors"
 	"log"
 	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
+	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/geo"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/selection"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/tracker"
 )
@@ -81,6 +84,9 @@ type Engine struct {
 	// BaseURL returns the address for the detail link in the mail; it is called for every
 	// mail. nil or "" means no link.
 	BaseURL func() string
+	// ReceiverURL returns the address in use, for the mails about the receiver; nil = the one
+	// of the settings.
+	ReceiverURL func() string
 	// Lookup returns what is known about an aircraft (empty strings if nothing). It must
 	// not block, so a registration that is not known yet stays missing in the mail. nil = none.
 	Lookup func(hex string) (reg, typ, operator, flags string)
@@ -97,6 +103,8 @@ type Engine struct {
 	// function OutageOpen); EventTick then records "online" once the receiver is reachable.
 	// nil = never.
 	OutageOpen func() (bool, error)
+	// Backup knows whether a backup is due, for the weekly mail; nil = not mentioned.
+	Backup *backup.StateFile
 	// Version is shown in the footer of the weekly mail; "" = "dev".
 	Version string
 
@@ -115,24 +123,29 @@ type Engine struct {
 	outageChecked    bool      // OutageOpen answered (or this process recorded "offline")
 	lastUndervoltage time.Time // last undervoltage event
 
-	weekDone time.Time // Monday of the week whose summary is handled; only used by WeekTick
+	weekMu    sync.Mutex
+	weekDone  time.Time // Monday of the week whose summary is handled
+	weekAgain time.Time // not before, after it could not be sent
+
+	sending chan struct{} // holds one entry while a mail is being sent
 }
 
 // NewEngine creates an engine; call Close to stop pending retries.
 func NewEngine(store *config.Store) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Engine{Store: store, ctx: ctx, cancel: cancel, state: map[string]*ruleState{}}
+	return &Engine{Store: store, ctx: ctx, cancel: cancel, state: map[string]*ruleState{}, sending: make(chan struct{}, 1)}
 }
 
-// Close cancels pending retries and waits for running deliveries.
+// Close gives up pending retries, waits for running deliveries and logs both.
 func (e *Engine) Close() {
 	e.cancel()
 	e.wg.Wait()
 }
 
-// Match reports whether a track currently satisfies the rule. It needs a fresh position
-// and a known flight altitude.
-func Match(r config.AlarmRule, t *tracker.Track, now time.Time, houseLat, houseLon float64) bool {
+// Match reports whether a track currently satisfies the rule, apart from the mission. It needs a
+// fresh position and a known flight altitude. lookup is Engine.Lookup (nil = nothing is known), only
+// asked for an aircraft in the zone of the rule.
+func Match(r config.AlarmRule, t *tracker.Track, now time.Time, houseLat, houseLon float64, lookup func(hex string) (reg, typ, operator, flags string)) bool {
 	if !t.PosFresh(now) || t.Ground {
 		return false
 	}
@@ -146,62 +159,30 @@ func Match(r config.AlarmRule, t *tracker.Track, now time.Time, houseLat, houseL
 	if r.Category != "" && !strings.EqualFold(r.Category, t.Category) {
 		return false
 	}
-	if len(r.Hex) > 0 {
-		found := false
-		for _, x := range r.Hex {
-			if config.NormalizeHex(x) == strings.ToLower(t.Hex) {
-				found = true
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	if r.Callsign != "" && !GlobMatch(r.Callsign, t.Flight) {
+	if r.EmergencyOnly && !t.IsEmergency() {
 		return false
 	}
-	if r.EmergencyOnly && !IsEmergency(t) {
-		return false
-	}
-	return true
-}
-
-// IsEmergency: squawk 7500/7600/7700 or an emergency status reported by the receiver.
-func IsEmergency(t *tracker.Track) bool {
-	switch t.Squawk {
-	case "7500", "7600", "7700":
+	if len(r.Match) == 0 {
 		return true
 	}
-	return t.Emergency != "" && t.Emergency != "none"
+	var reg, typ string
+	if lookup != nil {
+		reg, typ, _, _ = lookup(t.Hex)
+	}
+	return selection.Match(r.Match, t.Hex, t.Flight, reg, typ)
 }
 
-// GlobMatch matches s against a pattern where "*" stands for any text; case-insensitive.
-func GlobMatch(pattern, s string) bool {
-	p, s := strings.ToUpper(strings.TrimSpace(pattern)), strings.ToUpper(strings.TrimSpace(s))
-	parts := strings.Split(p, "*")
-	if len(parts) == 1 {
-		return p == s
-	}
-	if !strings.HasPrefix(s, parts[0]) {
-		return false
-	}
-	s = s[len(parts[0]):]
-	last := parts[len(parts)-1]
-	for _, mid := range parts[1 : len(parts)-1] {
-		i := strings.Index(s, mid)
-		if i < 0 {
-			return false
-		}
-		s = s[i+len(mid):]
-	}
-	return strings.HasSuffix(s, last)
+func heightKnown(t *tracker.Track) bool {
+	_, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, t.Ground)
+	return ok
 }
 
-// Tick evaluates all enabled rules for the given tracks at time now.
-func (e *Engine) Tick(tracks []tracker.Track, now time.Time) {
+// Tick evaluates all enabled rules for the given tracks at time now. It returns the aircraft (hex)
+// for which a rule has fired, whether or not a mail goes out.
+func (e *Engine) Tick(tracks []tracker.Track, now time.Time) (fired []string) {
 	cfg := e.Store.Get()
 	if !cfg.HouseSet() {
-		return
+		return nil
 	}
 	lat, lon := *cfg.House.Lat, *cfg.House.Lon
 	active := map[string]bool{}
@@ -215,7 +196,7 @@ func (e *Engine) Tick(tracks []tracker.Track, now time.Time) {
 			t := &tracks[i]
 			key := rk + "|" + t.Hex
 			st := e.state[key]
-			if Match(r, t, now, lat, lon) {
+			if Match(r, t, now, lat, lon, e.Lookup) {
 				// Not (yet) the wanted mission: neither enters nor leaves, so a late
 				// lookup still alerts and a changing classification does not mail twice.
 				if r.Einsatz != "" {
@@ -233,17 +214,19 @@ func (e *Engine) Tick(tracks []tracker.Track, now time.Time) {
 					if !st.mailed || now.Sub(st.lastMail) >= lockout {
 						st.mailed, st.lastMail = true, now
 						e.trigger(cfg, r, t, now, lat, lon)
+						fired = append(fired, t.Hex)
 					}
 				}
-			} else if st != nil && t.PosFresh(now) {
+			} else if st != nil && t.PosFresh(now) && (heightKnown(t) || geo.Haversine(lat, lon, *t.Lat, *t.Lon)/1000 > r.RadiusKm) {
 				// Only a fresh position outside the zone counts as "left"; a stale
-				// position keeps the state until the track expires.
+				// position or a missing altitude keeps the state until the track expires.
 				st.inside = false
 			}
 		}
 	}
 	e.prune(active, tracks, cfg, now)
 	e.flushSuppressed(cfg, now)
+	return fired
 }
 
 // prune drops state of removed/disabled rules and of aircraft that are gone and whose
@@ -289,6 +272,11 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 	info := e.info(cfg, r, t, now, lat, lon)
 	ent := Entry{Time: now, Trigger: now, Rule: r.Name, Aircraft: info.callsignOrHex(), Hex: t.Hex, Recipients: cfg.Mail.Recipients,
 		Callsign: info.Callsign, Registration: info.Reg, Einsatz: info.Einsatz, EinsatzGrund: info.EinsatzGrund}
+	e.dispatch(cfg, ent, info, now)
+}
+
+// dispatch logs and sends the mail of a fired alarm, or records why it did not go out.
+func (e *Engine) dispatch(cfg config.Config, ent Entry, info Info, now time.Time) {
 	if !cfg.Mail.Send {
 		ent.Status = StatusMailOff
 		e.log(ent)
@@ -300,7 +288,7 @@ func (e *Engine) trigger(cfg config.Config, r config.AlarmRule, t *tracker.Track
 		return
 	}
 	if e.windowCount(now) >= cfg.Mail.MaxPerHour {
-		e.suppressed = append(e.suppressed, suppressedAlarm{now, r.Name, info.Name()})
+		e.suppressed = append(e.suppressed, suppressedAlarm{now, info.RuleName, info.Name()})
 		ent.Status = StatusSuppressed
 		e.log(ent)
 		return
@@ -373,7 +361,7 @@ func (e *Engine) info(cfg config.Config, r config.AlarmRule, t *tracker.Track, n
 	c := e.classify(t)
 	i.Reg, i.Type, i.Operator = c.reg, c.typ, c.operator
 	i.Einsatz, i.EinsatzGrund = c.code()
-	if e.BaseURL != nil {
+	if e.BaseURL != nil && cfg.Zone.RadiusKm > 0 { // without storing there is nothing to link to
 		i.BaseURL = e.BaseURL()
 	}
 	if h, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, false); ok {
@@ -411,10 +399,15 @@ func (e *Engine) log(en Entry) {
 }
 
 // deliver sends asynchronously with retries (30 s, 2 min, 10 min), logging each attempt.
-func (e *Engine) deliver(ent Entry, msg mailer.Message) {
+func (e *Engine) deliver(ent Entry, msg mailer.Message) { e.deliverThen(ent, msg, func(bool) {}) }
+
+// deliverThen is deliver and calls then at the end: done is false if the mail could not be sent.
+func (e *Engine) deliverThen(ent Entry, msg mailer.Message, then func(done bool)) {
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
+		done := false
+		defer func() { then(done) }()
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("alarm: sending: panic: %v\n%s", r, debug.Stack())
@@ -425,19 +418,34 @@ func (e *Engine) deliver(ent Entry, msg mailer.Message) {
 			retry = DefaultRetry
 		}
 		for attempt := 1; ; attempt++ {
-			if !e.Store.Get().Mail.Send { // switched off while waiting for a retry
+			// One mail after the other: some servers refuse many connections at once.
+			select {
+			case e.sending <- struct{}{}:
+			case <-e.ctx.Done():
+				ent.Time, ent.Status = time.Now(), StatusGaveUp
+				e.log(ent)
+				return
+			}
+			if !e.Store.Get().Mail.Send { // switched off while waiting
+				<-e.sending
 				ent.Time, ent.Status = time.Now(), StatusMailOff
 				e.log(ent)
+				done = true
 				return
 			}
-			err := e.sendOnce(ent.Recipients, msg)
+			err := func() error {
+				defer func() { <-e.sending }()
+				return e.sendOnce(ent.Recipients, msg)
+			}()
 			ent.Time, ent.Attempt = time.Now(), attempt
-			if err == nil {
-				ent.Status, ent.Error = StatusSent, ""
+			ent.Error = i18n.Pack(err) // translated when shown
+			var some *mailer.Rejected
+			if err == nil || errors.As(err, &some) { // a retry would send it again to those who have it
+				ent.Status = StatusSent
 				e.log(ent)
+				done = true
 				return
 			}
-			ent.Error = i18n.Pack(err) // translated when shown
 			if attempt > len(retry) {
 				ent.Status = StatusGaveUp
 				e.log(ent)
@@ -445,7 +453,9 @@ func (e *Engine) deliver(ent Entry, msg mailer.Message) {
 			}
 			ent.Status = StatusError
 			e.log(ent)
-			if !e.sleep(retry[attempt-1]) {
+			if !e.sleep(retry[attempt-1]) { // the service ends
+				ent.Time, ent.Status = time.Now(), StatusGaveUp
+				e.log(ent)
 				return
 			}
 		}
@@ -494,20 +504,30 @@ func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string,
 	}
 	lang := cfg.Language
 	ent := Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}
+	if e.checkOutage(); e.offlineEvent {
+		e.offlineAlerted = true // reported before a restart, its end may have come meanwhile
+	}
 	switch {
 	case !online && !offlineSince.IsZero() && !e.offlineAlerted &&
 		now.Sub(offlineSince) >= time.Duration(cfg.Receiver.OfflineMinutes)*time.Minute:
 		e.offlineAlerted = true
-		body := i18n.T(lang, "mail.offline.body", "url", cfg.Receiver.URL, "time", stamp(lang, offlineSince.In(cfg.Location()))) + "\n"
+		body := i18n.T(lang, "mail.offline.body", "url", e.receiverURL(cfg), "time", stamp(lang, offlineSince.In(cfg.Location()))) + "\n"
 		if lastErr != "" {
-			body += i18n.T(lang, "mail.offline.last_error", "error", lastErr) + "\n"
+			body += i18n.T(lang, "mail.offline.last_error", "error", i18n.Unpack(lang, lastErr)) + "\n"
 		}
 		e.systemText(ent, cfg, i18n.T(lang, "mail.offline.subject"), body)
 	case online && e.offlineAlerted:
 		e.offlineAlerted = false
 		e.systemText(ent, cfg, i18n.T(lang, "mail.online.subject"),
-			i18n.T(lang, "mail.online.body", "url", cfg.Receiver.URL, "time", stamp(lang, now.In(cfg.Location())))+"\n")
+			i18n.T(lang, "mail.online.body", "url", e.receiverURL(cfg), "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
+}
+
+func (e *Engine) receiverURL(cfg config.Config) string {
+	if e.ReceiverURL != nil {
+		return e.ReceiverURL()
+	}
+	return cfg.Receiver.URL
 }
 
 // systemText sends a plain text system mail (see system).
@@ -516,19 +536,26 @@ func (e *Engine) systemText(ent Entry, cfg config.Config, subject, body string) 
 }
 
 func (e *Engine) system(ent Entry, cfg config.Config, msg mailer.Message) {
+	e.systemThen(ent, cfg, msg, func(bool) {})
+}
+
+// systemThen is system and calls then as deliverThen does. Without mails or recipients it is done, too.
+func (e *Engine) systemThen(ent Entry, cfg config.Config, msg mailer.Message, then func(done bool)) {
 	if !cfg.Mail.Send {
 		ent.Status = StatusMailOff
 		ent.Error = msg.Subject
 		e.log(ent)
+		then(true)
 		return
 	}
 	if len(cfg.Mail.Recipients) == 0 {
 		ent.Status = StatusNoRecipient
 		ent.Error = msg.Subject
 		e.log(ent)
+		then(true)
 		return
 	}
-	e.deliver(ent, msg)
+	e.deliverThen(ent, msg, then)
 }
 
 // DBGrace is how long the database must be unreachable before the system alarm is sent

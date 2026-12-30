@@ -31,7 +31,7 @@ type Input struct {
 	Callsign     string
 	Registration string
 	Operator     string
-	Flags        string // PiAware db field "f": "1x" = military, "x1" = interesting
+	Flags        string // PiAware db field "f": "1x" = military, "x1" = interesting; 2 instead of 1 = from the aircraft list
 	Category     string // ADS-B emitter category, e.g. "A7" = rotorcraft
 	Squawks      []string
 }
@@ -82,11 +82,13 @@ var milRegistration = regexp.MustCompile(`^\d\d\+\d\d$`)
 // The pages translate them (mission.reason.* in texts.tsv).
 const (
 	ReasonPiAwareMil         = "piaware_mil"
+	ReasonListMil            = "list_mil"
 	ReasonRegistration       = "registration"
 	ReasonCallsign           = "callsign"
 	ReasonOperator           = "operator"
 	ReasonHexBlock           = "hexblock"
 	ReasonPiAwareInteresting = "piaware_interesting"
+	ReasonListInteresting    = "list_interesting"
 	ReasonSquawk0020         = "squawk_0020"
 	ReasonHelicopter         = "helicopter"
 )
@@ -101,8 +103,8 @@ func Classify(in Input) (code, reason string) {
 	operator := strings.ToLower(in.Operator)
 
 	// mil (certain)
-	if len(in.Flags) >= 1 && in.Flags[0] == '1' {
-		mil = append(mil, ReasonPiAwareMil)
+	if r := flagReason(in.Flags, 0, ReasonPiAwareMil, ReasonListMil); r != "" {
+		mil = append(mil, r)
 	}
 	if milRegistration.MatchString(strings.TrimSpace(in.Registration)) {
 		mil = append(mil, ReasonRegistration)
@@ -128,8 +130,8 @@ func Classify(in Input) (code, reason string) {
 	}
 
 	// gov? (uncertain)
-	if len(in.Flags) >= 2 && in.Flags[1] == '1' {
-		govQ = append(govQ, ReasonPiAwareInteresting)
+	if r := flagReason(in.Flags, 1, ReasonPiAwareInteresting, ReasonListInteresting); r != "" {
+		govQ = append(govQ, r)
 	}
 	for _, s := range in.Squawks {
 		if strings.TrimSpace(s) == "0020" {
@@ -158,6 +160,19 @@ func Classify(in Input) (code, reason string) {
 	}
 	all := append(append(append(mil, gov...), milQ...), govQ...)
 	return code, strings.Join(all, ", ")
+}
+
+// flagReason says who set the flag at position i: the receiver, the aircraft list or nobody ("").
+func flagReason(flags string, i int, receiver, list string) string {
+	if len(flags) > i {
+		switch flags[i] {
+		case '1':
+			return receiver
+		case '2':
+			return list
+		}
+	}
+	return ""
 }
 
 // prefix returns the longest list entry the callsign starts with, or "".

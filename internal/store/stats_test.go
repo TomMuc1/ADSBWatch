@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"math"
 	"path/filepath"
@@ -56,9 +57,26 @@ func statPass(t *testing.T, d *DB, hex, start string, set ...string) int64 {
 	return id
 }
 
+// statAlarm logs one alarm that fired at trigger, with the given number of delivery attempts
+// (rows). passID 0 = no pass.
+func statAlarm(t *testing.T, d *DB, rule, hex, trigger string, attempts int, passID int64) {
+	t.Helper()
+	ms := at(trigger).UnixMilli()
+	for a := 1; a <= attempts; a++ {
+		var pid any
+		if passID != 0 {
+			pid = passID
+		}
+		if _, err := d.SQL.Exec(`INSERT INTO alarms(pass_id, rule_name, ts, hex, attempt, trigger_ts) VALUES (?,?,?,?,?,?)`,
+			pid, rule, ms+int64(a)*30000, hex, a, ms); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func stats(t *testing.T, d *DB, now, rng string) Stats {
 	t.Helper()
-	s, err := d.Stats(at(now), statLoc, rng, units.Metric)
+	s, err := d.Stats(bg, at(now), statLoc, rng, units.Metric)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +96,7 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 func TestStatsEmpty(t *testing.T) {
 	d := statDB(t)
-	for rng, n := range map[string]int{Range24h: 24, Range7d: 7, Range30d: 30, Range90d: 90, Range1y: 52, RangeMax: 52} {
+	for rng, n := range map[string]int{Range24h: 24, Range7d: 7, Range30d: 30, Range90d: 90, Range1y: 52, RangeMax: 1} {
 		s := stats(t, d, "2026-11-18 14:30", rng)
 		if len(s.T) != n || len(s.Series.Passes) != n || len(s.Series.Aircraft) != n || s.Total != (StatTotals{}) || s.First != 0 ||
 			s.Prev != nil || s.New != nil || s.Days != 0 || s.Busiest != nil || s.DurMedian != nil || s.DurMax != nil ||
@@ -129,7 +147,10 @@ func TestStatsWindowsAndSteps(t *testing.T) {
 
 func TestStatsMaxStep(t *testing.T) {
 	for _, c := range []struct{ first, step, from string }{
-		{"2026-08-20 23:00", StepWeek, "2025-11-24 00:00 CET"},  // three months: as wide as "1y"
+		{"2026-11-18 03:00", StepDay, "2026-11-18 00:00 CET"},   // today
+		{"2026-11-02 23:00", StepDay, "2026-11-02 00:00 CET"},   // two weeks: from the first pass
+		{"2026-08-21 01:00", StepDay, "2026-08-21 00:00 CEST"},  // 90 days
+		{"2026-08-20 23:00", StepWeek, "2026-08-17 00:00 CEST"}, // more
 		{"2025-05-18 12:00", StepWeek, "2025-05-12 00:00 CEST"}, // 18 months: from the first pass
 		{"2024-11-18 01:00", StepWeek, "2024-11-18 00:00 CET"},  // exactly two years
 		{"2023-11-15 12:00", StepMonth, "2023-11-01 00:00 CET"}, // three years
@@ -173,12 +194,13 @@ func TestStatsComparison(t *testing.T) {
 	statPass(t, d, "b", "2026-11-11 14:30")   // the same time of day a week ago: counts
 	statPass(t, d, "b", "2026-11-11 14:31")   // later that day: before the range, after the cut
 	m := statPass(t, d, "c", "2026-11-08 10:00", "einsatz='gov?'")
-	d.SQL.Exec(`INSERT INTO alarms(pass_id, ts) VALUES (?,0),(?,1)`, m, m)
+	statAlarm(t, d, "r", "c", "2026-11-08 10:00", 2, m)  // two attempts: one alarm
+	statAlarm(t, d, "r", "zz", "2026-11-09 10:00", 1, 0) // no pass at all: counts too
 	statPass(t, d, "b", "2026-11-12 00:00")
 	statPass(t, d, "n", "2026-11-18 14:00")
 	statPass(t, d, "n", "2026-11-18 15:00") // after now
 	s := stats(t, d, now, Range7d)
-	if s.Prev == nil || *s.Prev != (StatTotals{Passes: 3, Aircraft: 3, Missions: 1, Alarms: 1}) {
+	if s.Prev == nil || *s.Prev != (StatTotals{Passes: 3, Aircraft: 3, Missions: 1, Alarms: 2}) {
 		t.Fatalf("prev: %+v", s.Prev)
 	}
 	if s.Total != (StatTotals{Passes: 2, Aircraft: 2}) || s.New == nil || *s.New != 1 || len(s.Lists.New) != 1 || s.Lists.New[0].Hex != "n" {
@@ -259,12 +281,18 @@ func TestStatsFigures(t *testing.T) {
 	statPass(t, d, "c", "2026-11-17 10:10")
 	statPass(t, d, "c", "2026-11-17 10:50")
 	statPass(t, d, "d", "2026-11-16 06:30")
-	d.SQL.Exec(`INSERT INTO alarms(pass_id, ts) VALUES (?,0),(NULL,0)`, p1)
+	statAlarm(t, d, "r", "a", "2026-11-15 22:00", 2, p1)
+	statAlarm(t, d, "r", "nopass", "2026-11-17 12:00", 1, 0) // an alarm without a pass counts
 	s := stats(t, d, "2026-11-18 12:00", Range7d)
-	if s.Total != (StatTotals{Passes: 7, Aircraft: 4, Missions: 3, Alarms: 1}) || s.Mil != 2 || s.Gov != 1 || s.Night != 2 {
+	if s.Total != (StatTotals{Passes: 7, Aircraft: 4, Missions: 3, Alarms: 2}) || s.Mil != 2 || s.Gov != 1 || s.Night != 2 {
 		t.Errorf("totals %+v mil %d gov %d night %d", s.Total, s.Mil, s.Gov, s.Night)
 	}
-	if sum(s.Series.Passes) != 7 || sum(s.Series.Missions) != 3 || sum(s.Series.Alarms) != 1 ||
+	// Statistics and weekly mail count in the same place.
+	if f, err := d.Figures(time.UnixMilli(s.From), time.UnixMilli(s.To)); err != nil ||
+		f != (Figures{Passes: s.Total.Passes, Aircraft: s.Total.Aircraft, Mil: s.Mil, Gov: s.Gov, Alarms: s.Total.Alarms}) {
+		t.Errorf("Figures %+v %v differ from statistics %+v", f, err, s.Total)
+	}
+	if sum(s.Series.Passes) != 7 || sum(s.Series.Missions) != 3 || sum(s.Series.Alarms) != 2 ||
 		s.Series.Aircraft[3] != 1 || s.Series.Aircraft[4] != 3 || s.Series.Aircraft[5] != 1 {
 		t.Errorf("series: %+v", s.Series)
 	}
@@ -361,5 +389,168 @@ func TestStepStartHalfHourZone(t *testing.T) {
 	}
 	if got := from.In(loc).Format("01-02 15:04"); got != "11-17 20:00" {
 		t.Errorf("from %s", got)
+	}
+}
+
+// The time in the zone uses zone_inside_ms where it is set (AUDIT 7.6) and leave - enter in
+// older passes without it.
+func TestStatsDurationUsesZoneInside(t *testing.T) {
+	d := statDB(t)
+	span := func(start string, sec int) []string {
+		ms := at(start).UnixMilli()
+		return []string{"zone_enter_ts=" + strconv.FormatInt(ms, 10), "zone_leave_ts=" + strconv.FormatInt(ms+int64(sec)*1000, 10)}
+	}
+	// 100 s from first entry to last exit, but only 20 s inside
+	statPass(t, d, "a", "2026-11-16 10:00", append(span("2026-11-16 10:00", 100), "zone_inside_ms=20000")...)
+	old := statPass(t, d, "b", "2026-11-16 11:00", span("2026-11-16 11:00", 40)...)
+	s := stats(t, d, "2026-11-18 12:00", Range7d)
+	if s.DurMedian == nil || *s.DurMedian != 30 || s.DurMax == nil || s.DurMax.Seconds != 40 || s.DurMax.Pass.ID != old {
+		t.Fatalf("duration: %v %+v", s.DurMedian, s.DurMax)
+	}
+}
+
+// Reading in blocks gives the same rows, values and order as a direct query: more than two blocks,
+// equal times, empty values, decimals to the last digit and text with the separator characters.
+func TestEachStatRowEqualsDirectQuery(t *testing.T) {
+	d := statDB(t)
+	const n = 2*statBlock + 345
+	tx, err := d.SQL.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := at("2026-11-10 10:00").UnixMilli()
+	for i := 1; i <= n; i++ {
+		var dist, height, inside, enter any
+		if i%3 != 0 {
+			dist, height = 100.0/3*float64(i)+1e-9, 1234.5678901234567/float64(i)
+		}
+		if i%4 != 0 {
+			inside, enter = i*1000, base
+		}
+		typ, op := "A320", "Op\x1f\x1e"+strconv.Itoa(i)
+		if i%5 == 0 {
+			typ, op = "", ""
+		}
+		// ids run against the times: rows of equal time are told apart by id only
+		if _, err := tx.Exec(`INSERT INTO passes(id, hex, first_ts, zone_enter_ts, zone_leave_ts, min_dist_m, min_height_m, emergency,
+			einsatz, type_desc, type_code, operator, registration, zone_inside_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			n+1-i, strconv.FormatInt(int64(i), 16), base+int64(i/7)*1000, enter, enter, dist, height, i%11 == 0,
+			map[bool]any{true: "mil", false: nil}[i%6 == 0], typ, "ZZ", op, "D-"+strconv.Itoa(i), inside); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	to := base + 10*1000*1000
+	// One overflight with everything as text, however it was read.
+	type row struct {
+		id, ts      int64
+		hex         string
+		typ, op     string
+		dist, h     sql.NullFloat64
+		dur         int64
+		mil, gov, e bool
+	}
+	hexes := map[int32]string{}
+	var want []row
+	rows, err := d.SQL.Query(`SELECT id, hex, first_ts, zone_enter_ts, zone_leave_ts, min_dist_m, min_height_m, COALESCE(emergency,0),
+		COALESCE(einsatz,''), COALESCE(NULLIF(type_code,''), type_desc, ''), COALESCE(operator,''), COALESCE(registration,''),
+		zone_inside_ms FROM passes WHERE first_ts >= ? AND first_ts < ? ORDER BY first_ts, id`, base+5000, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		r := row{dur: -1}
+		var enter, leave, inside sql.NullInt64
+		var ein, rg string
+		if err := rows.Scan(&r.id, &r.hex, &r.ts, &enter, &leave, &r.dist, &r.h, &r.e, &ein, &r.typ, &r.op, &rg, &inside); err != nil {
+			t.Fatal(err)
+		}
+		if r.mil, r.gov = IsMil(ein), IsGov(ein); inside.Valid {
+			r.dur = inside.Int64
+		} else if enter.Valid && leave.Valid {
+			r.dur = leave.Int64 - enter.Int64
+		}
+		r.op = strings.NewReplacer("\x1f", "", "\x1e", "").Replace(r.op) // the one difference: separators in text
+		want = append(want, r)
+	}
+	rows.Close()
+	names, err := d.SQL.Query(`SELECT id, hex FROM hexes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for names.Next() {
+		var id int32
+		var hex string
+		if err := names.Scan(&id, &hex); err != nil {
+			t.Fatal(err)
+		}
+		hexes[id] = hex
+	}
+	names.Close()
+	for _, packed := range []bool{false, true} {
+		if packed {
+			if err := d.PackDays(time.UnixMilli(to).Add(100 * time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if count(t, d, `SELECT COUNT(*) FROM pass_dirty`) != 0 || count(t, d, `SELECT COUNT(*) FROM pass_days`) == 0 {
+				t.Fatal("days not packed")
+			}
+		}
+		tx, err := d.SQL.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := statReader{tx: tx}
+		var got []row
+		text := func(l *statTexts, id int32) string {
+			if id < 0 {
+				return ""
+			}
+			return l.list[id]
+		}
+		if err := s.each(base+5000, to, func(r *statRow) {
+			got = append(got, row{id: r.id, ts: r.ts, hex: hexes[r.hex], typ: text(&s.types, r.typ), op: text(&s.ops, r.op),
+				dist: null(r.dist), h: null(r.height), dur: r.dur,
+				mil: r.flags&flagMil != 0, gov: r.flags&flagGov != 0, e: r.flags&flagEmergency != 0})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tx.Rollback()
+		if len(want) < n-100 || len(got) != len(want) {
+			t.Fatalf("rows: got %d, want %d", len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("packed %v, row %d: got %+v, want %+v", packed, i, got[i], want[i])
+			}
+		}
+	}
+}
+
+func null(v float64) sql.NullFloat64 {
+	if v != v {
+		return sql.NullFloat64{}
+	}
+	return sql.NullFloat64{Float64: v, Valid: true}
+}
+
+// Every range takes in all its overflights, however many there are.
+func TestStatsNoLimit(t *testing.T) {
+	t.Parallel()
+	d := statDB(t)
+	now := at("2026-11-18 14:30")
+	const n = 100001
+	tx, _ := d.SQL.Begin()
+	for i := 0; i < n; i++ {
+		tx.Exec(`INSERT INTO passes(hex, first_ts) VALUES ('aaaaaa', ?)`, now.UnixMilli()-int64(i+1)*100)
+	}
+	tx.Exec(`INSERT INTO passes(hex, first_ts) VALUES ('bbbbbb', ?)`, now.AddDate(-3, 0, 0).UnixMilli())
+	tx.Commit()
+	for r, want := range map[string]int{Range24h: n, Range1y: n, RangeMax: n + 1} {
+		if s, err := d.Stats(bg, now, statLoc, r, units.Metric); err != nil || s.Total.Passes != want {
+			t.Errorf("%s: %v, %d overflights, want %d", r, err, s.Total.Passes, want)
+		}
 	}
 }

@@ -4,14 +4,71 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"adsbwatch/internal/einsatz"
+	"adsbwatch/internal/figures"
+	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/metrics"
 	"adsbwatch/internal/store"
 )
+
+// memFigures is a query.Source over blocks in memory.
+type memFigures struct {
+	hours []*figures.Block
+	cs    int64
+}
+
+func (m *memFigures) ReadNeeded(from, to, res int64, need store.Need) ([]*figures.Block, bool, error) {
+	var out []*figures.Block
+	if res == figures.Hour {
+		for _, b := range m.hours {
+			if b.TS >= from && b.TS < to {
+				out = append(out, b.Clone())
+			}
+		}
+	}
+	return out, true, nil
+}
+
+func (m *memFigures) CountStart() (int64, error) { return m.cs, nil }
+
+// weekFigures holds the hours from Monday 12 October to the end of Sunday 25 October 2026
+// (Berlin): 100 messages a second, the range 200 km plus 10 km per day of the week (the week
+// before 10 km less), 60 \u00b0C at most and 50 on average, CPU 20 on average and 30 at most, memory
+// 35 at most; all of Tuesday 20 October 10:00 but 46 minutes lacks messages.
+func weekFigures(t *testing.T) *memFigures {
+	t.Helper()
+	m := &memFigures{cs: bt("2026-10-12 00:00").Unix()}
+	for h := bt("2026-10-12 00:00"); h.Before(bt("2026-10-26 00:00")); h = h.Add(time.Hour) {
+		b := figures.NewBlock(h.Unix(), figures.Hour)
+		for i := int64(0); i < 60; i++ {
+			if h.Equal(bt("2026-10-20 10:00")) && i >= 46 {
+				break
+			}
+			b.SetMinute(h.Unix() + i*60)
+		}
+		b.Messages = b.Minutes() * 6000
+		b.Hist[150000/figures.BinM] = 10
+		day := h.In(berlin).Weekday()
+		b.RangeMaxM, b.RangeMaxTS = 200000+10000*float64((int(day)+6)%7), h.Unix()
+		if h.Before(bt("2026-10-19 00:00")) {
+			b.RangeMaxM -= 1000
+		}
+		for _, x := range []struct {
+			k      metrics.Key
+			lo, hi float64
+		}{{metrics.SysTemp, 40, 60}, {metrics.SysCPU, 10, 30}, {metrics.SysMem, 30, 35}} {
+			b.Vals[x.k].Take(x.lo)
+			b.Vals[x.k].Take(x.hi)
+		}
+		m.hours = append(m.hours, b)
+	}
+	return m
+}
 
 var berlin = func() *time.Location {
 	l, err := time.LoadLocation("Europe/Berlin")
@@ -85,28 +142,6 @@ func TestBuildWeekReport(t *testing.T) {
 	}
 	t.Cleanup(func() { w.Close(now) })
 
-	rec := func(at string, set map[metrics.Key]metrics.Value) {
-		v := metrics.NoValues()
-		for k, x := range set {
-			v[k] = x
-		}
-		w.AddMetrics(&metrics.Record{TS: bt(at), Values: v})
-	}
-	val := func(avg, max float32) metrics.Value { return metrics.Value{Avg: avg, Min: avg, Max: max} }
-	rec("2026-10-14 12:00", map[metrics.Key]metrics.Value{metrics.RangeMax: val(150000, 200000),
-		metrics.RangeMed: val(100000, 100000), metrics.Msgs: val(500, 500)})
-	// Two minutes of one hour: the hour has the mean of the means and the largest maximum.
-	rec("2026-10-19 10:00", map[metrics.Key]metrics.Value{metrics.RangeMax: val(150000, 180000),
-		metrics.RangeMed: val(120000, 120000), metrics.Msgs: val(800, 800),
-		metrics.SysTemp: val(40, 50), metrics.SysCPU: val(10, 60), metrics.SysMem: val(30, 35)})
-	rec("2026-10-19 10:01", map[metrics.Key]metrics.Value{metrics.RangeMax: val(150000, 190000),
-		metrics.RangeMed: val(140000, 140000), metrics.Msgs: val(1000, 1000),
-		metrics.SysTemp: val(44, 52), metrics.SysCPU: val(20, 70), metrics.SysMem: val(30, 38)})
-	rec("2026-10-25 23:00", map[metrics.Key]metrics.Value{metrics.RangeMax: val(150000, 250000),
-		metrics.RangeMed: val(160000, 160000), metrics.Msgs: val(600, 600),
-		metrics.SysTemp: val(30, 31), metrics.SysCPU: val(5, 6)})
-	rec("2026-10-26 00:00", map[metrics.Key]metrics.Value{metrics.RangeMax: val(999999, 999999)})
-
 	off := func(at, since string) {
 		w.SystemEvent(bt(at), "warn", i18n.PackKey(EventReceiverOffline, "since", bt(since).UnixMilli()))
 	}
@@ -126,7 +161,8 @@ func TestBuildWeekReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := BuildWeekReport(w, bt("2026-10-19 00:00"))
+	q := &query.Q{Src: weekFigures(t), Passes: w, Now: func() time.Time { return now }}
+	r, err := BuildWeekReport(w, q, bt("2026-10-19 00:00"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,51 +199,46 @@ func TestBuildWeekReport(t *testing.T) {
 		}
 	}
 
-	if want := (Reception{fp(250000), fp(145000), fp(750)}); !eqp(r.Reception.RangeMax, want.RangeMax) ||
-		!eqp(r.Reception.RangeTypical, want.RangeTypical) || !eqp(r.Reception.Msgs, want.Msgs) {
-		t.Errorf("reception %v %v %v", *r.Reception.RangeMax, *r.Reception.RangeTypical, *r.Reception.Msgs)
+	// 14 minutes of Tuesday 20 October 10:00 have no messages; the week is counted from its
+	// Monday (the week before from its Monday, too). Largest range per day: 200 km + 10 km a day.
+	if want := (Reception{ptr(260000), ptr(150000), ptr(100)}); !eqp(r.Reception.RangeMax, want.RangeMax) ||
+		r.Reception.RangeTypical == nil || math.Abs(*r.Reception.RangeTypical-150000) > 5000 || !eqp(r.Reception.Msgs, want.Msgs) {
+		t.Errorf("reception %+v", r.Reception)
 	}
-	if p := r.PrevReception; !eqp(p.RangeMax, fp(200000)) || !eqp(p.RangeTypical, fp(100000)) || !eqp(p.Msgs, fp(500)) {
-		t.Errorf("reception before %+v", p)
+	if !eqp(r.PrevReception.RangeMax, ptr(259000)) || !eqp(r.PrevReception.Msgs, ptr(100)) {
+		t.Errorf("reception of the week before %+v", r.PrevReception)
 	}
 	for i, x := range r.RangePerDay {
-		var want *float64
-		switch i {
-		case 0:
-			want = fp(190000)
-		case 6:
-			want = fp(250000)
-		}
-		if !eqp(x, want) {
-			t.Errorf("range day %d: %v", i, x)
+		if !eqp(x, ptr(200000+10000*float64(i))) {
+			t.Errorf("range of day %d: %v", i, x)
 		}
 	}
-
-	if re := r.Reach; re.Outages != 3 || re.Down != 195*time.Minute || math.Abs(re.Percent-100*(1-195.0/(169*60))) > 1e-9 {
-		t.Errorf("reachability %+v", re)
+	if a := r.Avail; !a.Known || a.Missing != 14*time.Minute || a.Percent != math.Floor(100*(1-14.0/(169*60))*10)/10 {
+		t.Errorf("availability %+v", a)
+	}
+	if d := r.Pi.DeviceWeek; !eqp(d.TempMax, ptr(60)) || !eqp(d.TempAvg, ptr(50)) || !eqp(d.CPUMax, ptr(30)) || !eqp(d.CPUAvg, ptr(20)) ||
+		!eqp(r.Pi.MemMax, ptr(35)) {
+		t.Errorf("pi %+v mem %v", d, r.Pi.MemMax)
+	}
+	if d := r.Receiver; d.TempMax != nil || d.CPUAvg != nil {
+		t.Errorf("receiver without values: %+v", d)
 	}
 
 	p := r.Pi
-	if !eqp(p.TempMax, fp(52)) || !eqp(p.TempAvg, fp(36)) || !eqp(p.CPUAvg, fp(10)) || !eqp(p.CPUMax, fp(70)) || !eqp(p.MemMax, fp(38)) {
-		t.Errorf("pi %v %v %v %v %v", *p.TempMax, *p.TempAvg, *p.CPUAvg, *p.CPUMax, *p.MemMax)
-	}
 	if p.Disk.Error != "" || p.Disk.TotalBytes == 0 || p.Disk.FreeBytes > p.Disk.TotalBytes {
 		t.Errorf("disk %+v", p.Disk)
 	}
 	if p.Undervoltage != 2 || !p.LastUndervoltage.Equal(bt("2026-10-23 14:20")) {
 		t.Errorf("undervoltage %d %v", p.Undervoltage, p.LastUndervoltage)
 	}
-	if rc := r.Receiver; rc.TempMax != nil || rc.TempAvg != nil || rc.CPUAvg != nil || rc.CPUMax != nil {
-		t.Errorf("receiver without values: %+v", rc)
-	}
 
 	// An empty week: no values instead of zeros, fully reachable.
-	r, err = BuildWeekReport(w, bt("2026-06-01 00:00"))
+	r, err = BuildWeekReport(w, q, bt("2026-06-01 00:00"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Reception.RangeMax != nil || r.Pi.TempMax != nil || r.RangePerDay[0] != nil || len(r.Items) != 0 ||
-		r.Reach.Outages != 0 || r.Reach.Percent != 100 {
+		r.Avail.Known {
 		t.Errorf("empty week %+v", r)
 	}
 }
@@ -239,5 +270,50 @@ func TestOutageOpenAfterRestart(t *testing.T) {
 	r.e.EventTick(true, time.Time{}, false, t0)
 	if calls != 1 || len(*got) != 0 {
 		t.Fatalf("nothing open: calls %d events %+v", calls, *got)
+	}
+}
+
+// An outage that was reported before a restart of the service is not reported again, only its end.
+func TestOutageGoesOnAfterRestart(t *testing.T) {
+	r := newRig(t)
+	r.e.OutageOpen = func() (bool, error) { return true, nil }
+	var events []string
+	r.e.Event = func(_ time.Time, _, msg string) { events = append(events, i18n.PackedKey(msg)) }
+	since := r.now
+	tick := func(online bool) {
+		r.now = r.now.Add(time.Hour)
+		r.e.SystemTick(online, since, "", r.now)
+		r.e.EventTick(online, since, false, r.now)
+		r.e.wg.Wait()
+	}
+	tick(false)
+	tick(false)
+	if r.count() != 0 || len(events) != 0 {
+		t.Errorf("reported again: %v, %v", r.mails, events)
+	}
+	tick(true)
+	tick(true)
+	if r.count() != 1 || strings.Join(events, ",") != EventReceiverOnline {
+		t.Errorf("the end: %v, %v", r.mails, events)
+	}
+	since = r.now
+	tick(false)
+	if r.count() != 2 || len(events) != 2 {
+		t.Errorf("a new outage: %v, %v", r.mails, events)
+	}
+}
+
+// The receiver is back before the first look after a restart: the mail about the end still goes out.
+func TestOutageOverAfterRestart(t *testing.T) {
+	r := newRig(t)
+	r.e.OutageOpen = func() (bool, error) { return true, nil }
+	r.e.Event = func(time.Time, string, string) {}
+	for i := 0; i < 2; i++ {
+		r.e.SystemTick(true, time.Time{}, "", r.now)
+		r.e.EventTick(true, time.Time{}, false, r.now)
+		r.e.wg.Wait()
+	}
+	if r.count() != 1 {
+		t.Errorf("mails %v", r.mails)
 	}
 }

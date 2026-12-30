@@ -1,0 +1,12 @@
+[Unit]
+Description=ADSBWatch: switch and set the receiver dump1090-aw
+
+[Socket]
+ListenStream=/run/adsbwatch_receiver.sock
+SocketUser=adsbwatch
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go driver
+	_ "adsbwatch/internal/sqlitedrv" // registers "sqlite"
 
 	"adsbwatch/internal/i18n"
 )

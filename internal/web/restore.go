@@ -1,13 +1,13 @@
 package web
 
-// Clearing the databases and restoring a backup (SPEC 8). Each of them takes the job slot of
-// the aircraft list: none runs while a list is imported, and no import starts meanwhile.
+// Clearing the databases and restoring a backup (SPEC 8). Both release files that the next start of the service
+// exchanges (internal/backup), and end the service. Each of them takes the job slot of the aircraft list: none
+// runs while a list is imported, and no import starts meanwhile.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -22,7 +22,7 @@ import (
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
-	"adsbwatch/internal/store"
+	"adsbwatch/internal/safe"
 )
 
 // fail answers with the error as JSON, like the other actions of the settings page.
@@ -40,85 +40,152 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) (*reflist.Claim, 
 	return c, true
 }
 
-// clearOne runs one of the clear actions. apply tells whether the aircraft list has to be
-// applied again afterwards.
-func (s *Server) clearOne(w http.ResponseWriter, r *http.Request, clear func() error, apply bool) {
-	var req struct{}
-	if !s.postJSON(w, r, &req) {
-		return
-	}
-	if clear == nil || s.RefList == nil {
+// begin takes the slot of the backup jobs and that of the aircraft list for replacing files; nothing else
+// touches them then. It answers the request itself if one is taken. end gives them back, unless the service
+// ends now, which then replaces files: no other job may start meanwhile.
+func (s *Server) begin(w http.ResponseWriter, r *http.Request) (end func(restarting bool), ok bool) {
+	if s.RefList == nil || s.Paths == nil || s.Restart == nil {
 		s.fail(w, r, http.StatusNotFound, i18n.E("err.web.not_available"))
-		return
+		return nil, false
+	}
+	if err := s.jobs.start(jobRestore, "", s.now()); err != nil {
+		s.fail(w, r, http.StatusConflict, err)
+		return nil, false
 	}
 	c, ok := s.claim(w, r)
 	if !ok {
-		return
+		s.jobs.finish(s.now(), nil)
+		return nil, false
 	}
-	done := false
-	// Without a list there is nothing to apply, and a re-evaluation would only lose what is
-	// known about old overflights.
-	defer func() { c.Finish(done && apply && s.RefList.State().Loaded) }()
-	if err := clear(); err != nil {
-		code := http.StatusConflict
-		if err == store.ErrNoDB {
-			code = http.StatusServiceUnavailable
+	return func(restarting bool) {
+		c.Finish(false)
+		if !restarting {
+			s.jobs.finish(s.now(), nil)
 		}
-		s.fail(w, r, code, err)
-		return
+	}, true
+}
+
+// restart ends the service, whose next start exchanges the files. The page asks /api/backup/job until another
+// process answers.
+func (s *Server) restart(w http.ResponseWriter, kinds []backup.Kind) {
+	s.Restart(kinds)
+	writeJSON(w, map[string]interface{}{"ok": true, "boot_ms": s.Started.UnixMilli()})
+}
+
+// clearOne serves the clear actions: an empty database takes the place of the one of kind.
+func (s *Server) clearOne(kind backup.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct{}
+		if !s.postJSON(w, r, &req) {
+			return
+		}
+		end, ok := s.begin(w, r)
+		if !ok {
+			return
+		}
+		restarting := false
+		defer func() { end(restarting) }()
+		s.pending.discard("") // its files would be taken for a part of this
+		if err := backup.ReleaseEmpty(s.Paths(), kind); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		restarting = true
+		s.restart(w, []backup.Kind{kind})
 	}
-	done = true
-	s.statsCache.clear() // the new database has the same path
-	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
-// dbClear serves POST /api/db/clear {}: an empty overflight database.
-func (s *Server) dbClear(w http.ResponseWriter, r *http.Request) {
-	s.clearOne(w, r, s.ClearDB, false)
-}
-
-// metricsClear serves POST /api/metricsdb/clear {}: an empty metrics.db (reception values
-// and system events).
-func (s *Server) metricsClear(w http.ResponseWriter, r *http.Request) {
-	s.clearOne(w, r, s.ClearMetrics, false)
-}
-
-// acdbClear serves POST /api/acdb/clear {}: an empty aircraft database.
-func (s *Server) acdbClear(w http.ResponseWriter, r *http.Request) {
-	s.clearOne(w, r, s.ClearAircraft, true)
-}
-
-// restoreKeep is how long a checked upload waits for its confirmation.
+// restoreKeep is how long a checked upload waits for its confirmation; the time of a download does not count.
 const restoreKeep = 15 * time.Minute
 
-// pendingRestore is the one upload that is checked and waits for "Replace".
+// pendingRestore is the one upload that is being checked or waits for "Replace".
 type pendingRestore struct {
 	mu      sync.Mutex
 	id      string
-	files   *backup.Prepared // nil = nothing waits
+	cancel  context.CancelFunc // ends the check, nil = none is running
+	files   *backup.Prepared   // nil = nothing waits
 	expires time.Time
 	timer   *time.Timer
+	held    bool // a download runs, see hold
 }
 
-// keep stores files and returns the id that confirms them.
-func (p *pendingRestore) keep(files *backup.Prepared, now time.Time) (string, error) {
+func newID() (string, error) {
 	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	id := hex.EncodeToString(b)
+	_, err := rand.Read(b)
+	return hex.EncodeToString(b), err
+}
+
+// checking notes that the upload id is being checked.
+func (p *pendingRestore) checking(id string, cancel context.CancelFunc) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.drop()
-	p.id, p.files, p.expires = id, files, now.Add(restoreKeep)
+	p.id, p.cancel = id, cancel
+}
+
+// checked stores the files of the upload id (nil if the check failed).
+func (p *pendingRestore) checked(id string, files *backup.Prepared, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.id != id {
+		if files != nil {
+			files.Discard()
+		}
+		return
+	}
+	p.cancel = nil
+	if files == nil {
+		return
+	}
+	p.files = files
+	p.keep(now)
+}
+
+// keep starts the time of what waits; the caller holds mu.
+func (p *pendingRestore) keep(now time.Time) {
+	id := p.id
+	p.expires = now.Add(restoreKeep)
 	p.timer = time.AfterFunc(restoreKeep, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.id == id {
+		if p.id == id && !p.held {
 			p.drop()
 		}
 	})
-	return id, nil
+}
+
+// hold keeps what waits while a backup is downloaded ("Download backup first"), which can take longer than
+// restoreKeep. The time starts anew when release is called.
+func (p *pendingRestore) hold() (release func(now time.Time)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = true
+	return func(now time.Time) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.held = false
+		if p.files != nil {
+			p.timer.Stop()
+			p.keep(now)
+		}
+	}
+}
+
+// waiting says what the checked upload id would replace; nil if it does not wait.
+func (p *pendingRestore) waiting(id string) []backup.Kind {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.files == nil || id != p.id {
+		return nil
+	}
+	return p.files.Replaces()
+}
+
+// any reports whether an upload waits for "Replace".
+func (p *pendingRestore) any() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.files != nil
 }
 
 // drop discards what waits; the caller holds mu.
@@ -131,11 +198,15 @@ func (p *pendingRestore) drop() {
 	p.id, p.files = "", nil
 }
 
-// discard drops the upload with this id, or whatever waits if id is "".
+// discard drops the upload with this id, or whatever waits if id is ""; a check of it ends.
 func (p *pendingRestore) discard(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if id == "" || id == p.id {
+		if p.cancel != nil {
+			p.cancel()
+			p.id = "" // should it still come to its end, its files are not kept
+		}
 		p.drop()
 	}
 }
@@ -157,22 +228,19 @@ func (p *pendingRestore) take(id string, now time.Time) *backup.Prepared {
 	return files
 }
 
-// incoming is one file of an upload; size -1 = the whole body.
+// incoming is one file of an upload.
 type incoming struct {
 	name string
 	size int64
 }
 
 // announced reads and checks the files named in the query (?size=…&name=… per file, in the
-// order of the body). Without a size the body is one file.
-func announced(q url.Values) ([]incoming, error) {
+// order of the body) and that there is room for them. The body has length bytes; without a size it is
+// one file.
+func (s *Server) announced(q url.Values, length int64) ([]incoming, error) {
 	sizes, names := q["size"], q["name"]
 	if len(sizes) == 0 {
-		f := incoming{name: q.Get("name"), size: -1}
-		if f.name != "" && !restorable(f.name) {
-			return nil, i18n.E("err.restore.type", "name", f.name)
-		}
-		return []incoming{f}, nil
+		sizes, names = []string{strconv.FormatInt(length, 10)}, []string{q.Get("name")}
 	}
 	if len(sizes) > backup.MaxFiles {
 		return nil, i18n.E("err.restore.too_many", "n", len(sizes))
@@ -181,22 +249,50 @@ func announced(q url.Values) ([]incoming, error) {
 		return nil, i18n.E("err.web.bad_input")
 	}
 	var out []incoming
-	var sum int64
-	for i := range sizes {
+	left, need := length, uint64(0)
+	for i, name := range names {
 		n, err := strconv.ParseInt(sizes[i], 10, 64)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || n > left {
 			return nil, i18n.E("err.web.bad_input")
 		}
-		if !restorable(names[i]) {
-			return nil, i18n.E("err.restore.type", "name", names[i])
+		if !restorable(name) && (name != "" || q.Has("size")) {
+			return nil, i18n.E("err.restore.type", "name", name)
 		}
-		if n > backup.MaxUpload || sum+n > backup.MaxUpload {
-			return nil, i18n.E("err.restore.too_big", "size", fmt.Sprintf("%.1f GB", float64(sum)/(1<<30)+float64(n)/(1<<30)))
+		left -= n
+		need += uint64(n)
+		if ext := strings.ToLower(filepath.Ext(name)); ext == ".zip" || ext == "" { // is unpacked beside itself
+			need += uint64(n)
 		}
-		sum += n
-		out = append(out, incoming{names[i], n})
+		out = append(out, incoming{name, n})
 	}
-	return out, nil
+	if left != 0 {
+		return nil, i18n.E("err.web.bad_input")
+	}
+	return out, backup.CheckSpace(s.Paths().Dir(), s.Free, need)
+}
+
+// restoreCheck serves GET /api/backup/restore/check?size=…&name=…: whether these files could be sent. The
+// page asks before it sends them, since a browser does not show the answer to an upload that is refused
+// while it still sends.
+func (s *Server) restoreCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Restart == nil || s.Paths == nil {
+		s.fail(w, r, http.StatusNotFound, i18n.E("err.web.not_available"))
+		return
+	}
+	q, sum := r.URL.Query(), int64(0)
+	for _, size := range q["size"] {
+		n, _ := strconv.ParseInt(size, 10, 64)
+		sum += n
+	}
+	if _, err := s.announced(q, sum); err != nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
 func restorable(name string) bool {
@@ -207,11 +303,10 @@ func restorable(name string) bool {
 	return false
 }
 
-func tooBig() error { return i18n.E("err.reflist.file_too_large", "mb", backup.MaxUpload>>20) }
-
 // backupRestore serves POST /api/backup/restore; the body holds the files one after the
-// other (see announced). They are checked and kept, nothing is replaced yet: the answer
-// names what would be, and …/apply does it.
+// other (see announced). The answer comes when they have arrived. They are then checked in the background,
+// which can take many minutes: /api/backup/job?token=<id> says when that is over and what would be replaced,
+// …/cancel ends it and …/apply replaces.
 func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -223,17 +318,28 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Content-Type must be application/octet-stream", http.StatusUnsupportedMediaType)
 		return
 	}
-	if s.Restore == nil || s.RefList == nil || s.ACDir == nil {
+	if s.Restart == nil || s.RefList == nil || s.Paths == nil {
 		s.fail(w, r, http.StatusNotFound, i18n.E("err.web.not_available"))
 		return
 	}
+	id, err := newID()
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, i18n.E("err.restore.write", "error", err.Error()))
+		return
+	}
 	// The backup job slot first: a running download answers "already running" rather
-	// than "the list is being worked on". Both are held only while the files arrive.
-	if err := s.jobs.start(jobRestore, "", s.now()); err != nil {
+	// than "the list is being worked on". The list is free again once the files are here.
+	if err := s.jobs.start(jobRestore, id, s.now()); err != nil {
 		s.fail(w, r, http.StatusConflict, err)
 		return
 	}
-	defer func() { s.jobs.finish(s.now(), nil) }()
+	var jobErr error = i18n.E("err.restore.cancelled")
+	checking := false
+	defer func() {
+		if !checking {
+			s.jobs.finish(s.now(), jobErr)
+		}
+	}()
 	c, ok := s.claim(w, r)
 	if !ok {
 		return
@@ -241,56 +347,46 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 	defer c.Finish(false)
 	s.pending.discard("") // a new upload replaces the one that waits
 
-	files, err := announced(r.URL.Query())
+	refuse := func(err error) {
+		jobErr = err
+		s.fail(w, r, http.StatusUnprocessableEntity, err)
+	}
+	files, err := s.announced(r.URL.Query(), r.ContentLength)
 	if err != nil {
-		s.fail(w, r, http.StatusUnprocessableEntity, err)
+		refuse(err)
 		return
 	}
-	dir := s.ACDir()
-	if err := backup.CheckSpace(dir, s.Free); err != nil {
-		s.fail(w, r, http.StatusUnprocessableEntity, err)
-		return
-	}
-	if r.ContentLength > backup.MaxUpload {
-		s.fail(w, r, http.StatusRequestEntityTooLarge, tooBig())
-		return
-	}
-	body := http.MaxBytesReader(w, r.Body, backup.MaxUpload)
+	paths := s.Paths()
 	var uploads []backup.Upload
-	defer func() {
-		for _, u := range uploads {
-			os.Remove(u.Path) // used up by now, unless receiving failed
-		}
-	}()
 	for i, f := range files {
-		u := backup.Upload{Path: backup.UploadPath(dir, i), Name: f.name}
+		u := backup.Upload{Path: backup.UploadPath(paths.Dir(), i), Name: f.name}
 		uploads = append(uploads, u)
-		if err := receive(u.Path, body, f.size); err != nil {
-			if err.Error() == "http: request body too large" {
-				s.fail(w, r, http.StatusRequestEntityTooLarge, tooBig())
-				return
+		if err := receive(u.Path, r.Body, f.size); err != nil {
+			for _, u := range uploads {
+				os.Remove(u.Path)
 			}
-			s.fail(w, r, http.StatusUnprocessableEntity, i18n.E("err.reflist.upload", "error", err.Error()))
+			refuse(i18n.E("err.reflist.upload", "error", err.Error()))
 			return
 		}
 	}
-	// The body must end where the announced sizes do.
-	if n, _ := body.Read(make([]byte, 1)); n != 0 {
-		s.fail(w, r, http.StatusUnprocessableEntity, i18n.E("err.web.bad_input"))
-		return
+	base := s.Ctx
+	if base == nil {
+		base = context.Background()
 	}
-	prepared, err := backup.PrepareRestore(r.Context(), uploads, dir, s.Free)
-	if err != nil {
-		s.fail(w, r, http.StatusUnprocessableEntity, err)
-		return
-	}
-	id, err := s.pending.keep(prepared, s.now())
-	if err != nil {
-		prepared.Discard()
-		s.fail(w, r, http.StatusInternalServerError, i18n.E("err.restore.write", "error", err.Error()))
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true, "id": id, "replaces": prepared.Replaces()})
+	ctx, cancel := context.WithCancel(base)
+	s.pending.checking(id, cancel)
+	checking = true
+	safe.Go("check of a backup", func() {
+		defer cancel()
+		var prepared *backup.Prepared
+		err := jobErr
+		defer func() {
+			s.pending.checked(id, prepared, s.now())
+			s.jobs.finish(s.now(), err)
+		}()
+		prepared, err = backup.PrepareRestore(ctx, uploads, paths, s.Free, s.Config.Import)
+	})
+	writeJSON(w, map[string]interface{}{"ok": true, "id": id})
 }
 
 type restoreID struct {
@@ -303,46 +399,28 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 	if !s.postJSON(w, r, &req) {
 		return
 	}
-	if s.Restore == nil || s.RefList == nil {
-		s.fail(w, r, http.StatusNotFound, i18n.E("err.web.not_available"))
-		return
-	}
 	// While another job runs, the upload keeps waiting.
-	if err := s.jobs.start(jobRestore, "", s.now()); err != nil {
-		s.fail(w, r, http.StatusConflict, err)
-		return
-	}
-	defer func() { s.jobs.finish(s.now(), nil) }()
-	c, ok := s.claim(w, r)
+	end, ok := s.begin(w, r)
 	if !ok {
 		return
 	}
-	apply := false // evaluate the overflights again with the aircraft data
-	defer func() { c.Finish(apply) }()
+	restarting := false
+	defer func() { end(restarting) }()
 	files := s.pending.take(req.ID, s.now())
 	if files == nil {
 		s.fail(w, r, http.StatusGone, i18n.E("err.restore.expired"))
 		return
 	}
-	// Only new aircraft data asks for that: overflights of another Pi would lose what is
-	// known about aircraft this one has never seen.
-	again := files.Has(backup.KindAircraft) || files.Has(backup.KindList)
-	err := s.Restore(files, c.Restore)
-	s.statsCache.clear() // also after a failure: the databases were reopened
-	if err != nil {
-		files.Discard()
-		code := http.StatusUnprocessableEntity
-		if errors.Is(err, store.ErrNoDB) {
-			code = http.StatusServiceUnavailable
-		}
-		s.fail(w, r, code, err)
+	kinds := files.Replaces()
+	if err := files.Release(s.Config.Import); err != nil {
+		s.fail(w, r, http.StatusUnprocessableEntity, err)
 		return
 	}
-	apply = again
-	writeJSON(w, map[string]interface{}{"ok": true})
+	restarting = true
+	s.restart(w, kinds)
 }
 
-// restoreCancel serves POST /api/backup/restore/cancel {"id"}: forget the upload.
+// restoreCancel serves POST /api/backup/restore/cancel {"id"}: forget the upload, also while it is checked.
 func (s *Server) restoreCancel(w http.ResponseWriter, r *http.Request) {
 	var req restoreID
 	if !s.postJSON(w, r, &req) {
@@ -354,7 +432,7 @@ func (s *Server) restoreCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"ok": true})
 }
 
-// receive writes size bytes of src (-1 = all of it) to a new file at path.
+// receive writes size bytes of src to a new file at path.
 func receive(path string, src io.Reader, size int64) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
@@ -363,10 +441,11 @@ func receive(path string, src io.Reader, size int64) error {
 	if err != nil {
 		return err
 	}
-	if size < 0 {
-		_, err = io.Copy(f, src)
-	} else if _, err = io.CopyN(f, src, size); err == io.EOF {
+	if _, err = io.CopyN(f, src, size); err == io.EOF {
 		err = io.ErrUnexpectedEOF
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

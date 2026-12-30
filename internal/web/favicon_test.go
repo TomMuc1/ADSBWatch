@@ -11,7 +11,7 @@ import (
 
 // Every page links the browser icons (SPEC 9), and the linked files are served.
 func TestFavicon(t *testing.T) {
-	icons := []string{"favicon.ico", "favicon-32.png", "favicon-192.png", "apple-touch-icon.png"}
+	icons := []string{"favicon.ico", "favicon_32.png", "favicon_192.png", "apple-touch-icon.png"}
 	pages, err := fs.Glob(staticFS, "static/*.html")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("no pages: %v", err)

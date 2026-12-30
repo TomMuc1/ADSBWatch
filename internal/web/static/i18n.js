@@ -56,9 +56,24 @@
   }
   function time(ms) { return stamp("t", ms, { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
   function hourMinute(ms) { return stamp("hm", ms, { hour: "2-digit", minute: "2-digit" }); }
+  // day formats a calendar day given as 2026-12-31.
+  function day(iso) {
+    return new Intl.DateTimeFormat(I18N.locale, { timeZone:"UTC", day:"2-digit", month:"2-digit", year:"numeric" }).format(new Date(iso + "T00:00:00Z"));
+  }
   function date(ms) { return stamp("d", ms, { day: "2-digit", month: "2-digit", year: "numeric" }); }
 
   var ATTRS = [["data-i18n-title", "title"], ["data-i18n-placeholder", "placeholder"], ["data-i18n-aria", "aria-label"]];
+  // abbr formats a count: below one million in full, above with three significant digits and the
+  // abbreviation of the language ("11,7 Mio.", "1,04 Mrd."); the exact number belongs in a tooltip.
+  function abbr(n) {
+    n = Math.round(n);
+    if (Math.abs(n) < 1e6) return num(n);
+    var big = Math.abs(n) >= 1e9, v = n / (big ? 1e9 : 1e6);
+    function digits(x) { var a = Math.abs(x); return a >= 100 ? 0 : a >= 10 ? 1 : 2; }
+    var r = Number(v.toFixed(digits(v)));
+    if (!big && Math.abs(r) >= 1000) { big = true; v = n / 1e9; r = Number(v.toFixed(digits(v))); }
+    return big ? t("fmt.billion", { n: num(r, digits(r)) }) : t("fmt.million", { n: num(r, digits(r)) });
+  }
   // short formats with at most one decimal (5, 5.3).
   function short(n) { var r = Math.round(n * 10) / 10; return num(r, r % 1 ? 1 : 0); }
 
@@ -124,7 +139,7 @@
   window.I18N = {
     lang: lang, locale: "en-GB", units: "metric", tz: TZ, tzSystem: "",
     display: { labels: { name: "call", extra: "fl" } }, // replaced by the configured settings
-    t: t, tn: tn, num: num, short: short, dateTime: dateTime, time: time, hourMinute: hourMinute, date: date, apply: apply, url: url, alarmStatus: alarmStatus, alarmRule: alarmRule
+    t: t, tn: tn, num: num, abbr: abbr, short: short, dateTime: dateTime, time: time, hourMinute: hourMinute, date: date, day: day, apply: apply, url: url, alarmStatus: alarmStatus, alarmRule: alarmRule
   };
   window.t = t;
   window.tn = tn;

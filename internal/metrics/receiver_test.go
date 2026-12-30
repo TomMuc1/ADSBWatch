@@ -3,7 +3,6 @@ package metrics
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,9 +89,9 @@ func TestReceiverPaths(t *testing.T) {
 	for _, dir := range []string{"/data/", "/skyaware/data/", "/tar1090/data/"} {
 		t.Run(dir, func(t *testing.T) {
 			f := newFake(t)
-			f.set(dir+"stats.json", testdata(t, "stats-fa.json"))
+			f.set(dir+"stats.json", testdata(t, "stats_fa.json"))
 			f.set(dir+"receiver.json", testdata(t, "receiver.json"))
-			f.set("/status.json", testdata(t, "status-piaware.json"))
+			f.set("/status.json", testdata(t, "status_piaware.json"))
 			addr := f.srv.URL + dir + "aircraft.json"
 			r, logged := newTest(&addr)
 			r.Update(context.Background(), t0)
@@ -119,11 +118,11 @@ func TestReceiverSchedule(t *testing.T) {
 		f.set("/data/stats.json", statsAt(1000+60*int(d/time.Minute)+60*int(d%time.Minute/(30*time.Second))))
 		r.Update(context.Background(), t0.Add(d))
 	}
-	if s, rc := f.count("/data/stats.json"), f.count("/data/receiver.json"); s != 120 || rc != 2 {
-		t.Errorf("requests: stats %d (want 120), receiver %d (want 2)", s, rc)
+	if s, rc := f.count("/data/stats.json"), f.count("/data/receiver.json"); s != 120 || rc != 120 {
+		t.Errorf("requests: stats %d (want 120), receiver %d (want 120)", s, rc)
 	}
 	r.Update(context.Background(), t0.Add(-time.Hour+45*time.Second)) // clock set back
-	if s, rc := f.count("/data/stats.json"), f.count("/data/receiver.json"); s != 121 || rc != 3 {
+	if s, rc := f.count("/data/stats.json"), f.count("/data/receiver.json"); s != 121 || rc != 121 {
 		t.Errorf("after clock change: stats %d, receiver %d", s, rc)
 	}
 }
@@ -251,8 +250,8 @@ func TestReceiver404LoggedOnce(t *testing.T) {
 	if len(*logged) != 3 {
 		t.Errorf("want one message per file, got %v", *logged)
 	}
-	if n := f.count("/data/receiver.json"); n != 4 {
-		t.Errorf("receiver.json asked %d times, want hourly (4)", n)
+	if n := f.count("/data/receiver.json"); n != 181 {
+		t.Errorf("receiver.json asked %d times, want once a minute (181)", n)
 	}
 	if _, _, ok := r.Location(); ok || r.TakeStats() != nil {
 		t.Error("values without files")
@@ -374,7 +373,7 @@ func wantNoHost(t *testing.T, r *Receiver, now time.Time) {
 
 func TestReceiverHost(t *testing.T) {
 	f := newFake(t)
-	f.set("/status.json", testdata(t, "status-piaware.json"))
+	f.set("/status.json", testdata(t, "status_piaware.json"))
 	addr := f.srv.URL + "/skyaware/data/aircraft.json"
 	r, _ := newTest(&addr)
 	ctx := context.Background()
@@ -640,7 +639,7 @@ func TestReceiverHostInfo(t *testing.T) {
 	if h := r.HostInfo(t0.Add(checkEvery)); h == nil || h.Temp == nil || *h.Temp != 50 || h.CPU != nil || h.Services != nil {
 		t.Errorf("file with a temperature only: %+v", h)
 	}
-	f.set("/status.json", testdata(t, "status-piaware.json"))
+	f.set("/status.json", testdata(t, "status_piaware.json"))
 	at := t0.Add(2 * checkEvery)
 	r.Update(ctx, at)
 	h := r.HostInfo(at)
@@ -656,18 +655,70 @@ func TestReceiverHostInfo(t *testing.T) {
 	}
 }
 
-func TestLocalHost(t *testing.T) {
-	own := func() ([]net.Addr, error) {
-		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.168.1.10"), Mask: net.CIDRMask(24, 32)},
-			&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)}}, nil
-	}
-	for host, want := range map[string]bool{
-		"localhost": true, "LocalHost": true, "127.0.0.1": true, "127.1.2.3": true, "::1": true,
-		"192.168.1.10": true, "fe80::1": true,
-		"192.168.1.11": false, "piaware": false, "example.com": false, "": false,
-	} {
-		if got := localHost(host, own); got != want {
-			t.Errorf("%q: %v", host, got)
+// The decoder that receiver.json names is known without PiAware, kept over a failure and forgotten when the
+// file is gone or the address changes.
+func TestReceiverDecoder(t *testing.T) {
+	f := newFake(t)
+	addr := f.srv.URL + "/data/aircraft.json"
+	r, _ := newTest(&addr)
+	at := t0
+	want := func(what, decoder string) {
+		t.Helper()
+		r.Update(context.Background(), at)
+		got := ""
+		if h := r.HostInfo(at); h != nil {
+			got = h.Decoder
 		}
+		if got != decoder {
+			t.Errorf("%s: %q, want %q", what, got, decoder)
+		}
+		at = at.Add(receiverEvery)
+	}
+	want("no file", "")
+	f.set("/data/receiver.json", `{"version":"dump1090-aw 0.9.0"}`)
+	want("named", "dump1090-aw 0.9.0")
+	f.setCode("/data/receiver.json", http.StatusInternalServerError)
+	want("failure", "dump1090-aw 0.9.0")
+	f.setCode("/data/receiver.json", http.StatusNotFound)
+	want("file gone", "")
+	f.setCode("/data/receiver.json", 0)
+	want("back", "dump1090-aw 0.9.0")
+	f.set("/data/receiver.json", `{"version":"11.1"}`)
+	want("only a number", "")
+	f.set("/data/receiver.json", `{"version":"dump1090-aw 0.9.0"}`)
+	want("named again", "dump1090-aw 0.9.0")
+	addr = f.srv.URL + "/other/aircraft.json"
+	if h := r.HostInfo(at); h != nil {
+		t.Errorf("after a new address: %+v", h)
+	}
+}
+
+// dump1090-fa and our receiver write to the same place: after switching, the status page shows
+// the running one at once, and after a minute if nobody has told us.
+func TestReceiverRefresh(t *testing.T) {
+	f := newFake(t)
+	addr := f.srv.URL + "/data/aircraft.json"
+	r, _ := newTest(&addr)
+	f.set("/data/receiver.json", `{"version":"11.1"}`)
+	f.set("/data/stats.json", `{"latest":{"start":990,"end":1000},"last1min":{"start":940,"end":1000},"total":{"start":500,"end":1000}}`)
+	r.Update(context.Background(), t0)
+	if h := r.HostInfo(t0); h == nil || h.Decoder != "" || h.DecoderUptime == nil {
+		t.Fatalf("dump1090-fa: %+v", h)
+	}
+	f.set("/data/receiver.json", `{"version":"dump1090-aw 1.1.1"}`)
+	r.Update(context.Background(), t0.Add(checkEvery))
+	if h := r.HostInfo(t0.Add(checkEvery)); h == nil || h.Decoder != "" {
+		t.Fatalf("asked again too early: %+v", h)
+	}
+	r.Refresh()
+	r.Update(context.Background(), t0.Add(2*checkEvery))
+	if h := r.HostInfo(t0.Add(2 * checkEvery)); h == nil || h.Decoder != "dump1090-aw 1.1.1" || h.DecoderUptime != nil {
+		t.Errorf("after switching: %+v", h)
+	}
+	f.set("/data/receiver.json", `{"version":"11.1"}`)
+	at := t0.Add(2*checkEvery + time.Minute)
+	r.Update(context.Background(), at)
+	if h := r.HostInfo(at); h != nil && h.Decoder != "" {
+		t.Errorf("switched by hand: %+v", h)
 	}
 }

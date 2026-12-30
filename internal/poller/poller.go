@@ -1,27 +1,32 @@
-// Package poller fetches aircraft.json once per interval, never overlapping,
-// with backoff on errors and a simple online/offline status (SPEC section 2/3).
+// Package poller fetches aircraft.json on a fixed beat of one interval by its own
+// clock, never overlapping, with backoff on errors and a simple online/offline status (SPEC section 2/3).
 package poller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/ownreceiver"
 	"adsbwatch/internal/record"
 )
 
 // Fetcher returns the raw aircraft.json body. record.ErrEnd stops the poller.
 type Fetcher func(ctx context.Context) ([]byte, error)
 
-// Handler receives each successfully parsed snapshot with the server receive time.
+// Handler receives each new parsed snapshot with the server receive time; the same file read again is not new.
 type Handler func(s *adsb.Snapshot, recv time.Time)
 
 // Status is a point-in-time copy of the poller state.
@@ -29,7 +34,7 @@ type Status struct {
 	Online       bool      // last fetch succeeded
 	OfflineSince time.Time // zero while online (or before the first attempt)
 	LastOK       time.Time
-	LastError    string
+	LastError    string  // why it is offline, packed (i18n.Pack)
 	URL          string  // currently used URL (HTTP fetcher only)
 	Source       string  // detected decoder (adsb.Source…); "" before the first data
 	MsgPerSec    float64 // receiver message rate
@@ -45,18 +50,26 @@ type Poller struct {
 	Timeout    time.Duration    // per request, default 2s
 	MaxBackoff time.Duration    // default 10s
 	Now        func() time.Time // injectable clock for tests
+	// Exact, if set, reports whether the address must be kept although it answers 404: it was
+	// chosen for a receiver that is just restarting. nil = never.
+	Exact func() bool
+	// Moved, if set, is called when another address than the one set is used or no longer used: its receiver
+	// may count differently.
+	Moved func()
 
 	fetch   Fetcher
 	handler Handler
 	urlFn   func() string
 	setURL  func(string)
+	http    *httpFetcher // nil without an address
 
 	mu       sync.Mutex
 	st       Status
 	fails    int
 	lastMsgs int64
 	lastNow  float64
-	urlGen   int // counts address changes
+	newAt    time.Time // when its time had changed last
+	urlGen   int       // counts address changes
 }
 
 // New creates a Poller.
@@ -67,22 +80,39 @@ func New(f Fetcher, h Handler) *Poller {
 
 // NewHTTP creates a Poller for a URL, with the 404 fallbacks from SPEC 3.
 func NewHTTP(url string, h Handler) *Poller {
-	hf := &httpFetcher{cands: record.Candidates(url), client: &http.Client{}}
+	hf := &httpFetcher{cands: record.Candidates(url), client: ownreceiver.NewClient()}
 	hf.active = url
 	p := New(hf.fetch, h)
-	p.urlFn = hf.url
+	p.http, p.urlFn = hf, hf.url
 	p.setURL = hf.setURL
+	hf.exact = func() bool { return p.Exact != nil && p.Exact() }
+	hf.moved = func() {
+		p.mu.Lock()
+		p.forget()
+		p.mu.Unlock()
+		if p.Moved != nil {
+			p.Moved()
+		}
+	}
 	return p
 }
 
 type httpFetcher struct {
 	client *http.Client
 	cands  []string
+	exact  func() bool
+	moved  func()
 
 	mu     sync.Mutex
 	active string
-	tried  bool // fallbacks already searched for the current URL
+	tried  time.Time // when the fallbacks of the current URL were searched last
+	lost   time.Time // since when the fallback in use has not delivered, zero while it does
 }
+
+const (
+	searchEvery = time.Minute      // between two searches for a fallback
+	giveUpAfter = 10 * time.Second // a fallback that does not deliver for less is kept
+)
 
 // setURL switches to a new URL and re-enables the 404 fallback search.
 func (h *httpFetcher) setURL(u string) {
@@ -90,7 +120,7 @@ func (h *httpFetcher) setURL(u string) {
 	defer h.mu.Unlock()
 	h.cands = record.Candidates(u)
 	h.active = u
-	h.tried = false
+	h.tried, h.lost = time.Time{}, time.Time{}
 }
 
 func (h *httpFetcher) url() string { h.mu.Lock(); defer h.mu.Unlock(); return h.active }
@@ -110,29 +140,85 @@ func (h *httpFetcher) get(ctx context.Context, u string) ([]byte, int, error) {
 }
 
 func (h *httpFetcher) fetch(ctx context.Context) ([]byte, error) {
-	u := h.url()
+	h.mu.Lock()
+	u, cands := h.active, h.cands
+	search := time.Since(h.tried) >= searchEvery
+	h.mu.Unlock()
 	b, code, err := h.get(ctx, u)
-	if err == nil && code == http.StatusNotFound && !h.tried {
+	if err == nil && code == http.StatusOK {
 		h.mu.Lock()
-		h.tried = true
+		h.lost = time.Time{}
 		h.mu.Unlock()
-		for _, c := range h.cands[1:] {
+		return b, nil
+	}
+	if u != cands[0] {
+		h.mu.Lock()
+		if h.lost.IsZero() {
+			h.lost = time.Now()
+		}
+		gone := time.Since(h.lost) >= giveUpAfter
+		h.mu.Unlock()
+		if gone {
+			h.giveUp()
+		}
+	} else if err == nil && code == http.StatusNotFound && search && !h.exact() {
+		h.mu.Lock()
+		h.tried = time.Now()
+		h.mu.Unlock()
+		for _, c := range cands[1:] {
 			if b2, c2, e2 := h.get(ctx, c); e2 == nil && c2 == http.StatusOK {
-				h.mu.Lock()
-				h.active = c
-				h.mu.Unlock()
-				log.Printf("poller: %s returned 404, using %s", u, c)
+				if h.use(u, c, time.Now()) {
+					log.Printf("poller: %s returned 404, using %s", u, c)
+				}
 				return b2, nil
 			}
 		}
 	}
-	if err != nil {
-		return nil, err
+	return nil, explain(u, code, err)
+}
+
+// giveUp leaves a fallback that does not deliver any more: the address of the settings again, from the next
+// poll on.
+func (h *httpFetcher) giveUp() {
+	h.mu.Lock()
+	u, set := h.active, h.cands[0]
+	h.mu.Unlock()
+	if u != set && h.use(u, set, time.Time{}) {
+		log.Printf("poller: %s does not deliver, using %s again", u, set)
 	}
-	if code != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", code, u)
+}
+
+// use changes the address from old to u, unless another one was set meanwhile.
+func (h *httpFetcher) use(old, u string, tried time.Time) bool {
+	h.mu.Lock()
+	ok := h.active == old
+	if ok {
+		h.active, h.tried, h.lost = u, tried, time.Time{}
 	}
-	return b, nil
+	h.mu.Unlock()
+	if ok {
+		h.moved()
+	}
+	return ok
+}
+
+// explain says in the language of the user why there is no data, with the technical message behind.
+func explain(u string, code int, err error) error {
+	var dns *net.DNSError
+	var wait net.Error
+	switch {
+	case err == nil && code == http.StatusNotFound:
+		return i18n.E("err.receiver.not_found", "error", fmt.Sprintf("HTTP %d, %s", code, u))
+	case err == nil:
+		return i18n.E("err.receiver.answer", "error", fmt.Sprintf("HTTP %d, %s", code, u))
+	case errors.As(err, &dns):
+		return i18n.E("err.receiver.name", "error", err.Error())
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return i18n.E("err.receiver.refused", "error", err.Error())
+	case errors.As(err, &wait) && wait.Timeout() || errors.Is(err, context.DeadlineExceeded):
+		return i18n.E("err.receiver.timeout", "error", err.Error())
+	}
+	return i18n.E("err.receiver.unreachable", "error", err.Error())
 }
 
 // SetInterval changes the poll interval; it applies from the next cycle.
@@ -147,11 +233,32 @@ func (p *Poller) SetURL(u string) {
 	if p.setURL != nil {
 		p.setURL(u)
 		p.mu.Lock()
-		p.st.Source = "" // detected again with the next data
 		p.urlGen++
-		p.lastNow, p.lastMsgs, p.st.MsgPerSec, p.st.RateKnown = 0, 0, 0, false // another receiver counts differently
+		p.forget()
 		p.mu.Unlock()
 	}
+}
+
+// forget drops what belongs to the receiver of the address before: another one counts differently, and its
+// software is detected again with the next data. Called with mu held.
+func (p *Poller) forget() {
+	p.st.Source, p.lastNow, p.newAt = "", 0, time.Time{}
+	p.lastMsgs, p.st.MsgPerSec, p.st.RateKnown = 0, 0, false
+}
+
+// StaleAfter is how long the time of the receiver may stand still before it counts as offline.
+const StaleAfter = 30 * time.Second
+
+// stale reports whether the answers have not been new for StaleAfter, and since when. Called with mu held.
+func (p *Poller) stale(now float64, recv time.Time) (since time.Time, old bool) {
+	if now <= 0 {
+		return since, false // no time in the answer
+	}
+	if now != p.lastNow || p.newAt.IsZero() || recv.Before(p.newAt) {
+		p.newAt = recv
+		return since, false
+	}
+	return p.newAt, recv.Sub(p.newAt) >= StaleAfter
 }
 
 // Status returns a copy of the current status.
@@ -168,17 +275,39 @@ func (p *Poller) Status() Status {
 // Run polls until ctx is cancelled or the fetcher returns record.ErrEnd.
 // A panic inside one iteration is logged and does not end the loop.
 func (p *Poller) Run(ctx context.Context) error {
+	next := time.Now()
 	for {
 		end := p.iteration(ctx)
 		if end || ctx.Err() != nil {
 			return ctx.Err()
 		}
+		next = p.nextBeat(next, time.Now())
+		t := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return ctx.Err()
-		case <-time.After(p.delay()):
+		case <-t.C:
 		}
 	}
+}
+
+// nextBeat returns the next poll time. After an error the backoff counts from now and
+// starts a new beat; otherwise it is the next point of the beat start + n x interval
+// after now: beats missed while a request ran are skipped, not made up.
+func (p *Poller) nextBeat(prev, now time.Time) time.Time {
+	p.mu.Lock()
+	failing := p.fails > 0
+	iv := p.Interval
+	p.mu.Unlock()
+	if failing {
+		return now.Add(p.delay())
+	}
+	next := prev.Add(iv)
+	if !next.After(now) && iv > 0 {
+		next = next.Add((now.Sub(next)/iv + 1) * iv)
+	}
+	return next
 }
 
 func (p *Poller) delay() time.Duration {
@@ -221,7 +350,11 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	}
 	var snap *adsb.Snapshot
 	if err == nil {
-		snap, err = adsb.Parse(body)
+		if snap, err = adsb.Parse(body); err == adsb.ErrNoAircraft {
+			err = i18n.E("err.receiver.other")
+		} else if err != nil {
+			err = i18n.E("err.receiver.format", "error", err.Error())
+		}
 	}
 	source := ""
 	if err == nil {
@@ -232,37 +365,50 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	}
 	recv := p.Now()
 	p.mu.Lock()
+	if gen != p.urlGen { // the address has changed meanwhile: this belongs to the receiver before
+		p.mu.Unlock()
+		return false
+	}
 	p.st.Polls++
+	since, stale := recv, false
+	if err == nil {
+		if from, old := p.stale(snap.Now, recv); old {
+			since, err = from, i18n.E("err.receiver.stale")
+			stale = true
+		}
+	}
 	if err != nil {
 		p.fails++
 		p.st.Failures++
 		p.st.Online = false
-		p.st.LastError = err.Error()
+		p.st.LastError = i18n.Pack(err)
 		if p.st.OfflineSince.IsZero() {
-			p.st.OfflineSince = recv
+			p.st.OfflineSince = since
 		}
 		p.mu.Unlock()
+		if stale && p.http != nil {
+			p.http.giveUp() // an old file that is still served
+		}
 		return false
 	}
 	p.fails = 0
 	// readsb stays detected until the address changes: without its database a single
-	// document may lack every readsb-only key. Data of an old address does not count.
-	if gen == p.urlGen && p.st.Source != adsb.SourceReadsb {
+	// document may lack every readsb-only key.
+	if p.st.Source != adsb.SourceReadsb {
 		p.st.Source = source
 	}
 	p.st.Online, p.st.OfflineSince, p.st.LastError, p.st.LastOK = true, time.Time{}, "", recv
+	again := snap.Now > 0 && snap.Now == p.lastNow
 	if snap.Now > 0 {
 		p.st.ClockSkew = time.Duration((snap.Now - float64(recv.UnixNano())/1e9) * float64(time.Second))
-		if dn := snap.Now - p.lastNow; gen == p.urlGen && p.lastNow > 0 && dn > 0 && snap.Messages >= p.lastMsgs {
+		if dn := snap.Now - p.lastNow; p.lastNow > 0 && dn > 0 && snap.Messages >= p.lastMsgs {
 			p.st.RateKnown = true
 			p.st.MsgPerSec = float64(snap.Messages-p.lastMsgs) / dn
 		}
-		if gen == p.urlGen {
-			p.lastNow, p.lastMsgs = snap.Now, snap.Messages
-		}
+		p.lastNow, p.lastMsgs = snap.Now, snap.Messages
 	}
 	p.mu.Unlock()
-	if p.handler != nil {
+	if p.handler != nil && !again {
 		p.handler(snap, recv)
 	}
 	return false

@@ -55,6 +55,7 @@ func TestRealRun(t *testing.T) {
 	tr := tracker.New(tracker.Config{})
 	m := zone.New()
 	w := NewWriter(func() string { return out })
+	w.House = func() (float64, float64, bool) { return p.HouseLat, p.HouseLon, true }
 	clock := time.UnixMilli(es[0].T)
 	w.Now = func() time.Time { return clock }
 	base := heap()

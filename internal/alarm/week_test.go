@@ -1,13 +1,15 @@
 package alarm
 
 import (
+	"adsbwatch/internal/backup"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
 
-	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/store"
 )
 
@@ -22,28 +24,26 @@ func (f *fakeWeek) HasAlarm(rule string, since time.Time) (bool, error) {
 	f.r.mu.Lock()
 	defer f.r.mu.Unlock()
 	for _, e := range f.r.log {
-		if e.Rule == rule && !e.Time.Before(since) {
+		if e.Rule == rule && e.Hex == "" && e.Status != StatusError && e.Status != StatusGaveUp && !e.Time.Before(since) { // like store.Writer
 			return true, f.err
 		}
 	}
 	return false, f.err
 }
 
-// Figures records the span of the reported week (the later of the two calls).
-func (f *fakeWeek) Figures(from, to time.Time) (store.Figures, error) {
-	if from.After(f.from) {
-		f.from, f.to = from, to
+// Week records the span of the reported week (the later of the two calls).
+func (f *fakeWeek) Week(r query.Range) (query.Week, error) {
+	if r.From.After(f.from) {
+		f.from, f.to = r.From, r.To
 	}
-	return store.Figures{Passes: 12, Aircraft: 9, Mil: 2, Gov: 1, Alarms: 4}, f.err
+	var w query.Week
+	w.Stats.Passes = store.Figures{Passes: 12, Aircraft: 9, Mil: 2, Gov: 1, Alarms: 4}
+	return w, f.err
 }
 
 func (f *fakeWeek) PassCount(from, to time.Time) (int, error) { return 2, f.err }
 
 func (f *fakeWeek) WeekItems(from, to time.Time) ([]store.WeekItem, error) { return nil, f.err }
-
-func (f *fakeWeek) ReadMetrics(res, from, to int64, fn func(ts int64, v *metrics.Values)) (bool, error) {
-	return false, f.err
-}
 
 func (f *fakeWeek) KeyEvents(keys []string, from, to time.Time) ([]store.Event, *store.Event, error) {
 	return nil, nil, f.err
@@ -70,7 +70,7 @@ func weekRig(t *testing.T) (*rig, *fakeWeek, func(string)) {
 		}
 		// The log entry carries the real time of the attempt; set it to the test time.
 		n := len(r.log)
-		if err := r.e.WeekTick(src, now); err != nil && src.err == nil {
+		if err := r.e.WeekTick(src, src, now); err != nil && src.err == nil {
 			t.Fatal(err)
 		}
 		r.e.wg.Wait()
@@ -157,5 +157,50 @@ func TestWeekSummaryOffOrNotPossible(t *testing.T) {
 	tick("2026-11-30 09:02")
 	if r.count() != 0 || len(r.log) != 1 || r.log[0].Status != StatusMailOff || r.log[0].Rule != RuleSummary {
 		t.Fatalf("mails %v, log %+v", r.mails, r.log)
+	}
+}
+
+// The week that is done is kept outside of the alert log, and a summary that could not be sent comes later.
+func TestWeekSummaryKeptAndTriedAgain(t *testing.T) {
+	r, _, tick := weekRig(t)
+	r.e.Retry = []time.Duration{time.Second}
+	st := &backup.StateFile{Path: filepath.Join(t.TempDir(), backup.StateName)}
+	r.e.Backup = st
+	r.mu.Lock()
+	r.failN = 2 // both attempts
+	r.mu.Unlock()
+	tick("2026-10-26 08:00")
+	if r.count() != 0 || st.Load().WeekDone != "" {
+		t.Fatalf("mails %v, done %q", r.mails, st.Load().WeekDone)
+	}
+	tick("2026-10-26 08:01")
+	tick("2026-10-26 10:59")
+	if len(r.log) != 2 {
+		t.Errorf("tried again without a pause: %d entries", len(r.log))
+	}
+	tick("2026-10-26 11:00")
+	if r.count() != 1 || st.Load().WeekDone != "2026-10-26" {
+		t.Fatalf("not tried again: %v, done %q", r.mails, st.Load().WeekDone)
+	}
+	// "Clear" empties the log and starts the service anew.
+	r.log = nil
+	r.e.weekDone = time.Time{}
+	tick("2026-10-27 09:00")
+	if r.count() != 1 {
+		t.Error("mailed again after the log was cleared")
+	}
+	tick("2026-11-02 08:00")
+	if r.count() != 2 {
+		t.Error("nothing in the next week")
+	}
+}
+
+// An alert rule that is called like the summary does not stand for it.
+func TestWeekSummaryRuleOfTheSameName(t *testing.T) {
+	r, _, tick := weekRig(t)
+	r.log = []Entry{{Rule: RuleSummary, Hex: "3c6444", Status: StatusSent, Time: time.Date(2026, 10, 26, 6, 0, 0, 0, time.UTC)}}
+	tick("2026-10-26 08:00")
+	if r.count() != 1 {
+		t.Error("no summary")
 	}
 }

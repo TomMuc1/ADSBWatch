@@ -9,12 +9,17 @@ import (
 	"time"
 
 	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/geo"
 )
 
 const (
 	// PosStaleAfter: positions older than this are considered stale (SPEC 3).
 	PosStaleAfter = 15 * time.Second
+
+	// EmergencySquawkAfter: a squawk of 7500, 7600 or 7700 counts as emergency only after it has
+	// been sent without interruption for this long (SPEC 6).
+	EmergencySquawkAfter = 30 * time.Second
 
 	// HistStep and HistMax bound the compact per-aircraft history shown as the
 	// track of the selected aircraft: at most one point per HistStep, nothing
@@ -52,6 +57,8 @@ type Point struct {
 	AltGeom *float64 // ft
 	GS      *float64 // kt
 	Track   *float64
+	Src     string // "adsb", "mlat" or "tisb"
+	Ground  bool
 }
 
 // HistPoint is one sample of the compact history.
@@ -73,6 +80,18 @@ type Track struct {
 	hist []HistPoint // oldest first; not part of copies, see History
 
 	baroF, geomF altFilter // outlier filters, not exposed
+
+	// emergency squawk marker: since when it is sent without interruption (zero = none),
+	// the time of the last update, and the duration so far
+	sqSince, sqTick time.Time
+	sqFor           time.Duration
+}
+
+// IsEmergency is the one emergency rule for alerts, passes, search and live detail (SPEC 6):
+// the receiver's emergency status counts at once, a squawk of 7500/7600/7700 only after
+// EmergencySquawkAfter of uninterrupted sending.
+func (tr *Track) IsEmergency() bool {
+	return adsb.EmergencyStatus(tr.Emergency) || (adsb.EmergencySquawk(tr.Squawk) && tr.sqFor >= EmergencySquawkAfter)
 }
 
 const (
@@ -111,6 +130,17 @@ func (f *altFilter) apply(v *float64, now time.Time) *float64 {
 	return v
 }
 
+// Source is where the current position comes from: "adsb", "mlat" or "tisb".
+func (t *Track) Source() string {
+	switch {
+	case t.MLATPos:
+		return "mlat"
+	case t.TISBPos:
+		return "tisb"
+	}
+	return "adsb"
+}
+
 // PosFresh reports whether the position exists and is not stale at time now.
 func (t *Track) PosFresh(now time.Time) bool {
 	return t.HasPos() && !t.PosTime.IsZero() && now.Sub(t.PosTime) <= PosStaleAfter
@@ -118,15 +148,41 @@ func (t *Track) PosFresh(now time.Time) bool {
 
 // Tracker is safe for concurrent use.
 type Tracker struct {
-	mu  sync.RWMutex
-	cfg Config
-	m   map[string]*Track
+	mu    sync.RWMutex
+	cfg   Config
+	m     map[string]*Track
+	watch clock.Watch
+	hists map[string][]HistPoint // of the aircraft in view when the clock was set, for their next track
 }
 
 // New creates a Tracker.
 func New(cfg Config) *Tracker {
 	cfg.defaults()
 	return &Tracker{cfg: cfg, m: make(map[string]*Track)}
+}
+
+// See notes the time; Update does so, too. If the clock was set, the tracks belong to another time: they start
+// anew with the next poll, only the history that is shown goes on.
+func (t *Tracker) See(now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.see(now)
+}
+
+func (t *Tracker) see(now time.Time) time.Time {
+	now, step := t.watch.Look(now)
+	if step == 0 {
+		return now
+	}
+	t.hists = map[string][]HistPoint{}
+	for hex, tr := range t.m {
+		for i := range tr.hist {
+			tr.hist[i].TS += int64(step / time.Second)
+		}
+		t.hists[hex] = tr.hist
+	}
+	t.m = map[string]*Track{}
+	return now
 }
 
 func secs(f *float64) time.Duration {
@@ -140,16 +196,29 @@ func secs(f *float64) time.Duration {
 func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	recv = t.see(recv)
 	for _, a := range s.Aircraft {
 		tr := t.m[a.Hex]
 		if tr == nil {
-			tr = &Track{}
+			tr = &Track{hist: t.hists[a.Hex]}
 			t.m[a.Hex] = tr
 		}
 		a.AltBaro = tr.baroF.apply(a.AltBaro, recv)
 		a.AltGeom = tr.geomF.apply(a.AltGeom, recv)
+		if a.Flight == "" { // sent seldom: it stays as long as the aircraft is followed
+			a.Flight = tr.Flight
+		}
 		tr.Aircraft = a
 		tr.LastSeen = recv.Add(-secs(a.Seen))
+		tr.sqTick = recv
+		if adsb.EmergencySquawk(a.Squawk) {
+			if tr.sqSince.IsZero() {
+				tr.sqSince = recv
+			}
+			tr.sqFor = recv.Sub(tr.sqSince)
+		} else {
+			tr.sqSince, tr.sqFor = time.Time{}, 0
+		}
 		if !a.HasPos() {
 			// keep the last known position time only while the aircraft still reports one
 			tr.PosTime = time.Time{}
@@ -157,12 +226,19 @@ func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 		}
 		pt := recv.Add(-secs(a.SeenPos))
 		tr.PosTime = pt
-		// drop duplicates: same position timestamp (SPEC 6) or time going backwards
-		if n := len(tr.Trail); n > 0 && !pt.After(tr.Trail[n-1].TS) {
-			continue
+		if n := len(tr.Trail); n > 0 {
+			last := tr.Trail[n-1]
+			since, moved := pt.Sub(last.TS).Seconds(), *a.Lat != last.Lat || *a.Lon != last.Lon
+			if !moved && math.Abs(since) <= adsb.PosTolerance {
+				tr.PosTime = last.TS // the same position, its time only wobbles
+				continue
+			}
+			if since <= 0 || !adsb.IsNewPosition(since, moved) {
+				continue // time going backwards
+			}
 		}
 		tr.Trail = append(tr.Trail, Point{TS: pt, Lat: *a.Lat, Lon: *a.Lon,
-			AltBaro: a.AltBaro, AltGeom: a.AltGeom, GS: a.GS, Track: a.Track})
+			AltBaro: a.AltBaro, AltGeom: a.AltGeom, GS: a.GS, Track: a.Track, Src: tr.Source(), Ground: a.Ground})
 		// trim to ring window
 		cut := pt.Add(-time.Duration(t.cfg.RingSeconds) * time.Second)
 		i := 0
@@ -174,6 +250,12 @@ func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 		}
 		tr.addHist(pt, &a)
 	}
+	for _, tr := range t.m {
+		if !tr.sqTick.Equal(recv) { // not in this snapshot: the squawk run is interrupted
+			tr.sqSince, tr.sqFor = time.Time{}, 0
+		}
+	}
+	t.hists = nil
 	t.expireLocked(recv)
 	t.capLocked()
 }
@@ -197,6 +279,14 @@ func (tr *Track) addHist(pt time.Time, a *adsb.Aircraft) {
 	if i > 0 {
 		tr.hist = append(tr.hist[:0:0], tr.hist[i:]...)
 	}
+}
+
+// Expire drops the aircraft not received any more, as Update does with every poll: while the receiver is offline
+// there is none.
+func (t *Tracker) Expire(now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.expireLocked(now)
 }
 
 func (t *Tracker) expireLocked(now time.Time) {
@@ -235,6 +325,20 @@ func (t *Tracker) All() []Track {
 	out := make([]Track, 0, len(t.m))
 	for _, tr := range t.m {
 		out = append(out, tr.clone())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Hex < out[j].Hex })
+	return out
+}
+
+// Live is All without the trails, for the pages: they ask every second and do not need them.
+func (t *Tracker) Live() []Track {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := make([]Track, 0, len(t.m))
+	for _, tr := range t.m {
+		c := *tr
+		c.Trail, c.hist = nil, nil
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Hex < out[j].Hex })
 	return out

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 )
 
@@ -114,7 +113,7 @@ func TestStatsCacheComputesOnce(t *testing.T) {
 	}
 	h := s.Handler()
 
-	// The first browser gives up while the computation is still running.
+	// The first browser gives up while the computation is still running: somebody loads the page again.
 	ctx, cancel := context.WithCancel(context.Background())
 	gone := make(chan struct{})
 	go func() {
@@ -162,18 +161,9 @@ func TestStatsCacheClear(t *testing.T) {
 	if *calls != 1 {
 		t.Fatalf("hit: %d calls", *calls)
 	}
-	m := reflist.NewManager(reflist.Options{Dir: t.TempDir})
-	t.Cleanup(m.Close)
-	s.RefList = m
-	s.ClearDB = func() error { return errors.New("no") }
-	postBody(s, "/api/db/clear", `{}`)
-	if askStats(t, s, "range=30d"); *calls != 1 {
-		t.Errorf("a failed clear drops nothing: %d calls", *calls)
-	}
-	s.ClearDB = func() error { return nil }
-	postBody(s, "/api/db/clear", `{}`)
+	s.OverflightsChanged() // the nightly run has deleted some
 	if askStats(t, s, "range=30d"); *calls != 2 {
-		t.Errorf("after clearing: %d calls", *calls)
+		t.Errorf("after deleting: %d calls", *calls)
 	}
 	// The path changed in another way.
 	c := s.Config.Get()
@@ -201,13 +191,13 @@ func TestStatsCacheClearDuringComputationAndPanic(t *testing.T) {
 	key := statsKey{"30d", "metric", "UTC"}
 	release := make(chan struct{})
 	n := 0
-	value := func(passes int, wait bool) func() (store.Stats, bool, error) {
+	value := func(passes int, wait bool) func(context.Context) (statsReply, bool, error) {
 		n++
-		return func() (store.Stats, bool, error) {
+		return func(context.Context) (statsReply, bool, error) {
 			if wait {
 				<-release
 			}
-			return store.Stats{Total: store.StatTotals{Passes: passes}}, true, nil
+			return statsReply{Stats: store.Stats{Total: store.StatTotals{Passes: passes}}}, true, nil
 		}
 	}
 	old := c.get("p", key, now, value(1, true))
@@ -219,11 +209,65 @@ func TestStatsCacheClearDuringComputationAndPanic(t *testing.T) {
 	if got := c.get("p", key, now, value(3, false)); old == fresh || got != fresh || got.reply.Total.Passes != 2 {
 		t.Errorf("the cleared computation came back: %+v", got.reply.Total)
 	}
-	boom := c.get("p", statsKey{"7d", "metric", "UTC"}, now, func() (store.Stats, bool, error) { panic("boom") })
+	boom := c.get("p", statsKey{"7d", "metric", "UTC"}, now, func(context.Context) (statsReply, bool, error) { panic("boom") })
 	<-boom.done
 	again := c.get("p", statsKey{"7d", "metric", "UTC"}, now, value(4, false))
 	<-again.done
 	if boom.err == nil || again == boom || again.err != nil {
 		t.Errorf("panic: %v %v", boom.err, again.err)
+	}
+}
+
+// A computation nobody waits for ends, and the next request starts anew.
+func TestStatsCacheAbandoned(t *testing.T) {
+	var c statsCache
+	key := statsKey{"max", "metric", "UTC"}
+	ended := make(chan struct{})
+	endless := func(ctx context.Context) (statsReply, bool, error) {
+		<-ctx.Done()
+		close(ended)
+		return statsReply{}, true, ctx.Err()
+	}
+	a := c.get("p", key, time.Unix(1000, 0), endless)
+	b := c.get("p", key, time.Unix(1000, 0), nil)
+	c.leave(a)
+	select {
+	case <-ended:
+		t.Fatal("ended although somebody waits")
+	case <-time.After(statsPatience + 200*time.Millisecond):
+	}
+	c.leave(b)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("goes on for nobody")
+	}
+	again := c.get("p", key, time.Unix(1000, 0), func(context.Context) (statsReply, bool, error) { return statsReply{}, true, nil })
+	if <-again.done; again == a || again.err != nil {
+		t.Errorf("the abandoned computation came back: %v", again.err)
+	}
+}
+
+func TestStatsCacheAtMostTwoAtOnce(t *testing.T) {
+	var c statsCache
+	var now, most int32
+	var entries []*statsEntry
+	for _, rng := range []string{"24h", "7d", "30d", "90d", "1y", "max"} {
+		entries = append(entries, c.get("p", statsKey{rng, "metric", "UTC"}, time.Unix(1000, 0), func(context.Context) (statsReply, bool, error) {
+			if n := atomic.AddInt32(&now, 1); n > atomic.LoadInt32(&most) {
+				atomic.StoreInt32(&most, n)
+			}
+			time.Sleep(20 * time.Millisecond)
+			atomic.AddInt32(&now, -1)
+			return statsReply{}, true, nil
+		}))
+	}
+	for _, e := range entries {
+		if <-e.done; e.err != nil {
+			t.Error(e.err)
+		}
+	}
+	if most != statsAtOnce {
+		t.Errorf("%d at once", most)
 	}
 }

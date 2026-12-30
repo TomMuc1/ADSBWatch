@@ -35,6 +35,11 @@ func (d *DB) moveOut(m *DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The table of 1.x is dropped after the conversion; the values moved here are converted
+	// at the next write (Writer.moved).
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID`); err != nil {
+		return err
+	}
 	n, err := copyRows(d.SQL, `SELECT res, ts, data FROM metrics`, func(r *sql.Rows) (bool, error) {
 		var res, ts int64
 		var data []byte

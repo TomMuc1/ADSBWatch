@@ -70,11 +70,19 @@ func TestInvalidValuesReplaced(t *testing.T) {
 		"zone height": {head + `"zone":{"radius_km":9,"height_from_m":900,"height_to_m":100}}`, func(c Config) bool {
 			return c.Zone.RadiusKm == 9 && c.Zone.HeightFromM == 0 && c.Zone.HeightToM == 2000
 		}},
-		"web port":    {head + `"web":{"port":80}}`, func(c Config) bool { return c.Web.Port == 8090 }},
-		"db relative": {head + `"database":{"path":"x.db"}}`, func(c Config) bool { return c.Database.Path == "" }},
-		"db invalid":  {head + `"database":{"path":"/a\nb"}}`, func(c Config) bool { return c.Database.Path == "" }},
-		"db folder":   {head + `"database":{"path":"/tmp/"}}`, func(c Config) bool { return c.Database.Path == "" }},
-		"retention":   {head + `"database":{"retention_months":-1}}`, func(c Config) bool { return c.Database.RetentionMonths == 0 }},
+		"zone entry": {head + `"zone":{"radius_km":9,"only":["DLH*","a b","D-HDSI","*"],"only_mil":true}}`, func(c Config) bool {
+			return c.Zone.RadiusKm == 9 && c.Zone.Mil && reflect.DeepEqual(c.Zone.Only, []string{"DLH*", "D-HDSI"})
+		}},
+		"type zone entry": {head + `"zone":{"only":["EC35",5],"only_heli":true}}`, func(c Config) bool {
+			return c.Zone.Heli && reflect.DeepEqual(c.Zone.Only, []string{"EC35"})
+		}},
+		"type zone entries": {head + `"zone":{"radius_km":9,"only":5,"only_gov":"x"}}`, func(c Config) bool { return c.Zone.RadiusKm == 9 && c.Zone.SelectsAll() }},
+		"web port":          {head + `"web":{"port":80}}`, func(c Config) bool { return c.Web.Port == 8090 }},
+		"db relative":       {head + `"database":{"path":"x.db"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"db invalid":        {head + `"database":{"path":"/a\nb"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"db folder":         {head + `"database":{"path":"/tmp/"}}`, func(c Config) bool { return c.Database.Path == "" }},
+		"db limit":          {head + `"database":{"max_gb":11}}`, func(c Config) bool { return c.Database.MaxGB == 0 }},
+		"type limit":        {head + `"database":{"path":"/x/y.db","max_gb":"5"}}`, func(c Config) bool { return c.Database.MaxGB == 0 && c.Database.Path == "/x/y.db" }},
 		"too many urls": {head + `"reflist":{"urls":["http://a/1","http://a/2","http://a/3","http://a/4"]}}`,
 			func(c Config) bool { return len(c.Reflist.URLs) == 3 }},
 		"one bad url": {head + `"reflist":{"urls":["http://a/1","nonsense","http://a/2"]}}`,
@@ -83,9 +91,12 @@ func TestInvalidValuesReplaced(t *testing.T) {
 		"rule radius":   {strings.Replace(rule(``), `"radius_km":5`, `"radius_km":700`, 1), off},
 		"rule height":   {strings.Replace(rule(``), `"height_to_m":900`, `"height_to_m":0`, 1), off},
 		"rule category": {rule(`"category":"Z9",`), off},
-		"rule hex":      {rule(`"hex":["zz"],`), off},
+		"rule hex":      {rule(`"hex":["z_z"],`), off},
 		"rule einsatz":  {rule(`"einsatz":"x",`), off},
-		"rule callsign": {rule(`"callsign":"123456789",`), off},
+		"rule callsign": {rule(`"callsign":"DLH_1",`), off},
+		"rule match":    {rule(`"match":["DLH*","a_b"],`), off},
+		"type match":    {rule(`"match":["DLH*",5],"category":"A7",`), func(c Config) bool { return off(c) && c.Alarm.Rules[0].Category == "A7" }},
+		"type old hex":  {rule(`"hex":5,"callsign":"DLH*",`), func(c Config) bool { return off(c) && c.Alarm.Rules[0].RadiusKm == 5 }},
 		"rule lockout":  {strings.Replace(rule(``), `"lockout_min":30`, `"lockout_min":9999`, 1), off},
 		"rule twice": {head + `"alarm":{"rules":[{"name":"R","enabled":true,"height_to_m":900},{"name":"r","enabled":true,"height_to_m":900}]}}`,
 			func(c Config) bool { return c.Alarm.Rules[0].Enabled && !c.Alarm.Rules[1].Enabled }},
@@ -112,7 +123,7 @@ func TestInvalidValuesReplaced(t *testing.T) {
 		"type house":    {head + `"house":{"lat":"50","lon":8}}`, noHouse},
 		"type zone":     {head + `"zone":{"radius_km":"abc","height_to_m":900}}`, func(c Config) bool { return c.Zone.RadiusKm == 3 && c.Zone.HeightToM == 900 }},
 		"type section":  {head + `"web":5,"zone":{"radius_km":9}}`, func(c Config) bool { return c.Web.Port == 8090 && c.Zone.RadiusKm == 9 }},
-		"type database": {head + `"database":{"retention_months":1.5}}`, func(c Config) bool { return c.Database.RetentionMonths == 0 }},
+		"type database": {head + `"database":{"path":5}}`, func(c Config) bool { return c.Database.Path == "" }},
 		"type reflist":  {head + `"reflist":{"urls":5},"zone":{"radius_km":9}}`, func(c Config) bool { return c.Zone.RadiusKm == 9 && len(c.Reflist.URLs) == 1 }},
 		"type url entry": {head + `"reflist":{"urls":["http://a/1",5]}}`,
 			func(c Config) bool { return reflect.DeepEqual(c.Reflist.URLs, []string{"http://a/1"}) }},
@@ -232,6 +243,46 @@ func TestNotAnObjectStillFails(t *testing.T) {
 		writeFile(t, filepath.Join(dir, FileName), file)
 		if _, err := Open(dir); err == nil {
 			t.Errorf("%s accepted", file)
+		}
+	}
+}
+
+func TestWebNames(t *testing.T) {
+	s := openJSON(t, `{"language":"en","timezone":"UTC","links_version":2,"web":{"port":8090,"names":["adsb.example.com","http://x.example",5,"a_b","pi"]}}`)
+	if got := s.Get().Web.Names; len(got) != 2 || got[0] != "adsb.example.com" || got[1] != "pi" {
+		t.Errorf("names: %q", got)
+	}
+	if n := len(s.Problems()); n != 3 {
+		t.Errorf("%d problems: %v", n, s.Problems())
+	}
+	c := s.Get()
+	c.Web.Names = strings.Fields(strings.Repeat("a.example ", MaxWebNames+1))
+	if s.Update(c) == nil {
+		t.Error("too many names accepted")
+	}
+}
+
+func TestByteOrderMark(t *testing.T) {
+	s := openJSON(t, "\ufeff"+`{"language":"fr","timezone":"UTC","links_version":2,"web":{"port":80}}`)
+	if s.Get().Language != "fr" || len(s.Problems()) != 1 {
+		t.Errorf("%s, %v", s.Get().Language, s.Problems())
+	}
+	if err := s.SetSettingsPassword("test-pass"); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.Import([]byte("\ufeff" + `{"language":"de"}`)); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.Import([]byte(`{"zone":{"radius_km":"much"}}`)); err == nil || strings.Contains(err.Error(), "json:") || !strings.Contains(err.Error(), "zone.radius_km") {
+		t.Errorf("wrong type: %v", err)
+	}
+}
+
+func TestWebAddress(t *testing.T) {
+	for a, want := range map[string]bool{"http://localhost:8080/data/aircraft.json": true, "https://[::1]:65535/a": true, "http://pi/a": true,
+		"http://localhost:99999/a": false, "http://localhost:0/a": false, "http://:8080/a": false, "ftp://pi/a": false, "http://pi:x/a": false, "": false} {
+		if webAddress(a) != want {
+			t.Errorf("%q: %v", a, !want)
 		}
 	}
 }

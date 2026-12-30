@@ -1,16 +1,24 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log"
 	"mime"
+	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
+	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/store"
 )
 
 type configResponse struct {
@@ -27,6 +35,41 @@ type configResponse struct {
 type configRequest struct {
 	config.Config
 	MailPassword *string `json:"mail_password"`
+	// ConfirmDeleteBefore is the date of the question a size limit below the current size is
+	// answered with (409).
+	ConfirmDeleteBefore string `json:"confirm_delete_before"`
+	// AlarmRulesBefore are the alert rules the page has loaded: they are only replaced if they are still the same.
+	AlarmRulesBefore *[]config.AlarmRule `json:"alarm_rules_before"`
+}
+
+var errRulesChanged = i18n.E("err.web.rules_changed", "reset", i18n.E("common.reset"))
+
+// readConfigRequest reads a PUT body as changes to old: fields missing in it keep their value.
+func readConfigRequest(body []byte, old config.Config) (configRequest, error) {
+	req := configRequest{Config: old}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&req)
+	req.Database.Path = old.Database.Path // only changed in config.json, never from the page
+	return req, err
+}
+
+// portFree reports whether the service can use port after its next start: nobody else does now.
+func portFree(r *http.Request, port int) bool {
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && a.Port == port {
+		return true // our own
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+// refuseConfig answers a PUT with one error.
+func (s *Server) refuseConfig(w http.ResponseWriter, r *http.Request, code int, err error) {
+	writeJSONStatus(w, code, map[string]interface{}{"errors": []string{s.msg(r, err)}})
 }
 
 func (s *Server) configResp(c config.Config) configResponse {
@@ -45,13 +88,50 @@ func (s *Server) configProblems(w http.ResponseWriter, r *http.Request) {
 	resp := struct {
 		Count    int      `json:"count"`
 		Problems []string `json:"problems"`
-	}{len(problems), []string{}}
+		Fields   []string `json:"fields"` // the field of each problem, see config.ValidationError
+	}{len(problems), []string{}, []string{}}
 	if !s.locked(r) {
-		for _, p := range problems {
-			resp.Problems = append(resp.Problems, s.msg(r, p))
+		ve := &config.ValidationError{Problems: problems}
+		resp.Problems, resp.Fields = ve.Messages(s.lang(r)), ve.Fields()
+	}
+	writeJSON(w, resp)
+}
+
+// convertState serves GET /api/figures/convert: what goes on after an update (Work), and whether the conversion
+// of the figures of 1.x failed, and why (only when the settings are not locked: the reason may name paths).
+func (s *Server) convertState(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	resp := struct {
+		Failed     bool   `json:"failed"`
+		Error      string `json:"error,omitempty"`
+		Converting bool   `json:"converting"`
+		Preparing  bool   `json:"preparing"`
+		// Jobs is the other work on the databases that goes on.
+		Jobs []store.Job `json:"jobs"`
+	}{Jobs: s.workJobs()}
+	if s.Work != nil {
+		resp.Converting, resp.Preparing = s.Work()
+	}
+	if s.ConvertError != nil {
+		if e := s.ConvertError(); e != "" {
+			resp.Failed = true
+			if !s.locked(r) {
+				resp.Error = s.tr(r, e)
+			}
 		}
 	}
 	writeJSON(w, resp)
+}
+
+// workJobs is Jobs, never nil.
+func (s *Server) workJobs() []store.Job {
+	if s.Jobs == nil {
+		return []store.Job{}
+	}
+	return s.Jobs()
 }
 
 // configAPI serves GET/PUT /api/config.
@@ -74,39 +154,90 @@ func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
 			return
 		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			s.refuseConfig(w, r, http.StatusBadRequest, i18n.E("err.web.bad_input_detail", "error", err.Error()))
+			return
+		}
 		old := s.Config.Get()
-		req := configRequest{Config: old} // fields missing in the request keep their value
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]interface{}{"errors": []string{s.msg(r, i18n.E("err.web.bad_input_detail", "error", err.Error()))}})
+		req, err := readConfigRequest(body, old)
+		var wrongType *json.UnmarshalTypeError
+		if errors.As(err, &wrongType) {
+			s.refuseConfig(w, r, http.StatusUnprocessableEntity, config.JSONError(err))
 			return
 		}
-		c := req.Config
-		c.Database.Path = old.Database.Path // only changed in config.json, never from the page
+		if err != nil {
+			s.refuseConfig(w, r, http.StatusBadRequest, i18n.E("err.web.bad_input_detail", "error", err.Error()))
+			return
+		}
 		if req.MailPassword != nil && (len(*req.MailPassword) > 200 || strings.ContainsAny(*req.MailPassword, "\r\n\x00")) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnprocessableEntity)
-			json.NewEncoder(w).Encode(map[string]interface{}{"errors": []string{s.msg(r, i18n.E("err.mail.password"))}})
+			s.refuseConfig(w, r, http.StatusUnprocessableEntity, i18n.E("err.mail.password"))
 			return
 		}
-		if err := s.Config.Update(c); err != nil {
-			var ve *config.ValidationError
-			if errors.As(err, &ve) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				json.NewEncoder(w).Encode(map[string]interface{}{"errors": ve.Messages(s.lang(r))})
+		// Overflights are deleted only after the page has asked, with the date (SPEC 8). Invalid settings
+		// are refused below, without a question.
+		before := ""
+		c := req.Config
+		valid := len(c.Validate()) == 0
+		if valid && c.Web.Port != old.Web.Port && !portFree(r, c.Web.Port) {
+			ve := &config.ValidationError{Problems: []error{i18n.E("err.cfg.web_port_taken", "port", c.Web.Port)}}
+			writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]interface{}{"errors": ve.Messages(s.lang(r)), "fields": ve.Fields()})
+			return
+		}
+		if valid && c.Database.MaxGB != old.Database.MaxGB {
+			if s.limitAnswered(c.Database.MaxGB, req.ConfirmDeleteBefore) {
+				before = req.ConfirmDeleteBefore
+			} else if before, err = s.limitCut(old, c); err != nil {
+				s.refuseConfig(w, r, http.StatusServiceUnavailable, err)
 				return
 			}
+			// The size changes with every write: a yes to a later date covers an earlier one.
+			_, bad := time.Parse("2006-01-02", req.ConfirmDeleteBefore)
+			if before != "" && (bad != nil || before > req.ConfirmDeleteBefore) {
+				s.limitMu.Lock()
+				s.limitAsked = limitQuestion{gb: c.Database.MaxGB, before: before, at: s.now()}
+				s.limitMu.Unlock()
+				writeJSONStatus(w, http.StatusConflict, map[string]interface{}{"delete_before": before})
+				return
+			}
+			if before != "" {
+				before = req.ConfirmDeleteBefore // what the page has shown
+			}
+		}
+		// The request is applied to what the settings are by now: the question can take seconds.
+		err = s.Config.Change(func(c *config.Config, pw *string) error {
+			old = *c // its lists are used again by now
+			now, err := readConfigRequest(body, old)
+			if err != nil {
+				return err
+			}
+			if now.AlarmRulesBefore != nil && !reflect.DeepEqual(*now.AlarmRulesBefore, s.Config.Get().Alarm.Rules) {
+				return errRulesChanged
+			}
+			if *c = now.Config; now.MailPassword != nil {
+				*pw = *now.MailPassword
+			} else if *pw != "" && c.Mail.User != "" && !c.Mail.SameAccount(s.Config.Get().Mail) {
+				// Who changes the server must know the password, or it would go to any server of a stranger.
+				return &config.ValidationError{Problems: []error{i18n.E("err.mail.password_again")}}
+			}
+			return nil
+		})
+		var ve *config.ValidationError
+		switch {
+		case errors.As(err, &ve):
+			writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]interface{}{"errors": ve.Messages(s.lang(r)), "fields": ve.Fields()})
+			return
+		case errors.Is(err, errRulesChanged):
+			s.refuseConfig(w, r, http.StatusConflict, err)
+			return
+		case err != nil:
 			s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
 			return
 		}
-		if req.MailPassword != nil {
-			if err := s.Config.SetMailPassword(*req.MailPassword); err != nil {
-				s.httpError(w, r, http.StatusInternalServerError, "err.web.password_save_failed", "error", err)
-				return
+		// The night deletes up to the date of the question. Another limit, or none, takes that back.
+		if s.BackupState != nil && req.Database.MaxGB != old.Database.MaxGB {
+			if err := s.BackupState.Update(func(st *backup.State) { st.LimitBefore, st.LimitAt = before, s.now().UnixMilli() }); err != nil {
+				log.Printf("backup state: %v", err)
 			}
 		}
 		n := s.Config.Get()
@@ -167,7 +298,7 @@ func (s *Server) mailTest(w http.ResponseWriter, r *http.Request) {
 		User: c.Mail.User, Password: s.Config.MailPassword(), From: from, Timeout: 30 * time.Second,
 	}, c.Mail.Recipients, mailer.Message{
 		Subject: i18n.T(c.Language, "mail.test.subject"),
-		Text:    i18n.T(c.Language, "mail.test.body", "time", now.Format(i18n.T(c.Language, "fmt.datetime"))) + "\n",
+		Text:    i18n.T(c.Language, "mail.test.body", "time", now.In(c.Location()).Format(i18n.T(c.Language, "fmt.datetime"))) + "\n",
 	})
 	if err != nil {
 		fail(http.StatusBadGateway, s.msg(r, err))

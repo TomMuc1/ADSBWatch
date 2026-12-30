@@ -7,69 +7,23 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"adsbwatch/internal/swap"
 )
 
-func TestReplace(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, FileName)
+// What is known is not written any more once the next start replaces the file.
+func TestDiscard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
 	l := New(func() string { return path }, func() string { return "" }, time.Hour)
 	if err := l.Load(); err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close(time.Now())
-	l.Offer("f00009", Info{Registration: "ZZ-OLD"})
+	l.Offer("f00001", Info{Registration: "ZZ-OLD"})
 	if err := l.Flush(time.Now()); err != nil {
 		t.Fatal(err)
-	}
-
-	// a broken file changes nothing
-	bad := filepath.Join(dir, "bad.restore.tmp")
-	os.WriteFile(bad, []byte(strings.Repeat("not a database ", 100)), 0o600)
-	if _, err := l.Replace(time.Now(), bad); err == nil {
-		t.Fatal("broken file accepted")
-	}
-	if l.Peek("f00009").Registration != "ZZ-OLD" || l.Stats().Total != 1 {
-		t.Errorf("after refused replace: %+v", l.Stats())
-	}
-	if _, err := os.Stat(bad); err != nil {
-		t.Errorf("source gone: %v", err)
-	}
-
-	// an older version is migrated
-	src := filepath.Join(dir, "v1.restore.tmp")
-	writeV1(t, src)
-	old, err := l.Replace(time.Now(), src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.Peek("f00009").Registration != "" || l.Peek("f00001").Registration != "XX-AAA" || l.Stats().Total != 3 {
-		t.Errorf("after replace: %+v", l.Stats())
-	}
-	if got := dump(t, path, `PRAGMA user_version`); got[0] != "2" {
-		t.Errorf("version %v", got)
-	}
-
-	// and can be taken back
-	newer, err := l.Replace(time.Now(), old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	swap.Remove(newer)
-	if l.Peek("f00009").Registration != "ZZ-OLD" || l.Stats().Total != 1 {
-		t.Errorf("taken back: %+v", l.Stats())
-	}
-
-	// clear
-	if _, err := l.Replace(time.Now(), ""); err != nil {
-		t.Fatal(err)
-	}
-	if l.Stats().Total != 0 || len(dump(t, path, oldColumns)) != 0 {
-		t.Errorf("not empty: %+v", l.Stats())
 	}
 	l.Offer("f00002", Info{Registration: "ZZ-NEW"})
-	if err := l.Flush(time.Now()); err != nil {
+	l.Discard()
+	l.Offer("f00003", Info{Registration: "ZZ-NEW"})
+	if err := l.Close(time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(dump(t, path, oldColumns)); n != 1 {
@@ -113,5 +67,37 @@ func TestInspect(t *testing.T) {
 	}
 	if got := dump(t, good, `PRAGMA user_version`); got[0] != "1" {
 		t.Errorf("inspect changed the file: %v", got)
+	}
+}
+
+// A damaged file is reported, tried again before the next regular write, and nothing is lost when it works again.
+func TestUnusableFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte(strings.Repeat("no database ", 1000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New(func() string { return path }, nil, time.Hour)
+	now := time.Now()
+	if err := l.Load(); err == nil || l.Unusable() == nil || l.Stats().FileError == "" {
+		t.Fatalf("%v, %+v", err, l.Stats())
+	}
+	l.Offer("f00001", Info{TypeCode: "A320"})
+	if err := l.Tick(now); err == nil {
+		t.Error("written into a damaged file")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if l.Tick(now.Add(reopenAfter / 2)); l.Unusable() == nil {
+		t.Error("tried again at once")
+	}
+	if err := l.Tick(now.Add(reopenAfter)); err != nil || l.Unusable() != nil || l.Stats().FileError != "" {
+		t.Errorf("%v, %v", err, l.Unusable())
+	}
+	if err := l.Close(now); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(dump(t, path, oldColumns)); n != 1 {
+		t.Errorf("%d rows", n)
 	}
 }

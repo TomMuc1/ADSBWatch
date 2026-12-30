@@ -6,7 +6,7 @@ import (
 )
 
 // DefaultDir is ~/.config/adsbwatch (only used when started by hand; the
-// systemd unit passes --config-dir).
+// systemd unit passes --config_dir).
 func DefaultDir() (string, error) {
 	d, err := os.UserConfigDir()
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"io"
 	"math/big"
 	"mime"
@@ -49,6 +50,7 @@ type fakeServer struct {
 	starttls bool
 	implicit bool
 	cert     tls.Certificate
+	reject   string // recipients containing this are rejected
 	gotFrom  string
 	gotRcpt  []string
 	gotData  string
@@ -121,6 +123,8 @@ func (f *fakeServer) serve(c net.Conn) {
 		case strings.HasPrefix(up, "MAIL FROM:"):
 			f.gotFrom = line[len("MAIL FROM:"):]
 			w("250 ok")
+		case strings.HasPrefix(up, "RCPT TO:") && f.reject != "" && strings.Contains(line, f.reject):
+			w("550 no such user")
 		case strings.HasPrefix(up, "RCPT TO:"):
 			f.gotRcpt = append(f.gotRcpt, line[len("RCPT TO:"):])
 			w("250 ok")
@@ -392,5 +396,31 @@ func TestRandomBoundaries(t *testing.T) {
 	}
 	if get(a) == "" || get(a) == get(b) {
 		t.Errorf("boundaries %q %q", get(a), get(b))
+	}
+}
+
+// A rejected recipient does not keep the mail from the others.
+func TestRejectedRecipient(t *testing.T) {
+	send := func(reject string) (*fakeServer, error) {
+		f := &fakeServer{authUser: "u", authPass: "pw", reject: reject}
+		startFake(t, f)
+		err := Send(baseSettings(f, "none", nil), append([]string{"c@example.net"}, rcpts...), Message{Subject: subj, Text: body})
+		<-f.done
+		return f, err
+	}
+	f, err := send("example.net")
+	var part *Rejected
+	if !errors.As(err, &part) || strings.Join(part.Addresses, ",") != "c@example.net" || !strings.Contains(err.Error(), "c@example.net") ||
+		!strings.Contains(err.Error(), "550") || len(f.gotRcpt) != 2 || f.gotData == "" {
+		t.Errorf("one rejected: %v, sent to %v", err, f.gotRcpt)
+	}
+	f, err = send("example.org")
+	if !errors.As(err, &part) || strings.Join(part.Addresses, ",") != "a@example.org,b@example.org" || f.gotData == "" {
+		t.Errorf("two rejected: %v", err)
+	}
+	f, err = send("example")
+	part = nil
+	if err == nil || errors.As(err, &part) || !strings.Contains(err.Error(), "c@example.net") || f.gotData != "" {
+		t.Errorf("all rejected: %v", err)
 	}
 }

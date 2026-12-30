@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/adsb"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/poller"
 	"adsbwatch/internal/record"
 	"adsbwatch/internal/tracker"
@@ -79,7 +80,7 @@ func statusLine(st poller.Status, all []tracker.Track, now time.Time) string {
 	case !st.Online && st.Polls == 0:
 		state = "starting …"
 	case !st.Online:
-		state = "OFFLINE (" + st.LastError + ")"
+		state = "OFFLINE (" + i18n.Unpack(i18n.Default, st.LastError) + ")"
 	}
 	avg := 0
 	if len(all) > 0 {

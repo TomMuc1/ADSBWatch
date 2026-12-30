@@ -15,9 +15,9 @@ import (
 
 type reflistJobDTO struct {
 	Running bool   `json:"running"`
-	Phase   string `json:"phase,omitempty"` // download, import, apply
+	Phase   string `json:"phase,omitempty"` // download, import, apply, held
 	Done    int64  `json:"done_bytes"`
-	Total   int64  `json:"total_bytes"` // 0 = unknown
+	Total   int64  `json:"total_bytes"`    // 0 = unknown
 	Part    int    `json:"part,omitempty"` // address being loaded of parts
 	Parts   int    `json:"parts,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -88,7 +88,11 @@ func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 			urls = append(urls, u)
 		}
 	}
-	if len(urls) == 0 || len(urls) > reflist.MaxAddresses {
+	if len(urls) == 0 {
+		s.reflistReply(w, r, i18n.E("err.reflist.no_address"))
+		return
+	}
+	if len(urls) > reflist.MaxAddresses {
 		s.reflistReply(w, r, i18n.E("err.cfg.reflist_urls", "max", reflist.MaxAddresses))
 		return
 	}
@@ -102,9 +106,7 @@ func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 		s.reflistReply(w, r, reflist.ErrBusy)
 		return
 	}
-	c := s.Config.Get()
-	c.Reflist = config.Reflist{URLs: urls}
-	if err := s.Config.Update(c); err != nil {
+	if err := s.Config.Change(func(c *config.Config, _ *string) error { c.Reflist.URLs = urls; return nil }); err != nil {
 		s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
 		return
 	}

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"time"
 
 	"os"
@@ -28,38 +30,64 @@ func (w *Writer) ImportantEvents(n int) ([]Event, error) { return w.newest(n, tr
 
 func important(level string) bool { return level == "warn" || level == "error" }
 
-func (w *Writer) newest(n int, onlyImportant bool) ([]Event, error) {
+// readEvents calls read with one view of metrics.db (not at all if it is not open) and returns the events that are
+// not in that view yet. w.mu is not held while the file is read: a slow card must not hold up the alarms.
+func (w *Writer) readEvents(read func(tx *sql.Tx) error) (waiting []sysEvent, err error) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	var out []Event
-	for _, e := range w.sys {
-		if !onlyImportant || important(e.level) {
-			out = append(out, Event{e.ts.UnixMilli(), e.level, e.msg})
+	pending, db := append([]sysEvent(nil), w.pendingSys()...), w.mdb
+	w.mu.Unlock()
+	if db == nil {
+		return pending, nil
+	}
+	tx, err := db.SQL.Begin()
+	if err != nil {
+		return pending, err
+	}
+	defer tx.Rollback()
+	if err := read(tx); err != nil {
+		return pending, err
+	}
+	for _, e := range pending { // written since they were copied?
+		var one int
+		err := tx.QueryRow(`SELECT 1 FROM events WHERE ts = ? AND level = ? AND message = ? LIMIT 1`, e.ts.UnixMilli(), e.level, e.msg).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			waiting = append(waiting, e)
+		} else if err != nil {
+			return pending, err
 		}
 	}
-	var err error
-	if w.mdb != nil {
+	return waiting, nil
+}
+
+func (w *Writer) newest(n int, onlyImportant bool) ([]Event, error) {
+	var out []Event
+	waiting, err := w.readEvents(func(tx *sql.Tx) error {
 		where := ""
 		if onlyImportant {
 			where = ` WHERE level IN ('warn','error')`
 		}
-		var rows []Event
-		rs, qerr := w.mdb.SQL.Query(`SELECT ts, COALESCE(level,''), COALESCE(message,'') FROM events`+where+` ORDER BY ts DESC, id DESC LIMIT ?`, n)
-		if qerr != nil {
-			err = qerr
-		} else {
-			defer rs.Close()
-			for rs.Next() {
-				var e Event
-				if serr := rs.Scan(&e.TS, &e.Level, &e.Message); serr != nil {
-					err = serr
-					break
-				}
-				rows = append(rows, e)
-			}
+		rs, err := tx.Query(`SELECT ts, COALESCE(level,''), COALESCE(message,'') FROM events`+where+` ORDER BY ts DESC, id DESC LIMIT ?`, n)
+		if err != nil {
+			return err
 		}
-		out = append(out, rows...)
+		defer rs.Close()
+		for rs.Next() {
+			var e Event
+			if err := rs.Scan(&e.TS, &e.Level, &e.Message); err != nil {
+				return err
+			}
+			out = append(out, e)
+		}
+		return rs.Err()
+	})
+	stored := out
+	out = nil
+	for _, e := range waiting {
+		if !onlyImportant || important(e.level) {
+			out = append(out, Event{e.ts.UnixMilli(), e.level, e.msg})
+		}
 	}
+	out = append(out, stored...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
 	if len(out) > n {
 		out = out[:n]
@@ -84,8 +112,6 @@ type EventCounts struct {
 
 // EventCounts counts warnings and errors at or after since, waiting ones included.
 func (w *Writer) EventCounts(since time.Time) (EventCounts, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	var c EventCounts
 	add := func(level string, n int, last int64) {
 		x := &c.Warn
@@ -97,29 +123,29 @@ func (w *Writer) EventCounts(since time.Time) (EventCounts, error) {
 			x.LastTS = last
 		}
 	}
-	for _, e := range w.sys {
+	waiting, err := w.readEvents(func(tx *sql.Tx) error {
+		rs, err := tx.Query(`SELECT level, COUNT(*), MAX(ts) FROM events WHERE ts >= ? AND level IN ('warn','error') GROUP BY level`, since.UnixMilli())
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var level string
+			var n int
+			var last int64
+			if err := rs.Scan(&level, &n, &last); err != nil {
+				return err
+			}
+			add(level, n, last)
+		}
+		return rs.Err()
+	})
+	for _, e := range waiting {
 		if important(e.level) && !e.ts.Before(since) {
 			add(e.level, 1, e.ts.UnixMilli())
 		}
 	}
-	if w.mdb == nil {
-		return c, nil
-	}
-	rs, err := w.mdb.SQL.Query(`SELECT level, COUNT(*), MAX(ts) FROM events WHERE ts >= ? AND level IN ('warn','error') GROUP BY level`, since.UnixMilli())
-	if err != nil {
-		return c, err
-	}
-	defer rs.Close()
-	for rs.Next() {
-		var level string
-		var n int
-		var last int64
-		if err := rs.Scan(&level, &n, &last); err != nil {
-			return c, err
-		}
-		add(level, n, last)
-	}
-	return c, rs.Err()
+	return c, err
 }
 
 // KeyEvents returns the system events whose packed message has one of keys: those with a
@@ -182,7 +208,7 @@ func (w *Writer) KeyEvents(keys []string, from, to time.Time) (in []Event, befor
 		before = &old[0]
 	}
 	w.mu.Lock()
-	for _, e := range w.sys {
+	for _, e := range w.pendingSys() {
 		if !match(e.msg) {
 			continue
 		}
@@ -205,7 +231,32 @@ type DiskInfo struct {
 	DBBytes    int64  `json:"db_bytes"`    // database + WAL + shared-memory file
 	FreeBytes  uint64 `json:"free_bytes"`  // available to this user on the partition
 	TotalBytes uint64 `json:"total_bytes"` // size of the partition
-	Error      string `json:"error,omitempty"`
+	NeedBytes  uint64 `json:"need_bytes"`  // SpaceNeeded for this database and its metrics.db
+	// ReplaceBytes is SpaceReplace for them.
+	ReplaceBytes uint64 `json:"replace_bytes"`
+	Error        string `json:"error,omitempty"`
+}
+
+// SpaceNeeded is the free space below which there is a warning (SPEC 8), SpaceReplace the one below which new
+// overflights replace the oldest: a backup and a restore need about twice the databases and 1 GB.
+func SpaceNeeded(dbBytes uint64) uint64  { return 2*dbBytes + 5<<30 }
+func SpaceReplace(dbBytes uint64) uint64 { return 2*dbBytes + 3<<30 }
+
+// spaceBack is how much more must be free for the state below one of the two to end.
+const spaceBack = 1 << 29
+
+// Low reports whether there is less free space than needed; was is the state so far, so that the
+// warning does not come and go around the threshold.
+func (d DiskInfo) Low(was bool) bool { return d.below(d.NeedBytes, was) }
+
+// Replacing reports whether new overflights have to replace the oldest, like Low.
+func (d DiskInfo) Replacing(was bool) bool { return d.below(d.ReplaceBytes, was) }
+
+func (d DiskInfo) below(need uint64, was bool) bool {
+	if was {
+		need += spaceBack
+	}
+	return d.Error == "" && d.FreeBytes < need
 }
 
 // FileSize is the size of the database at path including its WAL and shared-memory file;
@@ -242,6 +293,9 @@ func Disk(path string) DiskInfo {
 	}
 	d.FreeBytes = uint64(fs.Bavail) * uint64(fs.Bsize)
 	d.TotalBytes = uint64(fs.Blocks) * uint64(fs.Bsize)
+	metrics, _ := FileSize(MetricsPath(path))
+	size := uint64(d.DBBytes + metrics)
+	d.NeedBytes, d.ReplaceBytes = SpaceNeeded(size), SpaceReplace(size)
 	return d
 }
 
@@ -253,9 +307,10 @@ func (w *Writer) SystemEvent(now time.Time, level, msg string) {
 	w.sysEvent(now, level, msg)
 }
 
-// currentMetrics writes what is pending and returns the open metrics.db; it never opens one.
+// currentMetrics returns the open metrics.db; it never opens one. Its readers add the events that
+// still wait to be written.
 func (w *Writer) currentMetrics() (*DB, error) {
-	w.flushIfPending()
+	w.flushSoon()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.mdb == nil {

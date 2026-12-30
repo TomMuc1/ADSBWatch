@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon_32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon_192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title data-i18n="title.detail">ADSBWatch – Overflight</title>
 <link rel="stylesheet" href="vendor/leaflet.css">
@@ -22,10 +22,11 @@
   body { display:flex; flex-direction:column; }
   .em { color:var(--bad); font-weight:600; }
   main { flex:1; min-height:0; display:flex; }
-  #map { flex:1; min-width:0; }
+  #map { flex:1; min-width:0; } #map.none { padding:12px 14px; color:var(--mut); }
   .side { width:44%; min-width:380px; overflow:auto; border-left:1px solid var(--line); padding:12px 14px; background:var(--bg); }
-  @media (max-width:900px) { body { height:auto; } main { flex-direction:column; } #map { flex:none; height:50vh; } .side { width:auto; min-width:0; border-left:0; border-top:1px solid var(--line); } }
-  h2 { font-size:13px; margin:14px -14px 8px; padding:6px 14px; background:var(--hd); border-top:1px solid var(--line); border-bottom:1px solid var(--line); } h2:first-child { margin-top:-12px; }
+  .legend .title { font-weight:600; cursor:pointer; user-select:none; }
+  @media (max-width:900px) { body { height:auto; } main { flex-direction:column; } #map { flex:none; height:50vh; } #map.none { height:auto; } .side { width:auto; min-width:0; border-left:0; border-top:1px solid var(--line); } }
+  h2 { font-size:13px; margin:14px -14px 8px; padding:6px 14px; background:var(--hd); border-top:1px solid var(--line); border-bottom:1px solid var(--line); } .side > h2:first-child { margin-top:-12px; }
   table.kv { border-collapse:collapse; width:100%; } table.kv td { padding:2px 6px 2px 0; vertical-align:top; } table.kv td:first-child { color:var(--mut); width:42%; }
   table.al { border-collapse:collapse; width:100%; } table.al th, table.al td { text-align:left; padding:3px 8px 3px 0; border-bottom:1px solid var(--line); }
   .ctl { display:flex; gap:10px; align-items:center; margin:6px 0; }
@@ -45,6 +46,7 @@
   <div class="side">
     <h2 id="title" data-i18n="detail.overflight">Overflight</h2>
     <table class="kv" id="kv"></table>
+    <div class="trk">
     <h2 data-i18n="detail.profile">Altitude profile</h2>
     <svg id="prof" viewBox="0 0 600 200" role="img" aria-label="Altitude profile" data-i18n-aria="detail.profile"></svg>
     <h2 data-i18n="detail.playback">Playback</h2>
@@ -52,11 +54,14 @@
       <select id="speed"><option value="1">1×</option><option value="5" selected>5×</option><option value="10">10×</option><option value="30">30×</option></select>
       <input id="slider" type="range" min="0" max="1" value="0" step="1" aria-label="Time slider" data-i18n-aria="detail.slider"></div>
     <div id="now"></div>
+    </div>
     <h2 data-i18n="detail.alarms">Alerts</h2>
     <p id="noal" style="color:var(--mut);margin:0" data-i18n="detail.no_alarm">No alert was triggered for this overflight.</p>
     <table class="al" id="al" hidden><thead><tr><th data-i18n="alarms.col.time">Time</th><th data-i18n="alarms.col.rule">Rule</th><th data-i18n="alarms.col.recipients">Recipients</th><th data-i18n="alarms.col.status">Status</th><th data-i18n="alarms.col.attempt">Attempt</th><th data-i18n="alarms.col.error">Error</th></tr></thead><tbody></tbody></table>
+    <div class="trk">
     <h2 data-i18n="detail.export">Export</h2>
     <div class="dl"><a id="gpx" href="#" data-i18n="detail.gpx">Track as GPX</a><a id="csv" href="#" data-i18n="detail.csv">Track as CSV</a></div>
+    </div>
   </div>
 </main>
 <script src="vendor/leaflet.js"></script>
@@ -115,7 +120,12 @@ function show(id, detail, track) {
   document.getElementById("csv").href = "/api/passes/" + id + "/track?format=csv";
   kv();
   alarms(detail.alarms);
-  if (!pts.length) { document.getElementById("map").textContent = t("detail.no_positions"); return; }
+  if (!pts.length) { // never had positions, or the track is gone (deleted by 1.x) or damaged
+    var m = document.getElementById("map"); m.className = "none";
+    m.textContent = t(P.position_count ? "detail.track_deleted" : "detail.no_positions");
+    document.querySelectorAll(".trk").forEach(function(e) { e.hidden = true; });
+    return;
+  }
   t0 = pts[0].ts; t1 = Math.max(pts[pts.length - 1].ts, t0 + 1); cur = t0;
   var s = document.getElementById("slider"); s.max = String(t1 - t0); s.value = "0";
   initMap(); profile(); render();
@@ -126,12 +136,12 @@ function kv() {
   var table = document.getElementById("kv"); table.textContent = "";
   var ms = function(v) { return v ? I18N.dateTime(v) : "–"; };
   var rows = [
-    [t("detail.callsign"), ExtLink.call(ids())], [t("detail.hex"), ExtLink.hex(ids())], [t("detail.registration"), ExtLink.reg(ids())], [t("detail.type"), dash(P.type_desc || P.type_code)],
+    [t("detail.callsign"), ExtLink.call(ids())], [t("detail.hex"), ExtLink.hex(ids())], [t("detail.registration"), ExtLink.reg(ids())], [t("detail.type"), Cells.type(P.type_code, P.type_desc)],
     [t("detail.operator"), dash(P.operator)], [t("detail.category"), dash(P.category)], [t("detail.source"), dash(P.sources)],
     [t("detail.first_seen"), ms(P.first_ts)], [t("detail.last_seen"), ms(P.last_ts)],
     [t("detail.in_zone"), P.zone_enter_ts ? I18N.time(P.zone_enter_ts) + " – " + (P.zone_leave_ts ? I18N.time(P.zone_leave_ts) : t("detail.still_open")) : "–"],
     [t("detail.min_dist"), dash(P.min_dist_m, function(v) { return U.dist(v / 1000); })],
-    [t("detail.altitude"), P.min_height_m == null || P.max_height_m == null ? "–" : t("detail.range", {from:U.alt(P.min_height_m), to:U.alt(P.max_height_m)})],
+    [t(P.zone_enter_ts ? "detail.altitude_zone" : "detail.altitude"), P.min_height_m == null || P.max_height_m == null ? "–" : t("detail.range", {from:U.alt(P.min_height_m), to:U.alt(P.max_height_m)})],
     [t("detail.squawk"), P.squawks.length ? P.squawks.join(", ") : "–", P.emergency ? "em" : ""],
     [t("detail.emergency"), t(P.emergency ? "common.yes" : "common.no"), P.emergency ? "em" : ""], [t("detail.positions"), I18N.num(P.position_count)]
   ];
@@ -153,6 +163,21 @@ function alarms(list) {
   });
 }
 
+// colourRuns joins neighbouring samples to lines of one colour, so that a long flight does not become thousands of
+// lines: draw(points, colour), where the colour of a stretch is the one of its end. at(p) is null for a gap.
+function colourRuns(at, draw) {
+  var run = [], colour = null;
+  function flush() { if (run.length > 1) draw(run, colour); }
+  pts.forEach(function(p) {
+    var here = at(p), c = colorOf(heightOf(p));
+    if (here == null) { flush(); run = []; return; }
+    if (run.length > 1 && c !== colour) { flush(); run = [run[run.length - 1]]; }
+    colour = c;
+    run.push(here);
+  });
+  flush();
+}
+
 /* ---------- map ---------- */
 function initMap() {
   map = L.map("map", { preferCanvas:true, scrollWheelZoom:false, zoomSnap:0, zoomDelta:0.25 }).setView([pts[0].lat, pts[0].lon], 12);
@@ -161,11 +186,9 @@ function initMap() {
     attribution:"© " + t("map.osm_contributors", {osm:'<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}) }).addTo(map);
   ADSBTheme.addMapToggle(map);
   setTimeout(function() { map.invalidateSize(); }, 0); window.addEventListener("resize", function() { map.invalidateSize(); });
-  var all = [];
-  for (var i = 0; i < pts.length; i++) {
-    all.push([pts[i].lat, pts[i].lon]);
-    if (i) L.polyline([[pts[i - 1].lat, pts[i - 1].lon], [pts[i].lat, pts[i].lon]], { color:colorOf(heightOf(pts[i])), weight:4, opacity:.95 }).addTo(map);
-  }
+  function place(p) { return [p.lat, p.lon]; }
+  var all = pts.map(place);
+  colourRuns(place, function(line, colour) { L.polyline(line, { color:colour, weight:4, opacity:.95 }).addTo(map); });
   var ends = [
     L.circleMarker(all[0], { radius:5, color:"#111", weight:2, fillColor:"#fff", fillOpacity:1 }),
     L.circleMarker(all[all.length - 1], { radius:5, color:"#111", weight:2, fillColor:"#111", fillOpacity:1 }) ];
@@ -173,21 +196,35 @@ function initMap() {
     ends[0].bindTooltip(t("detail.track_start")); ends[1].bindTooltip(t("detail.track_end"));
   }
   marker = L.circleMarker(all[0], { radius:8, color:"#000", weight:3, fillColor:"#fff", fillOpacity:1 }).addTo(map);
-  var bounds = L.latLngBounds(all);
+  // Small map (phone): the legend starts closed, and the fit keeps clear of the buttons at the
+  // top left (on the longer side of the map) and of the closed legend.
+  var size = map.getSize(), small = Math.min(size.x, size.y) < 450;
+  var topLeft = !small ? L.point(30, 30) : size.y >= size.x ? L.point(30, 115) : L.point(120, 30);
+  var bottomRight = small ? L.point(30, 50) : L.point(30, 30);
+  // Not animated: Leaflet drops a second fit while the animation of the first one runs.
+  function fit(b, maxZoom) { map.fitBounds(b, { paddingTopLeft:topLeft, paddingBottomRight:bottomRight, maxZoom:maxZoom, animate:false }); }
+  var track = L.latLngBounds(all);
   fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
     if (c.house && c.house.lat != null && c.house.lon != null) {
       var ll = [c.house.lat, c.house.lon];
       house = L.latLng(ll); render();
       L.marker(ll, { interactive:false, keyboard:false, icon:locationIcon() }).addTo(map);
       if (c.zone.radius_km > 0) L.circle(ll, { radius:c.zone.radius_km * 1000, color:"#1e88e5", weight:2, fillOpacity:.06, interactive:false }).addTo(map);
-      map.fitBounds(bounds.extend(ll), { padding:[30, 30] });
+      // The location comes into view only if the track still fills a quarter of the map.
+      var both = L.latLngBounds(all).extend(ll), z = map.getBoundsZoom(both, false, topLeft.add(bottomRight));
+      var span = map.project(track.getSouthEast(), z).subtract(map.project(track.getNorthWest(), z));
+      if (Math.max(span.x / size.x, span.y / size.y) >= .25) fit(both);
     }
   }).catch(function() {});
-  map.fitBounds(bounds, { padding:[30, 30], maxZoom:14 });
+  fit(track, 14);
   var lg = L.control({ position:"bottomright" });
   lg.onAdd = function() {
-    var d = L.DomUtil.create("div", "legend"); d.appendChild(el("div", t("map.legend"), "")).style.fontWeight = "600";
-    BANDS.forEach(function(b) { var r = document.createElement("div"); var i = document.createElement("i"); i.style.background = b.c; r.appendChild(i); r.appendChild(document.createTextNode(b.label)); d.appendChild(r); });
+    var d = L.DomUtil.create("div", "legend"), title = el("div", "", "title"), body = document.createElement("div"), open = !small;
+    function show() { title.textContent = t("map.legend") + " " + (open ? "▾" : "▸"); body.style.display = open ? "" : "none"; }
+    title.onclick = function() { open = !open; show(); };
+    BANDS.forEach(function(b) { var r = document.createElement("div"); var i = document.createElement("i"); i.style.background = b.c; r.appendChild(i); r.appendChild(document.createTextNode(b.label)); body.appendChild(r); });
+    d.appendChild(title); d.appendChild(body); show();
+    L.DomEvent.disableClickPropagation(d);
     return d;
   };
   lg.addTo(map);
@@ -215,11 +252,9 @@ function profile() {
     var at = t0 + f * (t1 - t0), tx = svgEl("text", { x:px(at), y:PH - 6, "text-anchor":f === 0 ? "start" : f === 1 ? "end" : "middle" });
     tx.textContent = I18N.time(at); s.appendChild(tx);
   });
-  for (var i = 1; i < pts.length; i++) {
-    var a = heightOf(pts[i - 1]), b = heightOf(pts[i]);
-    if (a == null || b == null) continue;
-    s.appendChild(svgEl("line", { x1:px(pts[i - 1].ts), y1:py(a), x2:px(pts[i].ts), y2:py(b), stroke:colorOf(b), "stroke-width":3, "stroke-linecap":"round" }));
-  }
+  colourRuns(function(p) { var h = heightOf(p); return h == null ? null : px(p.ts) + "," + py(h); }, function(line, colour) {
+    s.appendChild(svgEl("polyline", { points:line.join(" "), fill:"none", stroke:colour, "stroke-width":3, "stroke-linecap":"round", "stroke-linejoin":"round" }));
+  });
   svgCur = svgEl("line", { x1:0, x2:0, y1:PT, y2:PH - PB, class:"cur" }); s.appendChild(svgCur);
   s.onclick = function(e) {
     var r = s.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * PW;

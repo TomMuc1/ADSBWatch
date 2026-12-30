@@ -11,6 +11,8 @@ func TestClassify(t *testing.T) {
 		{"empty", Input{}, "", ""},
 		{"airliner", Input{Hex: "3C6444", Callsign: "DLH4AB", Category: "A3", Operator: "Lufthansa"}, "", ""},
 		{"flag mil", Input{Flags: "10"}, Mil, "piaware_mil"},
+		{"flag mil from the list", Input{Flags: "2"}, Mil, "list_mil"},
+		{"interesting from the list", Input{Flags: "02"}, GovMaybe, "list_interesting"},
 		{"german mil registration", Input{Registration: "54+01"}, Mil, "registration"},
 		{"mil callsign", Input{Callsign: "gaf123 "}, Mil, "callsign:GAF"},
 		{"mil operator", Input{Operator: "German Air Force"}, Mil, "operator"},

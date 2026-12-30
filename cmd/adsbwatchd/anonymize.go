@@ -31,7 +31,7 @@ func cmdAnonymize(args []string) error {
 	out := fs.String("out", "", "anonymized recording to write (must not exist yet)")
 	minutes := fs.Float64("minutes", 10, "keep only the first minutes (0 = everything)")
 	center := fs.String("center", "50.0,8.0", "new center of all positions, lat,lon")
-	radius := fs.Float64("radius-km", 0, "drop aircraft farther than this from the center (0 = keep all)")
+	radius := fs.Float64("radius_km", 0, "drop aircraft farther than this from the center (0 = keep all)")
 	fs.Parse(args)
 	if *in == "" || *out == "" {
 		return errors.New("--in and --out are required")

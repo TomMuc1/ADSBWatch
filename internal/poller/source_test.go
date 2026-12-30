@@ -74,3 +74,29 @@ func TestFallbackFindsTar1090(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 }
+
+// While our receiver restarts, the web server has no file of it. Another address must not
+// take over then: it could be another program.
+func TestExactAddressIsKept(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tar1090/data/aircraft.json" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"now":1,"messages":1,"aircraft":[]}`))
+	}))
+	defer srv.Close()
+	u := srv.URL + "/data/aircraft.json"
+	exact := true
+	p := NewHTTP(u, nil)
+	p.Exact = func() bool { return exact }
+	p.iteration(context.Background())
+	if st := p.Status(); st.Online || st.URL != u {
+		t.Errorf("exact: %+v", st)
+	}
+	exact = false
+	p.iteration(context.Background())
+	if st := p.Status(); !st.Online || st.URL == u {
+		t.Errorf("not exact: %+v", st)
+	}
+}

@@ -82,7 +82,7 @@ func TestStatsBigDB(t *testing.T) {
 	for _, rng := range []string{Range24h, Range7d, Range30d, Range90d, Range1y, RangeMax} {
 		for run := 1; run <= 2; run++ {
 			began := time.Now()
-			s, err := d.Stats(end, statLoc, rng, units.Metric)
+			s, err := d.Stats(bg, end, statLoc, rng, units.Metric)
 			if err != nil {
 				t.Fatal(err)
 			}

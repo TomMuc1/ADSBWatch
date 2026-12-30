@@ -61,6 +61,12 @@ func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags strin
 	if !force && have == want {
 		return 0, 0, nil
 	}
+	all, _, err := d.AllPasses()
+	if err != nil {
+		return 0, 0, err
+	}
+	r := d.missionsRun.start(0, int64(all))
+	defer d.missionsRun.end(r)
 	total, changed := 0, 0
 	var after int64
 	for {
@@ -74,11 +80,12 @@ func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags strin
 			return total, changed, err
 		}
 		total += n
+		r.done.Add(int64(n))
 		if n < recalcBlock {
 			break
 		}
 	}
-	err := guard(func() error {
+	err = guard(func() error {
 		_, err := d.SQL.Exec(`INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			metaEinsatzVersion, want)
 		return err

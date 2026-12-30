@@ -2,9 +2,13 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
@@ -235,4 +239,121 @@ func TestConfigPutDisplay(t *testing.T) {
 	if got := s.Config.Get().Display; got != want {
 		t.Errorf("changed by invalid link: %+v", got)
 	}
+}
+
+// Two windows: what the other one has saved stays, and changed alert rules are not overwritten.
+func TestConfigPutFromTwoWindows(t *testing.T) {
+	s := cfgServer(t)
+	rule := func(name string) string {
+		return `{"name":"` + name + `","enabled":true,"radius_km":3,"height_from_m":0,"height_to_m":2000,"category":"","match":[],"emergency_only":false,"einsatz":"","lockout_min":30}`
+	}
+	if w := put(s, `{"alarm":{"rules":[`+rule("a")+`]},"alarm_rules_before":[]}`, "application/json"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := put(s, `{"zone":{"radius_km":9}}`, "application/json"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	w := put(s, `{"language":"de","alarm":{"rules":[`+rule("b")+`]},"alarm_rules_before":[]}`, "application/json")
+	if c := s.Config.Get(); w.Code != 409 || !strings.Contains(w.Body.String(), "alert rules") || c.Alarm.Rules[0].Name != "a" || c.Language != "en" {
+		t.Errorf("%d %s %+v", w.Code, w.Body, c.Alarm)
+	}
+	w = put(s, `{"alarm":{"rules":[`+rule("b")+`]},"alarm_rules_before":[`+rule("a")+`]}`, "application/json")
+	if c := s.Config.Get(); w.Code != 200 || len(c.Alarm.Rules) != 1 || c.Alarm.Rules[0].Name != "b" || c.Zone.RadiusKm != 9 {
+		t.Errorf("%d %s %+v", w.Code, w.Body, c)
+	}
+}
+
+func TestConfigPutWrongType(t *testing.T) {
+	w := put(cfgServer(t), `{"receiver":{"offline_minutes":99999999999999999999}}`, "application/json")
+	if b := w.Body.String(); w.Code != 422 || strings.Contains(b, "json:") || !strings.Contains(b, "receiver.offline_minutes") {
+		t.Errorf("%d %s", w.Code, b)
+	}
+}
+
+// What another window saves while the size limit is being worked out is not lost, and the yes to the shown date
+// counts for ten minutes, although the date moves.
+func TestLimitMeanwhile(t *testing.T) {
+	s := limitServer(t)
+	now := s.now()
+	s.Now = func() time.Time { return now }
+	db := s.DB
+	s.DB = func() (*store.DB, error) {
+		if err := s.Config.Change(func(c *config.Config, _ *string) error { c.Zone.RadiusKm = 42; return nil }); err != nil {
+			t.Error(err)
+		}
+		return db()
+	}
+	if w := put(s, `{"database":{"max_gb":2}}`, "application/json"); w.Code != 409 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	s.limitAsked.before = "2020-01-01" // the date shown was an earlier one
+	yes := `{"language":"fr","database":{"max_gb":2},"confirm_delete_before":"2020-01-01"}`
+	now = now.Add(10 * time.Minute)
+	if w := put(s, yes, "application/json"); w.Code != 409 {
+		t.Errorf("after 10 minutes: %d %s", w.Code, w.Body)
+	}
+	s.limitAsked.before = "2020-01-01"
+	now = now.Add(9 * time.Minute)
+	if w := put(s, yes, "application/json"); w.Code != 200 {
+		t.Errorf("after 9 minutes: %d %s", w.Code, w.Body)
+	}
+	if c := s.Config.Get(); c.Zone.RadiusKm != 42 || c.Database.MaxGB != 2 || c.Language != "fr" {
+		t.Errorf("%+v", c)
+	}
+}
+
+// A port that another program uses would leave the service without pages after its next start.
+func TestConfigPutPortTaken(t *testing.T) {
+	s := cfgServer(t)
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	body := fmt.Sprintf(`{"web":{"port":%d}}`, port)
+	if w := put(s, body, "application/json"); w.Code != 422 || !strings.Contains(w.Body.String(), fmt.Sprint(port)) || !strings.Contains(w.Body.String(), `"fields":["web.port"]`) {
+		t.Errorf("taken: %d %s", w.Code, w.Body)
+	}
+	// The one the service answers on is taken by itself.
+	srv := &http.Server{Handler: s.Handler()}
+	go srv.Serve(ln)
+	defer srv.Close()
+	r, _ := http.NewRequest("PUT", fmt.Sprintf("http://localhost:%d/api/config", port), strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if resp, err := http.DefaultClient.Do(r); err != nil || resp.StatusCode != 200 {
+		t.Errorf("own port: %v %v", resp, err)
+	}
+	// It is not asked again while it stays the same.
+	if w := put(s, `{"web":{"port":`+fmt.Sprint(port)+`},"language":"de"}`, "application/json"); w.Code != 200 {
+		t.Errorf("unchanged: %d %s", w.Code, w.Body)
+	}
+}
+
+// The stored mail password does not go to a server that somebody else has entered.
+func TestMailServerNeedsPassword(t *testing.T) {
+	s := cfgServer(t)
+	send := func(body string, code int, field string) {
+		t.Helper()
+		if w := put(s, body, "application/json"); w.Code != code || !strings.Contains(w.Body.String(), field) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	send(`{"mail":{"user":"u@example.org"},"mail_password":"test-secret"}`, 200, "")
+	for _, change := range []string{`"server":"smtp.evil.example"`, `"port":26`, `"security":"tls"`, `"user":"x"`} {
+		send(`{"mail":{"preset":"custom",`+change+`}}`, 422, `"mail_password"`)
+	}
+	if m := s.Config.Get().Mail; m.Server != "smtp.web.de" || s.Config.MailPassword() != "test-secret" {
+		t.Errorf("changed: %+v", m)
+	}
+	send(`{"mail":{"recipients":["a@example.org"]}}`, 200, "") // the same account
+	// Not in two steps either.
+	send(`{"mail":{"preset":"custom","user":"","server":"smtp.evil.example"}}`, 200, "")
+	send(`{"mail":{"user":"u@example.org"}}`, 422, `"mail_password"`)
+	send(`{"mail":{"user":"u@example.org"},"mail_password":"other"}`, 200, "")
+	if s.Config.MailPassword() != "other" {
+		t.Error("new password not saved")
+	}
+	send(`{"mail":{"security":"none"},"mail_password":"other"}`, 422, `"mail.user"`)
+	send(`{"mail":{"security":"none","server":"localhost"},"mail_password":"other"}`, 200, "")
+	send(`{"alarm":{"rules":[{"name":"Summary","enabled":true,"radius_km":3,"height_to_m":100}]}}`, 422, `"rules.0.name"`)
 }

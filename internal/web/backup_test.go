@@ -3,8 +3,8 @@ package web
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -16,8 +16,8 @@ import (
 
 	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/backup"
-	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
+	"adsbwatch/internal/sqlitedrv"
 	"adsbwatch/internal/store"
 )
 
@@ -36,9 +36,9 @@ func dlServer(t *testing.T) (*Server, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ac.Close(time.Now()) })
-	s.DBCopy = func(dst string) error { return wr.CopyTo(dst, time.Now()) }
-	s.MetricsCopy = func(dst string) error { return wr.CopyMetricsTo(dst, time.Now()) }
-	s.ACCopy = func(dst string) error { return ac.CopyTo(dst, time.Now()) }
+	s.DBCopy = func(ctx context.Context, dst string) error { return wr.CopyTo(ctx, dst, time.Now()) }
+	s.MetricsCopy = func(ctx context.Context, dst string) error { return wr.CopyMetricsTo(ctx, dst) }
+	s.ACCopy = func(ctx context.Context, dst string) error { return ac.CopyTo(ctx, dst, time.Now()) }
 	s.ACDir = ac.Dir
 	s.Now = func() time.Time { return time.Date(2026, 11, 26, 9, 5, 0, 0, time.UTC) }
 	return s, dir
@@ -92,7 +92,7 @@ func TestBackup(t *testing.T) {
 		if w.Code != 200 || w.Header().Get("Content-Type") != "application/zip" {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
-		if cd := w.Header().Get("Content-Disposition"); cd != `attachment; filename="adsbwatch-backup-2026-11-26-1005.zip"` {
+		if cd := w.Header().Get("Content-Disposition"); cd != `attachment; filename="adsbwatch_backup_2026-11-26_1005.zip"` {
 			t.Errorf("disposition: %s", cd)
 		}
 		out, names := unzip(t, w.Body.Bytes())
@@ -144,10 +144,10 @@ func TestBackup(t *testing.T) {
 	m.Wait()
 	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "metrics.db", "reference.db"})
 
-	// a copy that fails: an error answer, nothing left behind
+	// a copy that does not fit on the card: an error answer, nothing left behind
 	s.RefCopy = func(dst string) error {
 		os.WriteFile(dst, []byte("half"), 0o600)
-		return errors.New("broken")
+		return sqlitedrv.ErrFull
 	}
 	w := get(s.Handler(), "/api/backup", "127.0.0.1:1")
 	if w.Code != 409 || w.Header().Get("Content-Disposition") != "" {
@@ -173,78 +173,54 @@ func TestBackupReminder(t *testing.T) {
 	s.Now = func() time.Time { return now }
 	path := filepath.Join(dir, backup.StateName)
 	s.BackupState = &backup.StateFile{Path: path}
-	type reply struct {
-		Due          bool
-		Days         *int
-		LastDownload *int64 `json:"last_download"`
-		Auto         struct {
-			Enabled bool
-			Count   int
-			Error   string
-		}
-	}
-	read := func() reply {
+	want := func(what, state string, days int) { // days -1 = never downloaded
 		t.Helper()
-		var r reply
+		var r reminderDTO
 		if c := getJSON(t, s, "/api/backup/reminder", &r); c != 200 {
-			t.Fatalf("%d", c)
+			t.Fatalf("%s: %d", what, c)
 		}
-		return r
+		got := -1
+		if r.Days != nil {
+			got = *r.Days
+		}
+		if r.State != state || got != days || (r.LastDownload == nil) != (days < 0) {
+			t.Errorf("%s: %s, %d days, last %v; want %s, %d", what, r.State, got, r.LastDownload, state, days)
+		}
 	}
 	later := func(days int) { now = now.AddDate(0, 0, days) }
-
-	// a missing file starts now
-	if r := read(); r.Due || r.Days != nil || r.LastDownload != nil || r.Auto.Enabled {
-		t.Errorf("first: %+v", r)
+	damage := func(text string) {
+		t.Helper()
+		if err := s.BackupState.Update(func(st *backup.State) { st.SetDamage(backup.KindOverflights, text) }); err != nil {
+			t.Fatal(err)
+		}
 	}
+
+	want("a missing file starts now", "none", -1)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
 	}
 	later(29)
-	if read().Due {
-		t.Error("due after 29 days")
-	}
+	want("29 days", "none", -1)
 	later(1)
-	if !read().Due {
-		t.Error("not due after 30 days")
-	}
-	if w := postBody(s, "/api/backup/reminder/dismiss", `{}`); w.Code != 200 {
-		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
-	}
-	later(29)
-	if r := read(); r.Due || r.Days != nil {
-		t.Errorf("after dismiss: %+v", r)
-	}
-	later(1)
-	if !read().Due {
-		t.Error("not due 30 days after dismiss")
-	}
+	want("30 days", "due", -1)
 	// only headers: nothing is remembered
 	req := httptest.NewRequest("HEAD", "/api/backup", nil)
 	req.RemoteAddr = "127.0.0.1:1"
 	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
-	if r := read(); !r.Due || r.LastDownload != nil {
-		t.Errorf("after HEAD: %+v", r)
-	}
+	want("after HEAD", "due", -1)
 	if w := get(s.Handler(), "/api/backup", "127.0.0.1:1"); w.Code != 200 {
 		t.Fatalf("download: %d", w.Code)
 	}
-	if r := read(); r.Due || r.Days == nil || *r.Days != 0 || r.LastDownload == nil {
-		t.Errorf("after download: %+v", r)
-	}
-	later(34)
-	if r := read(); !r.Due || r.Days == nil || *r.Days != 34 {
-		t.Errorf("34 days: %+v", r)
-	}
-
-	s.BackupDir = t.TempDir()
-	os.WriteFile(filepath.Join(s.BackupDir, "adsbwatch-weekly-2026-10-01.zip"), []byte("zip"), 0o600)
-	if err := s.BackupState.Update(func(st *backup.State) {
-		st.AutoError = i18n.PackKey("err.autobackup.no_space", "free", 5)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if r := read(); !r.Auto.Enabled || r.Auto.Count != 1 || !strings.Contains(r.Auto.Error, "5 MB") {
-		t.Errorf("auto: %+v", r.Auto)
+	want("after the download", "ok", 0)
+	later(29)
+	want("29 days after it", "ok", 29)
+	damage("x")
+	want("damaged", "damaged", 29)
+	later(5)
+	want("damaged and due", "damaged", 34)
+	damage("")
+	want("due", "due", 34)
+	if w := postBody(s, "/api/backup/reminder/dismiss", `{}`); w.Code != 404 && w.Code != 405 {
+		t.Errorf("dismiss still answers: %d", w.Code)
 	}
 }

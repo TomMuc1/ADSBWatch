@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"encoding/csv"
 	"encoding/xml"
@@ -123,11 +124,20 @@ func (s *Server) openDB(w http.ResponseWriter, r *http.Request) *store.DB {
 	return db
 }
 
+// currentDB is the database with everything that was waiting; for answers that are kept or
+// handed on (statistics, export) and must not miss the last hour.
+func (s *Server) currentDB() (*store.DB, error) {
+	if s.CurrentDB != nil {
+		return s.CurrentDB()
+	}
+	return s.DB()
+}
+
 func (s *Server) dbFail(w http.ResponseWriter, r *http.Request, err error) {
 	s.httpError(w, r, http.StatusInternalServerError, "err.db.error", "error", err)
 }
 
-// passes serves GET /api/passes (search, paged) and ?format=csv (all matches).
+// passes serves GET /api/passes (search, paged) and ?format=csv (all matches, in time order).
 func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
@@ -152,25 +162,83 @@ func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 		}
 		page--
 	}
+	var after, before *store.PassKey
+	for _, k := range []struct {
+		name string
+		to   **store.PassKey
+	}{{"after", &after}, {"before", &before}} {
+		if v := q.Get(k.name); v != "" {
+			key, err := store.ParsePassKey(v)
+			if err != nil {
+				http.Error(w, "invalid "+k.name, http.StatusBadRequest)
+				return
+			}
+			*k.to = &key
+		}
+	}
 	db := s.openDB(w, r)
 	if db == nil {
 		return
 	}
 	if q.Get("format") == "csv" {
-		list, _, err := db.ListPasses(f, sort, desc, 0, 0)
-		if err != nil {
-			s.dbFail(w, r, err)
+		if db, err = s.currentDB(); err != nil {
+			s.httpError(w, r, http.StatusServiceUnavailable, "err.db.unreachable")
 			return
 		}
-		writePassCSV(w, list, s.location())
+		s.exportPasses(w, r, db, f, desc)
 		return
 	}
-	list, total, err := db.ListPasses(f, sort, desc, page, store.PerPage)
-	if err != nil {
+	l, err := db.ListPasses(r.Context(), f, store.PassPaging{Sort: sort, Desc: desc, PerPage: store.PerPage, Page: page, After: after, Before: before})
+	if err == store.ErrSortTooMany {
+		http.Error(w, s.msg(r, err), http.StatusBadRequest)
+		return
+	} else if r.Context().Err() != nil {
+		return // the browser has gone
+	} else if err != nil {
 		s.dbFail(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]interface{}{"total": total, "page": page + 1, "per_page": store.PerPage, "passes": list})
+	// Paging by time uses keys; every other sort uses page numbers.
+	reply := map[string]interface{}{"total": l.Total, "more": l.More, "per_page": store.PerPage, "passes": l.Passes}
+	if sort == "" || sort == "first_ts" {
+		reply["prev"], reply["next"] = keyString(l.Prev), keyString(l.Next)
+	} else {
+		reply["page"] = page + 1
+	}
+	writeJSON(w, reply)
+}
+
+// keyString is the API form of a page key; nil when there is no such page.
+func keyString(k *store.PassKey) interface{} {
+	if k == nil {
+		return nil
+	}
+	return k.String()
+}
+
+// exportPasses writes all matches as CSV in time order (the sort of the list does not apply), read in blocks.
+func (s *Server) exportPasses(w http.ResponseWriter, r *http.Request, db *store.DB, f store.PassFilter, desc bool) {
+	var c *csv.Writer
+	err := db.ExportPasses(r.Context(), f, desc, func(list []store.Pass) error {
+		if c == nil {
+			c = startPassCSV(w)
+		}
+		writePassRows(c, list, s.location())
+		return c.Error()
+	})
+	if err != nil {
+		if c != nil {
+			panic(http.ErrAbortHandler) // part of the file is out: make the download fail instead of ending it quietly
+		}
+		if r.Context().Err() == nil {
+			s.dbFail(w, r, err)
+		}
+		return
+	}
+	if c == nil {
+		c = startPassCSV(w)
+	}
+	c.Flush()
 }
 
 // passItem serves /api/passes/lookup, /api/passes/{id} and /api/passes/{id}/track.
@@ -192,6 +260,17 @@ func (s *Server) passItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p, err := db.FindPass(hex, ts)
+		if err == sql.ErrNoRows { // the mail can be faster than the write
+			newest := s.currentDB
+			if s.NewestDB != nil {
+				newest = s.NewestDB
+			}
+			if db, err = newest(); err != nil {
+				s.httpError(w, r, http.StatusServiceUnavailable, "err.db.unreachable")
+				return
+			}
+			p, err = db.FindPass(hex, ts)
+		}
 		if err == sql.ErrNoRows {
 			s.httpError(w, r, http.StatusNotFound, "err.search.no_match")
 			return
@@ -292,16 +371,20 @@ func csvHeaders(w http.ResponseWriter, name string) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
-func writePassCSV(w http.ResponseWriter, list []store.Pass, loc *time.Location) {
+func startPassCSV(w http.ResponseWriter) *csv.Writer {
 	csvHeaders(w, "overflights.csv")
 	c := csv.NewWriter(w)
 	// Column names are English and fixed (machine-readable), independent of the UI language.
 	c.Write([]string{"id", "first_seen", "last_seen", "hex", "callsign", "registration", "type", "category",
-		"min_distance_m", "min_altitude_m", "max_altitude_m", "source", "emergency", "squawk", "alert_sent", "positions", "mission", "mission_reason"})
+		"min_distance_m", "min_altitude_m", "max_altitude_m", "source", "emergency", "squawk", "alert", "positions", "mission", "mission_reason"})
+	return c
+}
+
+func writePassRows(c *csv.Writer, list []store.Pass, loc *time.Location) {
 	for _, p := range list {
 		c.Write([]string{strconv.FormatInt(p.ID, 10), iso(p.FirstTS, loc), iso(p.LastTS, loc), csvText(p.Hex), csvText(p.Callsign),
 			csvText(p.Registration), csvText(p.TypeCode), csvText(p.Category), num(p.MinDistM, 0), num(p.MinHeightM, 0), num(p.MaxHeightM, 0), csvText(p.Sources),
-			yn(p.Emergency), csvText(strings.Join(p.Squawks, " ")), yn(p.AlarmSent), strconv.Itoa(p.PositionCount),
+			yn(p.Emergency), csvText(strings.Join(p.Squawks, " ")), yn(p.Alarm), strconv.Itoa(p.PositionCount),
 			csvText(p.Einsatz), csvText(p.EinsatzGrund)})
 	}
 	c.Flush()
@@ -396,19 +479,21 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		path = s.Config.DBPath()
 	}
 	system, now, loc := s.units(r), s.now(), s.location()
-	e := s.statsCache.get(path, statsKey{rng, system, loc.String()}, now, func() (store.Stats, bool, error) {
-		db, err := s.DB()
+	e := s.statsCache.get(path, statsKey{rng, system, loc.String()}, now, func(ctx context.Context) (statsReply, bool, error) {
+		db, err := s.currentDB()
 		if err != nil {
-			return store.Stats{}, false, errStatsNoDB
+			return statsReply{}, false, errStatsNoDB
 		}
-		st, err := db.Stats(now, loc, rng, system)
+		var rep statsReply
+		rep.Stats, err = db.Stats(ctx, now, loc, rng, system)
 		// Right after a change of the path the old database may still be the open one.
-		return st, path == "" || db.Path == path, err
+		return rep, path == "" || db.Path == path, err
 	})
+	defer s.statsCache.leave(e)
 	select {
 	case <-e.done:
 	case <-r.Context().Done():
-		return // the computation goes on, for the next request
+		return
 	}
 	switch {
 	case e.err == errStatsNoDB:
@@ -489,7 +574,11 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		d.Error = s.tr(r, d.Error)
 		out["disk"] = d
 		out["files"] = s.files(path)
+		if c := s.checkResult(); c != nil {
+			out["check"] = c
+		}
 	}
+	out["jobs"] = s.workJobs()
 	events := []store.Event{}
 	if s.Events != nil {
 		ev, err := s.Events(EventsAll)
@@ -516,7 +605,7 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.ACStats != nil {
 		st := s.ACStats()
-		st.Error = s.tr(r, st.Error)
+		st.Error, st.FileError = s.tr(r, st.Error), s.tr(r, st.FileError)
 		out["acdb"] = st
 	}
 	if s.System != nil {

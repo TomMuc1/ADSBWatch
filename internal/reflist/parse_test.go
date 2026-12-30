@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/i18n"
 )
 
@@ -49,11 +50,11 @@ func TestParseFiles(t *testing.T) {
 		{"tar1090.csv", Counts{15, 14, 1}, 14},
 		{"tar1090.csv.gz", Counts{15, 14, 1}, 14},
 		{"opensky.csv", Counts{10, 8, 2}, 8},
-		{"opensky-2025.csv", Counts{6, 5, 1}, 5},
-		{"plane-alert.csv", Counts{9, 8, 1}, 8},
-		{"bom-semicolon.csv", Counts{9, 9, 0}, 9},
+		{"opensky_2025.csv", Counts{6, 5, 1}, 5},
+		{"plane_alert.csv", Counts{9, 8, 1}, 8},
+		{"bom_semicolon.csv", Counts{9, 9, 0}, 9},
 		{"duplicates.csv", Counts{11, 10, 1}, 5},
-		{"broken-some.csv", Counts{20, 13, 7}, 13},
+		{"broken_some.csv", Counts{20, 13, 7}, 13},
 	} {
 		rows, n, err := parseFile(t, c.file)
 		hexes := map[string]bool{}
@@ -69,17 +70,17 @@ func TestParseFiles(t *testing.T) {
 
 func TestParseAborts(t *testing.T) {
 	for file, want := range map[string]string{
-		"broken-most.csv": "err.reflist.mostly_invalid",
-		"no-hex.csv":      "err.reflist.no_hex",
-		"not-csv.png":     "err.reflist.no_hex",
+		"broken_most.csv": "err.reflist.mostly_invalid",
+		"no_hex.csv":      "err.reflist.no_hex",
+		"not_csv.png":     "err.reflist.no_hex",
 		"adsbx.json":      "err.reflist.no_hex",
 	} {
 		if _, _, err := parseFile(t, file); key(err) != want {
 			t.Errorf("%s: %v, want %s", file, err, want)
 		}
 	}
-	if _, n, _ := parseFile(t, "broken-most.csv"); n != (Counts{10, 4, 6}) {
-		t.Errorf("broken-most.csv: %+v", n)
+	if _, n, _ := parseFile(t, "broken_most.csv"); n != (Counts{10, 4, 6}) {
+		t.Errorf("broken_most.csv: %+v", n)
 	}
 }
 
@@ -135,7 +136,7 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("owner fallback: %q", got)
 	}
 
-	m = byHex("opensky-2025.csv")
+	m = byHex("opensky_2025.csv")
 	check(m,
 		Row{Hex: "f00601", Registration: "XX-FAA", TypeCode: "A320", TypeDesc: "Airbus A320-214", Operator: "Example Air", Year: 2011},
 		Row{Hex: "f00602", Registration: "XX-FAB", TypeCode: "B77W", TypeDesc: "777-300(ER)", Operator: "Sample Leasing, Llc"},
@@ -143,7 +144,7 @@ func TestParseValues(t *testing.T) {
 		Row{Hex: "f00604", Registration: "XX-FAD", TypeCode: "ULAC", TypeDesc: `"Pro`},
 		Row{Hex: "f00606", TypeCode: "E190"})
 
-	m = byHex("plane-alert.csv")
+	m = byHex("plane_alert.csv")
 	check(m, Row{Hex: "f00202", Registration: "XX-CAB", TypeCode: "P8", Operator: "Demo Navy", Military: true})
 	for hex, want := range map[string][4]bool{
 		"f00201": {true, false, false, false}, "f00204": {false, true, true, false},
@@ -155,7 +156,7 @@ func TestParseValues(t *testing.T) {
 		}
 	}
 
-	m = byHex("bom-semicolon.csv")
+	m = byHex("bom_semicolon.csv")
 	check(m,
 		Row{Hex: "f00301", Registration: "XX-DAA", TypeCode: "A320", TypeDesc: "Airbus A320", Operator: "Example Air", Year: 2010, Military: true},
 		Row{Hex: "f00305", Registration: "XX-DAE", TypeCode: "C25A", TypeDesc: "Cessna Citation", Operator: "Test Holding", Year: 2005})
@@ -170,7 +171,7 @@ func TestParseValues(t *testing.T) {
 		}
 	}
 
-	m = byHex("broken-some.csv")
+	m = byHex("broken_some.csv")
 	check(m,
 		Row{Hex: "f00509", Registration: "XX-FAI", TypeDesc: "bad type code", Operator: "Example Air", Year: 2010},
 		Row{Hex: "f0050a", TypeCode: "B738", TypeDesc: "bad registration", Operator: "Example Air", Year: 2010},
@@ -192,6 +193,7 @@ func TestNormalise(t *testing.T) {
 	for _, c := range []struct{ got, want string }{
 		{cleanRegistration("d-aiab "), "D-AIAB"},
 		{cleanRegistration("D AIAB"), ""},
+		{cleanRegistration("54+01"), "54+01"},
 		{cleanTypeCode("a20n"), "A20N"},
 		{cleanTypeCode("A380X"), ""},
 		{cleanHex(" ABCDEF "), "abcdef"},
@@ -262,5 +264,16 @@ func TestParseAbortBorders(t *testing.T) {
 	_, err := Parse(strings.NewReader("f00001;XX-A\n"), func(Row) error { return stop })
 	if err != stop {
 		t.Errorf("error of fn: %v", err)
+	}
+}
+
+// German military aircraft are recognised by their registration.
+func TestMilitaryRegistration(t *testing.T) {
+	var reg string
+	if _, err := parse(strings.NewReader("f00001;54+01\n"), func(r Row) error { reg = r.Registration; return nil }, 1000, 2026); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := einsatz.Classify(einsatz.Input{Registration: reg}); code != einsatz.Mil {
+		t.Errorf("registration %q: %q", reg, code)
 	}
 }

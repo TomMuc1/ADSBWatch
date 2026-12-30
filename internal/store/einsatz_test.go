@@ -49,7 +49,7 @@ func TestMigrationV4ToV5AddsEinsatz(t *testing.T) {
 	if c, _ := einsatzOf(t, d, "3c6444"); c != "" {
 		t.Fatalf("migration must not classify, got %q", c)
 	}
-	if n := count(t, d, `SELECT count(*) FROM meta`); n != 0 {
+	if n := count(t, d, `SELECT count(*) FROM meta WHERE key NOT IN ('names_filled', 'pass_count', 'tracks_dense', 'tracks_dense_done')`); n != 0 {
 		t.Fatalf("meta rows %d", n)
 	}
 }
@@ -271,12 +271,12 @@ func TestListPassesEinsatzFilter(t *testing.T) {
 		d.SQL.Exec(`INSERT INTO passes(hex, einsatz, einsatz_grund) VALUES (?, NULLIF(?,''), NULLIF(?,''))`, r[0], r[1], "Grund "+r[1])
 	}
 	for f, want := range map[string]int{"": 5, "any": 4, "mil": 2, "gov": 2, "bogus": 5} {
-		_, total, err := d.ListPasses(PassFilter{Einsatz: f}, "", false, 0, PerPage)
+		_, total, err := listPasses(d, PassFilter{Einsatz: f}, "", false, 0, PerPage)
 		if err != nil || total != want {
 			t.Errorf("filter %q: %d %v, want %d", f, total, err, want)
 		}
 	}
-	got, _, _ := d.ListPasses(PassFilter{Einsatz: "gov"}, "hex", false, 0, PerPage)
+	got, _, _ := listPasses(d, PassFilter{Einsatz: "gov"}, "hex", false, 0, PerPage)
 	if len(got) != 2 || got[0].Einsatz != "gov" || got[0].EinsatzGrund != "Grund gov" || got[1].Einsatz != "gov?" {
 		t.Fatalf("%+v", got)
 	}

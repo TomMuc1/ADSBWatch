@@ -1,8 +1,10 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 func TestAlarmLinkedToPass(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
-	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "ABC123", 30), Samples: []zone.Sample{sample(0, 900)}}})
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "abc123", 30), Samples: []zone.Sample{sample(0, 900)}}})
 	// Alarm of the same aircraft inside the pass, one for another aircraft, one system entry.
 	w.AddAlarm(AlarmRec{Rule: "Tief", Aircraft: "DLH1", Hex: "abc123", TS: t0.Add(11 * time.Second), Trigger: t0.Add(10 * time.Second),
 		Recipients: []string{"a@b.de", "c@d.de"}, Status: "Fehler", Attempt: 1, Error: "boom"})
@@ -23,7 +25,7 @@ func TestAlarmLinkedToPass(t *testing.T) {
 	if err := w.Flush(t0.Add(50 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	list, err := w.ListAlarms(10)
+	list, err := newestAlarms(w, 10)
 	if err != nil || len(list) != 4 {
 		t.Fatalf("%v %v", err, list)
 	}
@@ -52,7 +54,7 @@ func TestAlarmLinkedToPass(t *testing.T) {
 		t.Errorf("alarm_sent = %d", n)
 	}
 	// A later zone update must not reset alarm_sent.
-	w.Add([]zone.Event{{Kind: zone.Updated, Pass: pass(1, "ABC123", 40)}})
+	w.Add([]zone.Event{{Kind: zone.Updated, Pass: pass(1, "abc123", 40)}})
 	w.Flush(t0.Add(60 * time.Second))
 	if n := count(t, w.db, `SELECT alarm_sent FROM passes`); n != 1 {
 		t.Errorf("alarm_sent reset: %d", n)
@@ -81,14 +83,14 @@ func TestAlarmBufferedWhileDBDown(t *testing.T) {
 		t.Fatal("expected failure")
 	}
 	w.AddAlarm(AlarmRec{Rule: "R", Aircraft: "A", Hex: "abc123", TS: t0, Trigger: t0, Status: "gesendet", Attempt: 1})
-	if _, err := w.ListAlarms(5); err != ErrNoDB {
+	if _, err := newestAlarms(w, 5); err != ErrNoDB {
 		t.Errorf("want ErrNoDB, got %v", err)
 	}
 	*p = good
 	if err := w.Flush(t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := w.ListAlarms(5); err != nil || len(l) != 1 || l[0].Rule != "R" {
+	if l, err := newestAlarms(w, 5); err != nil || len(l) != 1 || l[0].Rule != "R" {
 		t.Errorf("%v %v", err, l)
 	}
 }
@@ -105,7 +107,7 @@ func TestLegacyAlarmLogImportedOnce(t *testing.T) {
 	if err := w.Flush(t0); err != nil {
 		t.Fatal(err)
 	}
-	l, err := w.ListAlarms(10)
+	l, err := newestAlarms(w, 10)
 	if err != nil || len(l) != 2 || l[0].Rule != "System" || l[1].Hex != "abc123" || l[0].Error != "x" {
 		t.Fatalf("%v %+v", err, l)
 	}
@@ -167,7 +169,7 @@ func TestMigrationV6ToV7KeepsAlarms(t *testing.T) {
 		}
 	}
 	w := &Writer{db: d}
-	l, err := w.ListAlarms(10)
+	l, err := newestAlarms(w, 10)
 	if err != nil || len(l) != 2 {
 		t.Fatalf("%v %v", err, l)
 	}
@@ -185,7 +187,7 @@ func TestMigrationV6ToV7KeepsAlarms(t *testing.T) {
 func TestAlarmAircraftValues(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
-	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "ABC123", 30), Samples: []zone.Sample{sample(0, 900)}}})
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "abc123", 30), Samples: []zone.Sample{sample(0, 900)}}})
 	if err := w.Flush(t0.Add(20 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +205,7 @@ func TestAlarmAircraftValues(t *testing.T) {
 	if err := w.Flush(t0.Add(30 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	l, err := w.ListAlarms(10)
+	l, err := newestAlarms(w, 10)
 	if err != nil || len(l) != 4 {
 		t.Fatalf("%v %v", err, l)
 	}
@@ -224,5 +226,53 @@ func TestAlarmAircraftValues(t *testing.T) {
 	pa, err := w.db.PassAlarms(*l[0].PassID)
 	if err != nil || len(pa) != 2 || pa[1].Registration != "D-EOWN" {
 		t.Errorf("pass alarms: %v %+v", err, pa)
+	}
+}
+
+func newestAlarms(w *Writer, n int) ([]AlarmRec, error) {
+	l, _, err := w.ListAlarms(AlarmPaging{Desc: true, PerPage: n})
+	return l, err
+}
+
+func TestListAlarmsPagesAndSorts(t *testing.T) {
+	w, _ := newW(t)
+	for i, a := range []AlarmRec{
+		{Rule: "b", Callsign: "ZZZ1", Status: "sent", Attempt: 1},
+		{Rule: "C", Status: "sent", Attempt: 2},
+		{Rule: "a", Callsign: "aaa1", Status: "error", Error: "x"},
+		{Rule: "a", Callsign: "MMM1", Status: "sent", Attempt: 1},
+	} {
+		a.TS = t0.Add(time.Duration(i) * time.Second)
+		w.AddAlarm(a)
+	}
+	if err := w.Flush(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pg   AlarmPaging
+		want string // seconds of the entries
+	}{
+		{AlarmPaging{Desc: true, PerPage: 3}, "3 2 1"},
+		{AlarmPaging{Desc: true, PerPage: 3, Page: 1}, "0"},
+		{AlarmPaging{Desc: true, PerPage: 3, Page: 2}, ""},
+		{AlarmPaging{Sort: "time", PerPage: 3}, "0 1 2"},
+		{AlarmPaging{Sort: "rule", PerPage: 9}, "3 2 0 1"},                 // equal ones newest first
+		{AlarmPaging{Sort: "callsign", PerPage: 9}, "2 3 0 1"},             // missing last …
+		{AlarmPaging{Sort: "callsign", Desc: true, PerPage: 9}, "0 3 2 1"}, // … in both directions
+		{AlarmPaging{Sort: "attempt", Desc: true, PerPage: 9}, "1 3 0 2"},
+	} {
+		l, total, err := w.ListAlarms(c.pg)
+		var got []string
+		for _, a := range l {
+			got = append(got, fmt.Sprint(int(a.TS.Sub(t0).Seconds())))
+		}
+		if err != nil || total != 4 || strings.Join(got, " ") != c.want {
+			t.Errorf("%+v: %v of %d, %v; want %s", c.pg, got, total, err, c.want)
+		}
+	}
+	for s := range alarmSorts {
+		if _, _, err := w.ListAlarms(AlarmPaging{Sort: s, PerPage: 1}); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
 	}
 }

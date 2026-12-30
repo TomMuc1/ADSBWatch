@@ -5,6 +5,7 @@ package units
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -54,9 +55,29 @@ func Sym(system, kind string) string { return lookup(system, kind).sym }
 // Size returns the size of one unit of a kind in the metric base unit (see systems).
 func Size(system, kind string) float64 { return lookup(system, kind).size }
 
-// Format converts the metric value v and returns it with its unit; decimal is the
-// decimal separator.
-func Format(system, kind string, v float64, decimal string) string {
+// Format converts the metric value v and returns it with its unit; decimal and thousands are the
+// separators.
+func Format(system, kind string, v float64, decimal, thousands string) string {
 	u := lookup(system, kind)
-	return strings.Replace(fmt.Sprintf("%.*f", u.digits, v/u.size), ".", decimal, 1) + " " + u.sym
+	whole, frac, _ := strings.Cut(fmt.Sprintf("%.*f", u.digits, math.Abs(v)/u.size), ".")
+	s := Group(whole, thousands)
+	if frac != "" {
+		s += decimal + frac
+	}
+	if v < 0 && strings.Trim(whole+frac, "0") != "" {
+		s = "-" + s
+	}
+	return s + " " + u.sym
+}
+
+// Group puts sep between groups of three digits.
+func Group(digits, sep string) string {
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteString(sep)
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }

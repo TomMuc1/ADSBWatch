@@ -1,10 +1,13 @@
 .toolchain/
 dist/
 build/
+/adsbwatchd
 # full recordings are large; only the small samples are tracked
 testdata/*.ndjson
 !testdata/sample.ndjson
-!testdata/sample-readsb.ndjson
+!testdata/sample_readsb.ndjson
+# invented worst-case databases (tools/seedv1), several GB: kept locally, never committed
+testdata/worstcase_*/
 .DS_Store
 # local private data (devices, addresses, search patterns): never commit
 privat/

@@ -522,3 +522,173 @@ func TestRadiusZeroEndsRunningPassNormally(t *testing.T) {
 		t.Fatalf("new pass: %v", kinds(ev))
 	}
 }
+
+// In, out, in again: only the stretches inside count (AUDIT 7.6), also when the pass is
+// lost inside or ends outside.
+func TestZoneInsideSumsStretches(t *testing.T) {
+	r := newRig(t)
+	st := r.seconds(1, ac("a", 1, 500))
+	enter := r.now
+	if st[0].Pass.ZoneInside != 0 {
+		t.Fatalf("start: %v", st[0].Pass.ZoneInside)
+	}
+	r.seconds(9, ac("a", 1, 500))               // inside until enter+9 s
+	ev := r.step(time.Second, ac("a", 10, 500)) // first position outside at enter+10 s
+	if got := ev[0].Pass.ZoneInside; got != 10*time.Second {
+		t.Fatalf("after leaving: %v", got)
+	}
+	ev = r.seconds(100, ac("a", 10, 500)) // outside until enter+110 s
+	if got := ev[len(ev)-1].Pass.ZoneInside; got != 10*time.Second {
+		t.Fatalf("outside: %v", got)
+	}
+	r.step(time.Second, ac("a", 1, 500)) // back inside at enter+111 s
+	ev = r.seconds(19, ac("a", 1, 500))  // inside until enter+130 s
+	if got := ev[len(ev)-1].Pass.ZoneInside; got != 29*time.Second {
+		t.Fatalf("second stretch running: %v", got)
+	}
+	// lost inside: the stretch ends at the last position
+	var closed []Event
+	for i := 0; i < 400 && len(closed) == 0; i++ {
+		closed = r.step(time.Second)
+	}
+	if len(closed) != 1 || closed[0].Kind != Closed {
+		t.Fatalf("%v", kinds(closed))
+	}
+	p := closed[0].Pass
+	if p.ZoneInside != 29*time.Second || p.ZoneLeaveTS.Sub(p.ZoneEnterTS) != 130*time.Second || !p.ZoneEnterTS.Equal(enter) {
+		t.Fatalf("closed: inside %v span %v", p.ZoneInside, p.ZoneLeaveTS.Sub(p.ZoneEnterTS))
+	}
+
+	// ends outside: CloseAll keeps the finished stretches
+	r = newRig(t)
+	r.seconds(6, ac("b", 1, 500))
+	r.seconds(30, ac("b", 10, 500))
+	ev = r.m.CloseAll(r.now)
+	if len(ev) != 1 || ev[0].Pass.ZoneInside != 6*time.Second {
+		t.Fatalf("close all: %+v", ev)
+	}
+}
+
+// The steps take all positions into account, also those that thinning leaves out, and a position
+// counts in every step that contains it.
+func TestPassLevels(t *testing.T) {
+	var l LevelHeights
+	l.Add(900, 700)
+	l.Add(1000, 650)  // on the edge: still the 1 km step
+	l.Add(1001, 100)  // only from 2 km on
+	l.Add(250000, 50) // beyond 200 km: nowhere
+	want := [8]float64{650, 100, 100, 100, 100, 100, 100, 100}
+	for i, w := range want {
+		if l[i] == nil || *l[i] != w {
+			t.Errorf("step %d: %v want %v", i, l[i], w)
+		}
+	}
+	if LevelFor(1000) != 0 || LevelFor(1001) != 1 || LevelFor(200000) != 7 || LevelFor(200001) != -1 {
+		t.Error("LevelFor")
+	}
+	c := l.Clone()
+	*c[0] = 1
+	if *l[0] != 650 {
+		t.Error("Clone shares values")
+	}
+}
+
+// The pass carries the lowest altitudes of all received positions, whether or not thinning stored them.
+func TestPassLevelsFromAllSamples(t *testing.T) {
+	r := bigRig(t)
+	st, p := run(r, 300, func(i int) adsb.Aircraft {
+		alt := 11000.0
+		if i >= 100 && i <= 104 {
+			alt = 11000 - 10*float64(3-math.Abs(float64(i-102))) // a shallow dip of 30 m
+		}
+		return withTrack(ac("a", 20, alt), 90)
+	})
+	if p.Levels[4] == nil {
+		t.Fatalf("20 km step empty")
+	}
+	if math.Abs(*p.Levels[4]-10970) > 3 {
+		t.Fatalf("20 km step: %v", *p.Levels[4])
+	}
+	if p.Levels[3] != nil || p.Levels[0] != nil {
+		t.Errorf("steps below 20 km must stay empty: %v %v", p.Levels[0], p.Levels[3])
+	}
+	if p.Levels[7] == nil || *p.Levels[7] != *p.Levels[4] {
+		t.Errorf("200 km step: %v", p.Levels[7])
+	}
+	for _, x := range st {
+		if x.HeightM != nil && *x.HeightM < *p.Levels[4]+1 {
+			t.Errorf("the dip was stored, the test proves nothing")
+			break
+		}
+	}
+}
+
+// Only aircraft with a current position count, not those still followed for five minutes.
+func TestInZoneCountsCurrentPositions(t *testing.T) {
+	r := newRig(t)
+	r.seconds(3, ac("a", 1, 500), ac("b", 2, 500))
+	r.seconds(20, ac("a", 1, 500))
+	if r.m.InZone() != 1 || r.m.Open() != 2 {
+		t.Errorf("one is not received any more: %d in the zone, %d open", r.m.InZone(), r.m.Open())
+	}
+	old := ac("a", 1, 500) // still heard, but its position is old
+	old.SeenPos = f64(40)
+	r.step(time.Second, old)
+	if r.m.InZone() != 0 {
+		t.Errorf("old position: %d", r.m.InZone())
+	}
+}
+
+// A callsign that came only at the beginning stays with the overflight, and the source is that of the position.
+func TestCallsignStaysAndSourceOfPosition(t *testing.T) {
+	r := newRig(t)
+	first := ac("a", 10, 500) // before it is in the zone
+	first.Flight = "ETD76T"
+	r.step(time.Second, first)
+	a := ac("a", 1, 500)
+	a.MLAT = true // the speed only
+	ev := r.seconds(100, a)
+	if tr, _ := r.tr.Get("a"); tr.Flight != "ETD76T" {
+		t.Errorf("live: %q", tr.Flight)
+	}
+	ev = append(ev, r.m.CloseAll(r.now)...)
+	if p := ev[len(ev)-1].Pass; p.Callsign != "ETD76T" || p.Sources != "ADS-B" {
+		t.Errorf("stored: %q, %s", p.Callsign, p.Sources)
+	}
+	a.Flight = "NEW1"
+	r.step(time.Second, a)
+	if tr, _ := r.tr.Get("a"); tr.Flight != "NEW1" {
+		t.Error("a new callsign does not replace the old one")
+	}
+}
+
+// With several polls per tick the positions in between keep their source and "on the ground", too.
+func TestSourceOfPositionsBetweenTicks(t *testing.T) {
+	r := newRig(t)
+	var ev []Event
+	for i := 0; i < 20; i++ {
+		m, g := ac("aaaaaa", 1+float64(i)/50, 500), ac("bbbbbb", 1+float64(i)/50, 0)
+		m.MLATPos = true
+		g.Ground, g.AltGeom = true, nil
+		r.now = r.now.Add(500 * time.Millisecond)
+		r.tr.Update(&adsb.Snapshot{Aircraft: []adsb.Aircraft{m, g}}, r.now)
+		if i%2 == 1 {
+			ev = append(ev, r.m.Tick(r.tr.All(), r.now, r.p)...)
+		}
+	}
+	seen := map[string]bool{}
+	for _, e := range ev {
+		seen[e.Pass.Hex] = true
+		if want := map[string]string{"aaaaaa": "MLAT", "bbbbbb": "ADS-B"}[e.Pass.Hex]; e.Pass.Sources != want {
+			t.Fatalf("%s: sources %q, want %q", e.Pass.Hex, e.Pass.Sources, want)
+		}
+		for _, s := range e.Samples {
+			if s.HeightM == nil {
+				t.Fatalf("%s: a position without height", e.Pass.Hex)
+			}
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("passes of %v", seen)
+	}
+}

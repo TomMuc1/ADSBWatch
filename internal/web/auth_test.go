@@ -39,8 +39,8 @@ func cookieOf(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 
 // guarded are all requests that need the password.
 var guarded = [][2]string{
-	{"PUT", "/api/config"}, {"POST", "/api/mail/test"}, {"POST", "/api/reflist/load"},
-	{"POST", "/api/reflist/upload"}, {"POST", "/api/reflist/remove"}, {"POST", "/api/backup/restore"},
+	{"PUT", "/api/config"}, {"POST", "/api/mail/test"}, {"POST", "/api/selection/count"}, {"POST", "/api/reflist/load"},
+	{"POST", "/api/reflist/upload"}, {"POST", "/api/receiver"}, {"POST", "/api/reflist/remove"}, {"POST", "/api/backup/restore"},
 	{"POST", "/api/backup/restore/apply"}, {"POST", "/api/backup/restore/cancel"},
 	{"POST", "/api/db/clear"}, {"POST", "/api/metricsdb/clear"}, {"POST", "/api/acdb/clear"},
 }

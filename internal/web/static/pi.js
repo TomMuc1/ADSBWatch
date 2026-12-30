@@ -53,7 +53,7 @@
           line(t("status.pi.series.rx"), t("status.pi.line.rx"), 1, with_("KB/s")),
           line(t("status.pi.series.tx"), t("status.pi.line.tx"), 2, with_("KB/s"))] },
         // only while a WLAN is connected and there are values in the period
-        { keys: ["wlan"], zero: false, height: 100, show: function(data) { return has(values.wlan_dbm) && summary(data.series.wlan); },
+        { keys: ["wlan"], zero: false, height: 100, show: function(data) { return has(values.wlan_dbm) && summary(data, "wlan", 1); },
           series: [line(t("status.pi.series.wlan"), t("status.pi.line.wlan"), 3, dbm)] }] },
       { id: "disk", spark: "disk_w", floor: 0, charts: [
         { keys: ["disk_w", "disk_r"], factor: 1 / KB, series: [
@@ -253,16 +253,11 @@
       ["avg", "min", "max"].forEach(function(f) { out[f] = series[f].map(function(v) { return v == null ? null : v * factor; }); });
       return out;
     }
-    // summary is lowest, mean and highest value of one line, null without any value.
-    function summary(s) {
-      var lo = null, hi = null, sum = 0, n = 0;
-      s.avg.forEach(function(v, i) {
-        if (!has(v)) return;
-        sum += v; n++;
-        if (lo == null || s.min[i] < lo) lo = s.min[i];
-        if (hi == null || s.max[i] > hi) hi = s.max[i];
-      });
-      return n ? { low: lo, avg: sum / n, high: hi } : null;
+    // summary is lowest, mean and highest value of one line (counted by the server), null without any value.
+    function summary(data, key, factor) {
+      var m = data.summary && data.summary[key];
+      if (!m || !has(m.avg)) return null;
+      return { low: m.low * factor, avg: m.avg * factor, high: m.high * factor };
     }
     function renderBig(tile, data) {
       var legend = [], lines = [];
@@ -277,7 +272,7 @@
         c.chart.set({ t: data.t, step_s: data.step_s, series: series });
         c.series.forEach(function(s, i) {
           legend.push({ name: s.name, color: s.color });
-          lines.push({ opt: s, sum: summary(series[i]) });
+          lines.push({ opt: s, sum: summary(data, c.keys[i], c.factor || 1) });
         });
       });
       // one line needs no legend, its title says what it is
@@ -311,12 +306,12 @@
     }
     // renderCores shows the cores with values in the period, nothing with fewer than two.
     function renderCores(tile, data) {
-      var with_ = tile.cores ? CORE_KEYS.filter(function(k) { return data.series[k] && summary(data.series[k]); }) : [];
+      var with_ = tile.cores ? CORE_KEYS.filter(function(k) { return data.series[k] && summary(data, k, 1); }) : [];
       $("pi-cores").hidden = with_.length < 2;
       if (with_.length < 2) return;
       buildCores();
       CORE_KEYS.forEach(function(k, i) {
-        var c = cores[i], s = data.series[k], sum = s && summary(s);
+        var c = cores[i], s = data.series[k], sum = s && summary(data, k, 1);
         c.cell.hidden = !sum;
         if (!sum) return;
         c.chart.set({ t: data.t, step_s: data.step_s, series: [s] });
@@ -367,7 +362,7 @@
     function due() {
       if (!shown || document.hidden) return;
       if (Date.now() - sparkLoaded >= 59000) loadSparks();
-      var every = ["30d", "max"].indexOf(range) >= 0 ? 600000 : 60000;
+      var every = ["30d", "max"].indexOf(range) >= 0 && !$("pi-err").textContent ? 600000 : 60000; // sooner after a failure
       if (open && Date.now() - bigLoaded >= every - 1000) loadBig(false);
     }
     document.addEventListener("visibilitychange", due);

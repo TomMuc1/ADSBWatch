@@ -153,7 +153,7 @@ func cleanHex(s string) string {
 
 func cleanRegistration(s string) string {
 	s = strings.ToUpper(strings.TrimSpace(s))
-	if !only(s, upperCase+digits+"-") {
+	if !only(s, upperCase+digits+"-+") {
 		return ""
 	}
 	return s

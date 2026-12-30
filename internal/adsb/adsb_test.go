@@ -1,6 +1,10 @@
 package adsb
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 func TestParseFull(t *testing.T) {
 	s, err := Parse([]byte(`{"now":1700000000.5,"messages":123,"aircraft":[
@@ -63,7 +67,29 @@ func TestParseInvalid(t *testing.T) {
 	if _, err := Parse([]byte(`nope`)); err == nil {
 		t.Error("expected error")
 	}
-	if s, err := Parse([]byte(`{}`)); err != nil || len(s.Aircraft) != 0 {
-		t.Error("empty doc should parse")
+	for _, other := range []string{`{}`, `null`, `{"foo":1}`, `[1,2,3]`, `{"aircraft":5}`, `"x"`} { // valid JSON of something else
+		if _, err := Parse([]byte(other)); err != ErrNoAircraft {
+			t.Errorf("%s: %v", other, err)
+		}
+	}
+	for _, none := range []string{`{"aircraft":[]}`, `{"aircraft":null}`} {
+		if s, err := Parse([]byte(none)); err != nil || len(s.Aircraft) != 0 {
+			t.Errorf("%s: %v", none, err)
+		}
+	}
+}
+
+func TestParseWrongValues(t *testing.T) {
+	long := strings.Repeat("Ä", 500)
+	s, err := Parse([]byte(`{"aircraft":[{"hex":"3c|444"},{"hex":"3c64441"},{"hex":"xyz123"},{"hex":"~"},
+	  {"hex":" ~3C6444","lat":90.1,"lon":8,"flight":"` + long + `","desc":"` + long + `"},{"hex":"3c6444","lat":-90,"lon":180}]}`))
+	if err != nil || len(s.Aircraft) != 2 {
+		t.Fatalf("%v %+v", err, s)
+	}
+	if a := s.Aircraft[0]; a.Hex != "~3c6444" || a.HasPos() || utf8.RuneCountInString(a.Flight) != 16 || utf8.RuneCountInString(a.TypeDesc) != 100 {
+		t.Errorf("%+v", a)
+	}
+	if !s.Aircraft[1].HasPos() {
+		t.Error("position at the edge refused")
 	}
 }

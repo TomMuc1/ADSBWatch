@@ -107,6 +107,7 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .chart .cursor circle { stroke:var(--bg); stroke-width:1.5; }
 .chart-empty { position:absolute; left:0; right:0; top:0; text-align:center; color:var(--mut); }
 .chart-tip { position:absolute; top:4px; z-index:2; pointer-events:none; white-space:nowrap; background:var(--bg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); padding:5px 9px; font-size:12px; }
+.chart-note { color:var(--mut); font-size:11px; margin-top:4px; }
 .chart-when { color:var(--mut); }
 .chart-row { display:flex; align-items:center; gap:6px; } .chart-row b { margin-left:auto; padding-left:8px; }
 .chart-range { color:var(--mut); text-align:right; font-size:11px; }
@@ -122,9 +123,5 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 @media (pointer:coarse) { td[data-full] { cursor:pointer; } }
 .cellbubble { position:fixed; z-index:3000; max-width:min(320px, calc(100vw - 16px)); padding:6px 10px; background:var(--hd); color:var(--fg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); font-size:13px; overflow-wrap:anywhere; white-space:pre-line; }
 
-/* reminder to download a backup (backuphint.js) */
-.panel.bkhint { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:9px 12px; border-color:var(--bad); flex:none; font-size:12px; }
-.bkhint .txt { flex:1 1 220px; min-width:0; }
-.bkhint .btns { display:flex; flex-wrap:wrap; gap:8px; }
-.bkhint button { font-size:12px; }
-.panel.bkhint.alone { margin:12px 14px; }
+/* the dot at "Settings" (backuphint.js) */
+.dot.bkdot { margin:0 0 0 6px; }

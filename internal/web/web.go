@@ -9,15 +9,19 @@ import (
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/einsatz"
 	"adsbwatch/internal/geo"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
+	"adsbwatch/internal/ownreceiver"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/sysinfo"
+	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math"
-	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -25,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/poller"
 	"adsbwatch/internal/tracker"
 )
@@ -41,39 +46,42 @@ type Server struct {
 	Started time.Time
 	Now     func() time.Time // injectable for tests
 	Alarms  *alarm.Protocol  // optional; enables /api/alarms (in-memory fallback)
-	// AlarmList reads the alarm log from the database, newest first; an error means the
-	// database is unreachable and the in-memory log is served instead. Optional.
-	AlarmList func() ([]alarm.Entry, error)
+	// AlarmList reads a page of the alarm log from the database and the number of all entries; an
+	// error means the database is unreachable and the in-memory log is served instead. Optional.
+	AlarmList func(store.AlarmPaging) ([]alarm.Entry, int, error)
 	// MailSender sends mails; nil means mailer.Send (injectable for tests).
 	MailSender func(s mailer.Settings, to []string, m mailer.Message) error
+	// Query reads the reception figures (version 2 core); nil = /api/metrics is not available.
+	Query *query.Q
 	// DB returns the open database for /api/passes; nil = history not available.
 	DB func() (*store.DB, error)
-	// Metrics serves /api/metrics; nil = not available.
-	Metrics MetricsSource
-	// Days serves /api/reception/days; nil = not available.
-	Days DaysSource
-	// Window serves /api/reception/window; nil = not available.
-	Window WindowSource
+	// CurrentDB is DB after everything waiting was written; nil = DB.
+	CurrentDB func() (*store.DB, error)
+	// NewestDB is CurrentDB even if something was written just before (the link of an alert mail); nil = CurrentDB.
+	NewestDB func() (*store.DB, error)
 	// DBCopy copies the running database to a new file (backup); nil = not available.
-	DBCopy func(dst string) error
+	DBCopy func(ctx context.Context, dst string) error
 	// MetricsCopy copies the running metrics.db to a new file (backup); nil = left out.
-	MetricsCopy func(dst string) error
-	// BackupState remembers the last download of a backup; nil = no reminder. BackupDir is
-	// the folder of the automatic backups, "" = switched off.
+	MetricsCopy func(ctx context.Context, dst string) error
+	// BackupState remembers the last download of a backup and the warnings; nil = no reminder.
 	BackupState *backup.StateFile
-	BackupDir   string
 	// RefCopy copies the loaded aircraft list to a new file (reflist.ErrNotLoaded = there is
 	// none). With DBCopy, ACCopy and ACDir it makes up /api/backup; nil = left out.
 	RefCopy func(dst string) error
-	// Restore puts the checked files of an upload in place; list replaces the aircraft
-	// list. ClearDB, ClearMetrics and ClearAircraft empty one
-	// database. All four are nil without databases.
-	// Free reports the free bytes in a folder (checked before a restore); nil = not checked.
-	Free          func(dir string) (uint64, error)
-	Restore       func(files *backup.Prepared, list func(src string) error) error
-	ClearDB       func() error
-	ClearMetrics  func() error
-	ClearAircraft func() error
+	// DBBytes is the size of the overflight database and metrics.db (checked before a backup); nil = not checked.
+	DBBytes func() uint64
+	// Free reports the free bytes in a folder (checked before a backup and a restore); nil = not checked.
+	Free func(dir string) (uint64, error)
+	// Paths and Restart serve restoring and clearing: where the files are, and what ends the service so that
+	// its next start exchanges those of kinds. nil = not available.
+	Paths   func() backup.Paths
+	Restart func(kinds []backup.Kind)
+	// Restored is what the exchange at this start has done; nil = there was none.
+	Restored *backup.Result
+	// Ctx ends with the service, and with it the check of an uploaded backup; nil = never.
+	Ctx context.Context
+	// Event records a system event (packed message); nil = not recorded.
+	Event func(now time.Time, level, msg string)
 	// Events returns the newest system events (database + pending), newest first. Optional.
 	Events func(n int) ([]store.Event, error)
 	// ImportantEvents is Events for warnings and errors only; EventCounts counts them since a
@@ -82,16 +90,31 @@ type Server struct {
 	EventCounts     func(since time.Time) (store.EventCounts, error)
 	// DBStatus reports the database state; nil = no database attached.
 	DBStatus func() DBStatusDTO
+	// Unusable returns the names of the databases that cannot be used now; nil = never.
+	Unusable func() []string
+	// ConvertError returns why the figures of 1.x could not be converted (packed), "" if
+	// they were or there were none; nil = never.
+	ConvertError func() string
+	// Work says whether the figures of 1.x are being converted and the statistics prepared; nil = never.
+	Work func() (converting, preparing bool)
+	// Jobs returns the other long work on the databases that goes on; nil = never.
+	Jobs func() []store.Job
 	// Lookup returns aircraft database info for a hex address (never blocks); nil = none.
 	Lookup func(hex string) acdb.Info
 	// ACStats serves /api/acdb; nil = no aircraft database.
 	ACStats func() acdb.Stats
 	// ACCopy copies the running aircraft database to a new file; ACDir is its folder, which is
 	// the data folder. nil = not available.
-	ACCopy func(dst string) error
+	ACCopy func(ctx context.Context, dst string) error
 	ACDir  func() string
 	// RefList is the aircraft list (/api/reflist…); nil = not available.
 	RefList *reflist.Manager
+	// OwnReceiver switches our receiver dump1090-aw on this computer; nil = not available.
+	// WithoutWeb reports whether only that one is read and nobody has data about the aircraft; nil = no.
+	OwnReceiver *ownreceiver.Control
+	WithoutWeb  func() bool
+	// Direct reports whether our receiver is read in place of the address of the settings; nil = no.
+	Direct func() bool
 	// System returns the latest values of this computer for /api/system; nil = none.
 	System func() *sysinfo.Snapshot
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
@@ -101,17 +124,18 @@ type Server struct {
 	ReceiverHost func(now time.Time) *adsb.Host
 
 	statsCache statsCache
-	winCache   windowCache
 	jobs       backupJobs // one backup download or restore at a time
 	pending    pendingRestore
+
+	limitMu    sync.Mutex
+	limitAsked limitQuestion // the last question about a size limit
 
 	mailTestMu   sync.Mutex
 	mailTestLast time.Time
 
-	// Wrong settings passwords in a row, and the pause they caused (auth.go).
+	// Wrong settings passwords in a row, for each device (auth.go).
 	authMu    sync.Mutex
-	authFails int
-	authPause time.Time
+	authFails map[string]authFail
 
 	StreamInterval time.Duration // SSE push interval, default 1s
 }
@@ -123,7 +147,7 @@ func (s *Server) now() time.Time {
 	return time.Now()
 }
 
-// Handler returns the full HTTP handler, restricted to private networks.
+// Handler returns the full HTTP handler, restricted to the home network (access.go).
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.health)
@@ -133,80 +157,75 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/stream", s.stream)
 	mux.HandleFunc("/api/config", s.guard(s.configAPI))
 	mux.HandleFunc("/api/config/problems", s.configProblems)
+	mux.HandleFunc("/api/figures/convert", s.convertState)
 	mux.HandleFunc("/api/auth", s.authState)
 	mux.HandleFunc("/api/auth/unlock", s.authUnlock)
 	mux.HandleFunc("/api/auth/lock", s.authLock)
 	mux.HandleFunc("/api/auth/password", s.authPassword)
 	mux.HandleFunc("/api/i18n", s.i18nAPI)
+	mux.HandleFunc("/api/selection/count", s.guard(s.selectionCount))
 	mux.HandleFunc("/api/mail/test", s.guard(s.mailTest))
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
+	mux.HandleFunc("/api/receiver", s.guard(s.ownReceiver))
 	mux.HandleFunc("/api/reflist", s.reflistInfo)
 	mux.HandleFunc("/api/reflist/load", s.guard(s.reflistLoad))
 	mux.HandleFunc("/api/reflist/upload", s.guard(s.reflistUpload))
 	mux.HandleFunc("/api/reflist/remove", s.guard(s.reflistRemove))
 	mux.HandleFunc("/api/backup", s.backup)
 	mux.HandleFunc("/api/backup/restore", s.guard(s.backupRestore))
+	mux.HandleFunc("/api/backup/restore/check", s.guard(s.restoreCheck))
 	mux.HandleFunc("/api/backup/restore/apply", s.guard(s.restoreApply))
 	mux.HandleFunc("/api/backup/restore/cancel", s.guard(s.restoreCancel))
 	mux.HandleFunc("/api/backup/job", s.backupJob)
 	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
-	mux.HandleFunc("/api/backup/reminder/dismiss", s.backupDismiss)
+	mux.HandleFunc("/api/warnings", s.warnings)
 	mux.HandleFunc("/api/db", s.dbInfo)
-	mux.HandleFunc("/api/db/clear", s.guard(s.dbClear))
-	mux.HandleFunc("/api/metricsdb/clear", s.guard(s.metricsClear))
-	mux.HandleFunc("/api/acdb/clear", s.guard(s.acdbClear))
+	mux.HandleFunc("/api/db/clear", s.guard(s.clearOne(backup.KindOverflights)))
+	mux.HandleFunc("/api/metricsdb/clear", s.guard(s.clearOne(backup.KindMetrics)))
+	mux.HandleFunc("/api/acdb/clear", s.guard(s.clearOne(backup.KindAircraft)))
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
-	mux.HandleFunc("/api/stats", s.stats)
-	mux.HandleFunc("/api/system", s.system)
 	mux.HandleFunc("/api/metrics", s.metricsAPI)
 	mux.HandleFunc("/api/metrics/directions", s.directionsAPI)
-	mux.HandleFunc("/api/reception/days", s.receptionDays)
-	mux.HandleFunc("/api/reception/window", s.receptionWindow)
+	mux.HandleFunc("/api/reception", s.receptionAPI)
+	mux.HandleFunc("/api/stats", s.stats)
+	mux.HandleFunc("/api/system", s.system)
 	mux.HandleFunc("/api/passes/", s.passItem)
+	mux.Handle("/", pages())
+	return s.access(noStall(stallAfter, mux))
+}
+
+// etags are the marks of the embedded files, made from their content: they have no date, and two builds may have the
+// same version.
+var etags = sync.OnceValue(func() map[string]string {
+	tags := map[string]string{}
+	fs.WalkDir(staticFS, "static", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := staticFS.ReadFile(name)
+		if err == nil {
+			tags[strings.TrimPrefix(name, "static")] = fmt.Sprintf(`"%x"`, sha256.Sum256(data))[:17] + `"`
+		}
+		return err
+	})
+	return tags
+})
+
+// pages serves the embedded files. The browser keeps them and asks each time whether they are still the same.
+func pages() http.Handler {
 	sub, _ := fs.Sub(staticFS, "static")
-	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return PrivateOnly(mux)
-}
-
-var privateNets = func() []*net.IPNet {
-	var out []*net.IPNet
-	for _, c := range []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fe80::/10"} {
-		_, n, _ := net.ParseCIDR(c)
-		out = append(out, n)
-	}
-	return out
-}()
-
-// IsPrivate reports whether ip belongs to a loopback or private range.
-func IsPrivate(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	for _, n := range privateNets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-// PrivateOnly answers 403 for clients outside private address ranges.
-func PrivateOnly(next http.Handler) http.Handler {
+	files := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
+		name := r.URL.Path
+		if name == "/" {
+			name = "/index.html"
 		}
-		// strip IPv6 zone (fe80::1%en0)
-		if i := strings.IndexByte(host, '%'); i >= 0 {
-			host = host[:i]
+		if tag := etags()[name]; tag != "" {
+			w.Header().Set("ETag", tag)
+			w.Header().Set("Cache-Control", "no-cache")
 		}
-		if !IsPrivate(net.ParseIP(host)) {
-			http.Error(w, "access only from the private network", http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
+		files.ServeHTTP(w, r)
 	})
 }
 
@@ -250,6 +269,7 @@ type ReceiverHostDTO struct {
 	Services        []adsb.Service `json:"services"`
 	PiAwareVersion  string         `json:"piaware_version,omitempty"`
 	Dump1090Version string         `json:"dump1090_version,omitempty"`
+	Decoder         string         `json:"decoder,omitempty"` // the running decoder, if receiver.json names it
 	UptimeS         *int64         `json:"uptime_s,omitempty"`
 	CPUPercent      *float64       `json:"cpu_percent,omitempty"`
 	TempC           *float64       `json:"temp_c,omitempty"`
@@ -263,9 +283,12 @@ type DBStatusDTO struct {
 	Error    string `json:"error,omitempty"`
 	Buffered int    `json:"buffered"`
 	Dropped  int64  `json:"dropped"`
+	Full     bool   `json:"full,omitempty"` // not ok because the disk is full; what is stored can be read
 	Path     string `json:"path"`
 	// NextFlushMS is when the buffer is written next (UTC ms, 0 = unknown).
 	NextFlushMS int64 `json:"next_flush_ms,omitempty"`
+	// Writing: a page has started a write; its data is there when this is false again.
+	Writing bool `json:"writing,omitempty"`
 }
 
 func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
@@ -291,7 +314,7 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 	if s.ReceiverHost != nil {
 		if h := s.ReceiverHost(now); h != nil {
 			host = &ReceiverHostDTO{Services: h.Services, PiAwareVersion: h.PiAwareVersion,
-				Dump1090Version: h.Dump1090Version, CPUPercent: h.CPU, TempC: h.Temp, SamplesDropped: h.SamplesDropped}
+				Dump1090Version: h.Dump1090Version, Decoder: h.Decoder, CPUPercent: h.CPU, TempC: h.Temp, SamplesDropped: h.SamplesDropped}
 			if host.Services == nil {
 				host.Services = []adsb.Service{}
 			}
@@ -305,17 +328,21 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 			}
 		}
 	}
+	aircraft := len(all)
+	if !st.Online && st.Polls > 0 { // what is still known of before is not what is received
+		aircraft, withPos, inZone, st.MsgPerSec = 0, 0, 0, 0
+	}
 	return StatusDTO{DB: db, InZone: inZone, HouseSet: s.home() != nil, ReceiverHost: host,
 		Version: s.Version, Bits: strconv.IntSize, UptimeS: int64(now.Sub(s.Started).Seconds()),
-		Online: st.Online, LastError: st.LastError, URL: st.URL, Source: st.Source,
-		MsgPerSec: st.MsgPerSec, Aircraft: len(all), WithPosition: withPos,
+		Online: st.Online, LastError: s.tr(r, st.LastError), URL: st.URL, Source: st.Source,
+		MsgPerSec: st.MsgPerSec, Aircraft: aircraft, WithPosition: withPos,
 		ClockSkewS: st.ClockSkew.Seconds(), Polls: st.Polls, Failures: st.Failures,
 		ServerTimeMs: now.UnixMilli(),
 	}
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.statusDTO(r, s.Tracker.All()))
+	writeJSON(w, s.statusDTO(r, s.Tracker.Live()))
 }
 
 // AircraftDTO is one entry of /api/aircraft. Optional values are null.
@@ -407,9 +434,9 @@ func toDTO(t *tracker.Track, now time.Time, home *Home) AircraftDTO {
 	if d.SeenS < 0 {
 		d.SeenS = 0
 	}
-	if t.MLAT {
+	if t.MLATPos {
 		d.Source = "MLAT"
-	} else if t.TISB {
+	} else if t.TISBPos {
 		d.Source = "TIS-B"
 	}
 	if m, _, ok := geo.FlightAltM(t.AltBaro, t.AltGeom, t.Ground); ok {
@@ -432,8 +459,7 @@ func toDTO(t *tracker.Track, now time.Time, home *Home) AircraftDTO {
 	if rate != nil {
 		d.VRateMs = ptr(*rate * 0.3048 / 60)
 	}
-	d.Emergency = (t.Emergency != "" && t.Emergency != "none") ||
-		t.Squawk == "7500" || t.Squawk == "7600" || t.Squawk == "7700"
+	d.Emergency = t.IsEmergency()
 	if home != nil {
 		home.apply(&d, t)
 	}
@@ -445,17 +471,13 @@ func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
 	out := make([]AircraftDTO, 0, len(all))
 	for i := range all {
 		d := toDTO(&all[i], now, home)
-		ei := einsatz.Input{Hex: d.Hex, Callsign: d.Flight, Category: d.Category}
-		if d.Squawk != "" {
-			ei.Squawks = []string{d.Squawk}
-		}
+		var in acdb.Info
 		if s.Lookup != nil {
-			in := s.Lookup(d.Hex)
+			in = s.Lookup(d.Hex)
 			d.Reg, d.Type, d.TypeDesc, d.ICAODesc, d.WTC, d.Country = in.Registration, in.TypeCode, in.TypeDesc, in.ICAODesc, in.WTC, in.Country
 			d.Operator = in.Operator
-			ei.Registration, ei.Operator, ei.Flags = in.Registration, in.Operator, in.MissionFlags()
 		}
-		d.Einsatz, d.EinsatzGrund = einsatz.Classify(ei)
+		d.Einsatz, d.EinsatzGrund = einsatz.Classify(in.Aircraft(&all[i]).Input)
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Hex < out[j].Hex })
@@ -463,7 +485,7 @@ func (s *Server) aircraftDTOs(all []tracker.Track) []AircraftDTO {
 }
 
 func (s *Server) aircraft(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.aircraftDTOs(s.Tracker.All()))
+	writeJSON(w, s.aircraftDTOs(s.Tracker.Live()))
 }
 
 // TrailDTO is returned by /api/aircraft/{hex}/trail.
@@ -500,6 +522,8 @@ func (s *Server) aircraftTrail(w http.ResponseWriter, r *http.Request) {
 
 // StreamEvent is the payload of one SSE "update" event.
 type StreamEvent struct {
+	// Config changes with the settings: the page then reads them again.
+	Config   int64         `json:"config"`
 	Status   StatusDTO     `json:"status"`
 	Aircraft []AircraftDTO `json:"aircraft"`
 }
@@ -523,8 +547,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
-		all := s.Tracker.All()
-		b, err := json.Marshal(StreamEvent{Status: s.statusDTO(r, all), Aircraft: s.aircraftDTOs(all)})
+		all := s.Tracker.Live()
+		b, err := json.Marshal(StreamEvent{Config: s.configChanged(), Status: s.statusDTO(r, all), Aircraft: s.aircraftDTOs(all)})
 		if err != nil {
 			return
 		}
@@ -540,7 +564,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// alarms serves GET /api/alarms: the alarm log, newest first.
+func (s *Server) configChanged() int64 {
+	if s.Config == nil {
+		return 0
+	}
+	return s.Config.Changed()
+}
+
+// alarms serves GET /api/alarms: a page of the alarm log (sort, order, page), newest first by default.
 func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 	if s.Alarms == nil && s.AlarmList == nil {
 		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
@@ -550,12 +581,29 @@ func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	q := r.URL.Query()
+	pg := store.AlarmPaging{Sort: q.Get("sort"), Desc: q.Get("order") != "asc", PerPage: store.PerPage}
+	if !store.ValidAlarmSort(pg.Sort) {
+		http.Error(w, "unknown sort order", http.StatusBadRequest)
+		return
+	}
+	if v := q.Get("page"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1e6 {
+			http.Error(w, "invalid page", http.StatusBadRequest)
+			return
+		}
+		pg.Page = n - 1
+	}
+	reply := func(l []alarm.Entry, total int, err string) {
+		if l == nil {
+			l = []alarm.Entry{}
+		}
+		writeJSON(w, map[string]interface{}{"total": total, "per_page": pg.PerPage, "page": pg.Page + 1, "alarms": s.trAlarms(r, l), "error": err})
+	}
 	if s.AlarmList != nil {
-		if l, err := s.AlarmList(); err == nil {
-			if l == nil {
-				l = []alarm.Entry{}
-			}
-			writeJSON(w, s.trAlarms(r, l))
+		if l, total, err := s.AlarmList(pg); err == nil {
+			reply(l, total, "")
 			return
 		}
 	}
@@ -563,7 +611,16 @@ func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, http.StatusServiceUnavailable, "err.web.alarms_unreachable")
 		return
 	}
-	writeJSON(w, s.trAlarms(r, s.Alarms.List()))
+	// Without the database the entries in memory, always newest first, and that some are missing.
+	l := s.Alarms.List()
+	total, from := len(l), pg.Page*pg.PerPage
+	if from > total {
+		from = total
+	}
+	if l = l[from:]; len(l) > pg.PerPage {
+		l = l[:pg.PerPage]
+	}
+	reply(l, total, s.msg(r, i18n.E("err.web.alarms_unreachable")))
 }
 
 // trAlarms translates the stored error texts of alarm log entries.

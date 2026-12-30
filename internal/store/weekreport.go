@@ -76,7 +76,7 @@ func (d *DB) PassCount(from, to time.Time) (int, error) {
 
 // WeekItems is DB.WeekItems on the open database.
 func (w *Writer) WeekItems(from, to time.Time) ([]WeekItem, error) {
-	db, err := w.current()
+	db, err := w.Current()
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (w *Writer) WeekItems(from, to time.Time) ([]WeekItem, error) {
 
 // PassCount is DB.PassCount on the open database.
 func (w *Writer) PassCount(from, to time.Time) (int, error) {
-	db, err := w.current()
+	db, err := w.Current()
 	if err != nil {
 		return 0, err
 	}

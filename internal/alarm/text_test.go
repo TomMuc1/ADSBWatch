@@ -55,7 +55,7 @@ func TestBodyFull(t *testing.T) {
 		"Hex: 3C6444",
 		"Kennzeichen: D-AIXA",
 		"Typ: A359",
-		"Flughöhe: 850 m (3500 ft, FL035)",
+		"Flughöhe: 850 m (3.500 ft, FL035)",
 		"2,3 km",
 		"NW (315°) vom Standort",
 		"463 km/h (250 kt)",
@@ -81,14 +81,14 @@ func TestBodyMinimal(t *testing.T) {
 }
 
 func TestBodyEnglishImperial(t *testing.T) {
-	if got, want := Subject("en", units.Imperial, full()), "ADS-B alert: DLH123 / D-AIXA – 2789 ft, 1.5 mi"; got != want {
+	if got, want := Subject("en", units.Imperial, full()), "ADS-B alert: DLH123 / D-AIXA – 2,789 ft, 1.5 mi"; got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
 	b := Body("en", units.Imperial, full())
 	for _, want := range []string{
 		"Rule: Tiefflug",
 		"23/11/2026 12:30:05 CET",
-		"Altitude: 2789 ft (FL035)",
+		"Altitude: 2,789 ft (FL035)",
 		"1.5 mi",
 		"NW (315°) from the location",
 		"288 mph (250 kt)",
@@ -104,7 +104,7 @@ func TestBodyEnglishImperial(t *testing.T) {
 // Aviation units are not repeated in brackets; below 1000 ft there is no flight level.
 func TestBodyAviation(t *testing.T) {
 	b := Body("en", units.Aviation, full())
-	for _, want := range []string{"2789 ft (FL035)\n", "1.3 NM", " 250 kt\n", "Descending 886 ft/min"} {
+	for _, want := range []string{"2,789 ft (FL035)\n", "1.3 NM", " 250 kt\n", "Descending 886 ft/min"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("body lacks %q:\n%s", want, b)
 		}
@@ -125,6 +125,17 @@ func TestBodyLanguages(t *testing.T) {
 		}
 		for _, system := range []string{units.Metric, units.Imperial} {
 			t.Logf("[%s %s] %s\n%s", lang, system, Subject(lang, system, full()), Body(lang, system, full()))
+		}
+	}
+}
+
+// Just west of north is 0 degrees, not 360.
+func TestBearingNorth(t *testing.T) {
+	for b, want := range map[float64]string{359.6: "N (0°)", 359.4: "N (359°)", 0.4: "N (0°)"} {
+		i := full()
+		i.Bearing = fp(b)
+		if body := Body("de", units.Metric, i); !strings.Contains(body, want) {
+			t.Errorf("%v: no %q in\n%s", b, want, body)
 		}
 	}
 }

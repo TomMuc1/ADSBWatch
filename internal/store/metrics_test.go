@@ -8,26 +8,25 @@ import (
 	"testing"
 	"time"
 
-	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/figures"
 )
 
 var minute0 = t0.Truncate(time.Minute)
 
-// rec is minute number i with msgs = v.
-func rec(i int, v float32) *metrics.Record {
-	r := &metrics.Record{TS: minute0.Add(time.Duration(i) * time.Minute), Values: metrics.NoValues()}
-	r.Values[metrics.Msgs] = metrics.Value{Avg: v, Min: v, Max: v}
-	return r
+// rec is a block of minute number i with v messages.
+func rec(i int, v int64) []*figures.Block {
+	b := figures.NewBlock(minute0.Add(time.Duration(i)*time.Minute).Unix(), figures.Minute)
+	b.Messages = v
+	return []*figures.Block{b}
 }
 
-func msgsAt(t *testing.T, d *DB, i int) float32 {
+func msgsAt(t *testing.T, d *DB, i int) int64 {
 	t.Helper()
-	var b []byte
-	if err := d.SQL.QueryRow(`SELECT data FROM metrics WHERE res = 60 AND ts = ?`, rec(i, 0).TS.UnixMilli()).Scan(&b); err != nil {
+	var n int64
+	if err := d.SQL.QueryRow(`SELECT messages FROM q1 WHERE ts = ?`, rec(i, 0)[0].TS).Scan(&n); err != nil {
 		t.Fatalf("minute %d: %v", i, err)
 	}
-	v := metrics.Decode(b)
-	return v[metrics.Msgs].Avg
+	return n
 }
 
 func TestMigrationV5ToV6AddsMetrics(t *testing.T) {
@@ -63,7 +62,7 @@ func TestMigrationV5ToV6AddsMetrics(t *testing.T) {
 		t.Fatalf("version %d", v)
 	}
 	for _, tbl := range []string{"passes", "positions", "alarms", "meta"} {
-		if n := count(t, d, `SELECT count(*) FROM `+tbl); n != 1 {
+		if n := count(t, d, `SELECT count(*) FROM `+tbl); n != map[bool]int{true: 5, false: 1}[tbl == "meta"] { // meta: also names_filled, pass_count, tracks_dense and tracks_dense_done
 			t.Errorf("%s: %d rows", tbl, n)
 		}
 	}
@@ -85,16 +84,16 @@ func TestMetricsWrittenAlone(t *testing.T) {
 	if err := w.Flush(t0); err != nil { // writes the "opened" event
 		t.Fatal(err)
 	}
-	w.AddMetrics(nil)
-	w.AddMetrics(rec(0, 1))
-	w.AddMetrics(rec(1, 2))
+	w.AddBlocks(nil)
+	w.AddBlocks(rec(0, 1))
+	w.AddBlocks(rec(1, 2))
 	if err := w.Flush(t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 2 || len(w.metrics) != 0 {
-		t.Fatalf("rows %d, waiting %d", n, len(w.metrics))
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1`); n != 2 || len(w.blocks) != 0 {
+		t.Fatalf("rows %d, waiting %d", n, len(w.blocks))
 	}
-	w.AddMetrics(rec(1, 7)) // the same minute again
+	w.AddBlocks(rec(1, 7)) // the same minute again
 	if err := w.Close(t0.Add(2 * time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +102,7 @@ func TestMetricsWrittenAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if n := count(t, d, `SELECT count(*) FROM metrics`); n != 2 || msgsAt(t, d, 1) != 7 {
+	if n := count(t, d, `SELECT count(*) FROM q1`); n != 2 || msgsAt(t, d, 1) != 7 {
 		t.Fatalf("after replace: %d rows", n)
 	}
 }
@@ -114,7 +113,7 @@ func TestMetricsAloneNeverWriteOnRead(t *testing.T) {
 	w.Now = func() time.Time { return t0.Add(10 * time.Minute) }
 	w.Flush(t0)
 	w.Flush(t0) // nothing left to write
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	last := w.lastAttempt
 	if _, err := w.DB(); err != nil || !w.lastAttempt.Equal(last) {
 		t.Fatalf("reading wrote: %v", err)
@@ -122,11 +121,11 @@ func TestMetricsAloneNeverWriteOnRead(t *testing.T) {
 	if err := w.Tick(t0.Add(59 * time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 0 {
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1`); n != 0 {
 		t.Fatalf("written too early: %d", n)
 	}
 	w.Tick(t0.Add(61 * time.Minute))
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 1 {
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1`); n != 1 {
 		t.Fatalf("not written with the periodic write: %d", n)
 	}
 }
@@ -154,6 +153,7 @@ func commits(t *testing.T, path string) int {
 
 func TestFlushIsOneTransaction(t *testing.T) {
 	w, p := newW(t)
+	w.Now = func() time.Time { return t0 } // the day is not over: it is not packed yet (passdays.go)
 	w.Flush(t0)
 	w.Flush(t0)
 	w.recalcWG.Wait()
@@ -163,7 +163,7 @@ func TestFlushIsOneTransaction(t *testing.T) {
 		}
 	}
 	for i := 0; i < 60; i++ {
-		w.AddMetrics(rec(i, 1))
+		w.AddBlocks(rec(i, 1))
 	}
 	addPass(w, 1, "abc123")
 	w.AddAlarm(AlarmRec{Rule: "R", Hex: "abc123", TS: t0, Trigger: t0, Status: "gesendet"})
@@ -190,23 +190,23 @@ func TestMetricsBufferWhileDatabaseIsGone(t *testing.T) {
 	if err := w.Flush(t0); err == nil {
 		t.Fatal("expected failure")
 	}
-	for i := 0; i < maxMetrics+100; i++ {
-		w.AddMetrics(rec(i, float32(i)))
+	for i := 0; i < maxBlocks+100; i++ {
+		w.AddBlocks(rec(i, int64(i)))
 	}
-	if len(w.metrics) != maxMetrics || len(w.queue) != 1 || w.dropped != 0 {
-		t.Fatalf("waiting: %d records, %d passes, %d dropped", len(w.metrics), len(w.queue), w.dropped)
+	if len(w.blocks) != maxBlocks || len(w.queue) != 1 || w.dropped != 0 {
+		t.Fatalf("waiting: %d records, %d passes, %d dropped", len(w.blocks), len(w.queue), w.dropped)
 	}
-	if err := w.Flush(t0.Add(RetryEvery)); err == nil || len(w.metrics) != maxMetrics {
-		t.Fatalf("records lost on failure: %v, %d", err, len(w.metrics))
+	if err := w.Flush(t0.Add(RetryEvery)); err == nil || len(w.blocks) != maxBlocks {
+		t.Fatalf("records lost on failure: %v, %d", err, len(w.blocks))
 	}
 	cur = good
 	if err := w.Flush(t0.Add(2 * RetryEvery)); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != maxMetrics || count(t, w.db, `SELECT count(*) FROM positions`) != 1 {
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1`); n != maxBlocks || positions(t, w.db) != 1 {
 		t.Fatalf("rows %d", n)
 	}
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics WHERE ts < `+strconv.FormatInt(rec(100, 0).TS.UnixMilli(), 10)); n != 0 {
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1 WHERE ts < `+strconv.FormatInt(rec(100, 0)[0].TS, 10)); n != 0 {
 		t.Errorf("oldest records not dropped: %d", n)
 	}
 	w.Close(t0.Add(time.Hour))
@@ -215,17 +215,17 @@ func TestMetricsBufferWhileDatabaseIsGone(t *testing.T) {
 func TestMetricsFailedWriteKeepsEverything(t *testing.T) {
 	w, _ := newW(t)
 	w.Flush(t0)
-	if _, err := w.mdb.SQL.Exec(`ALTER TABLE metrics RENAME TO gone`); err != nil {
+	if _, err := w.mdb.SQL.Exec(`ALTER TABLE q1 RENAME TO gone`); err != nil {
 		t.Fatal(err)
 	}
 	addPass(w, 1, "abc123")
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	if err := w.Flush(t0.Add(time.Minute)); err == nil {
 		t.Fatal("expected failure")
 	}
 	// The reception values wait, the pass is written all the same.
-	if len(w.metrics) != 1 || len(w.queue) != 0 || count(t, w.db, `SELECT count(*) FROM passes`) != 1 {
-		t.Fatalf("buffers: %d records, %d passes", len(w.metrics), len(w.queue))
+	if len(w.blocks) != 1 || len(w.queue) != 0 || count(t, w.db, `SELECT count(*) FROM passes`) != 1 {
+		t.Fatalf("buffers: %d records, %d passes", len(w.blocks), len(w.queue))
 	}
 }
 
@@ -233,13 +233,13 @@ func TestMetricsOnPathChange(t *testing.T) {
 	w, p := newW(t)
 	first := *p
 	w.Flush(t0)
-	w.AddMetrics(rec(0, 1))
+	w.AddBlocks(rec(0, 1))
 	*p = filepath.Join(t.TempDir(), "new.db")
 	if err := w.Flush(t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// What waited belongs to the old database; the new one starts afresh.
-	if n := count(t, w.mdb, `SELECT count(*) FROM metrics`); n != 0 {
+	if n := count(t, w.mdb, `SELECT count(*) FROM q1`); n != 0 {
 		t.Errorf("new database has %d records", n)
 	}
 	old, err := OpenMetrics(MetricsPath(first))

@@ -33,12 +33,28 @@
     if (unit(kind).size !== 1) v = round(conv(kind, v), INPUT_DIGITS[kind]);
     return String(v).replace(".", I18N.num(1.5, 1).charAt(1));
   }
-  // fromInput parses a field (comma or point) into the metric value:
-  // null if the field is empty, NaN if it is not a number.
+  // An altitude may be typed with thousands separators, as it is shown everywhere: 10.000, 10,000, 10 000.
+  var GROUPED = /^[+-]?[1-9]\d{0,2}([.,'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:(?!\1)[.,]\d+)?$/;
+  // In other numbers one separator with three digits behind it can be meant either way.
+  var UNCLEAR = /^[+-]?([1-9]\d{0,2})[.,](\d{3})$/;
+  // number parses what was typed (comma or point as the decimal sign), NaN if it is no number.
+  function number(s) { return s.trim() === "" ? NaN : Number(s.trim().replace(",", ".")); }
+  // unclear explains why a number that is no altitude is refused, "" if it is clear.
+  function unclear(s) {
+    var m = UNCLEAR.exec(String(s).trim()), rest;
+    if (!m) return "";
+    rest = m[2].replace(/0+$/, "");
+    return t("number.unclear", { value:m[0], whole:m[1] + m[2],
+      decimal:m[1] + (rest && I18N.num(1.5, 1).charAt(1) + rest + (rest.length === 3 ? "0" : "")) });
+  }
+  // fromInput parses a field into the metric value: null if the field is empty, NaN if it is not a number or unclear.
   function fromInput(kind, s) {
-    s = String(s).trim().replace(",", ".");
+    s = String(s).trim();
     if (s === "") return null;
-    var v = Number(s), size = unit(kind).size;
+    var g = kind === "alt" && GROUPED.exec(s);
+    if (g) s = s.split(g[1]).join("");
+    else if (kind !== "alt" && unclear(s)) return NaN;
+    var v = number(s), size = unit(kind).size;
     if (!isFinite(v)) return NaN;
     return size === 1 ? v : round(v * size, STORE_DIGITS[kind]);
   }
@@ -49,6 +65,8 @@
     num: num,
     toInput: toInput,
     fromInput: fromInput,
+    number: number,
+    unclear: unclear,
     dist: function(v, digits) { return text("dist", v, digits); },
     alt: function(v, digits) { return text("alt", v, digits); },
     speed: function(v, digits) { return text("speed", v, digits); },

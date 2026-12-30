@@ -49,13 +49,7 @@ func TestSettingsPassword(t *testing.T) {
 			t.Errorf("backup contains %s", k)
 		}
 	}
-	apply, err := s.PrepareImport([]byte(`{"settings_password":"x:y","settings_secret":"z","timezone":""}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := apply(); err != nil {
-		t.Fatal(err)
-	}
+	s = importInto(t, s, []byte(`{"settings_password":"x:y","settings_secret":"z","timezone":""}`))
 	if !s.CheckSettingsPassword("test-pass-1") || !bytes.Equal(first, s.SettingsSecret()) {
 		t.Error("restore changed the lock")
 	}

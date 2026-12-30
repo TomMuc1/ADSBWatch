@@ -5,8 +5,7 @@ package web
 import (
 	"log"
 	"net/http"
-	"path/filepath"
-	"time"
+	"strings"
 
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/i18n"
@@ -36,7 +35,7 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	}
 	setHeaders := func() {
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", `attachment; filename="adsbwatch-backup-`+now.In(loc).Format("2006-01-02-1504")+`.zip"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="adsbwatch_backup_`+now.In(loc).Format("2006-01-02_1504")+`.zip"`)
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	if r.Method == http.MethodHead {
@@ -50,19 +49,26 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	}
 	// The outcome unless the handler gets to its end or to a known failure.
 	var jobErr error = i18n.E("err.backup.aborted")
-	defer func() { s.jobs.finish(s.now(), jobErr) }()
+	release := s.pending.hold()
+	note := ""
+	defer func() { release(s.now()); s.jobs.finishNote(s.now(), jobErr, note) }()
 
-	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Metrics: s.MetricsCopy, Aircraft: s.ACCopy, List: s.RefCopy}
+	src := backup.Source{Dir: s.ACDir(), Overflights: s.DBCopy, Metrics: s.MetricsCopy, Aircraft: s.ACCopy, List: s.RefCopy, Size: s.DBBytes, Free: s.Free}
 	if s.Config != nil {
 		src.Settings = s.Config.Export
 	}
-	bundle, err := backup.Prepare(src)
+	bundle, err := backup.Prepare(r.Context(), src)
+	if err == nil {
+		defer bundle.Close() // runs before the slot is freed: the copies are gone by then
+	}
+	if r.Context().Err() != nil {
+		panic(http.ErrAbortHandler) // the browser has gone, or the service ends: no empty file
+	}
 	if err != nil {
 		jobErr = i18n.E("err.download.copy", "error", err)
 		http.Error(w, s.msg(r, jobErr), http.StatusConflict)
 		return
 	}
-	defer bundle.Close() // runs before the slot is freed: the copies are gone by then
 
 	setHeaders()
 	if err := bundle.Write(w, now); err != nil {
@@ -70,32 +76,37 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler) // headers are out: cut the connection, no half file
 	}
 	jobErr = nil
+	if len(bundle.Missing) > 0 { // no backup to rely on
+		note = i18n.PackKey("settings.dbs.downloaded_without", "names", strings.Join(bundle.Missing, ", "))
+		return
+	}
 	if s.BackupState != nil {
-		if err := s.BackupState.Update(func(st *backup.State) { st.LastDownload = now.UnixMilli() }); err != nil {
+		if err := s.BackupState.Update(func(st *backup.State) {
+			if !st.Damage.Any() { // a copy of a damaged database is no backup
+				st.LastDownload, st.Missing = now.UnixMilli(), backup.PerFile{}
+			}
+		}); err != nil {
 			log.Printf("backup: %v", err)
 		}
 	}
 }
 
+// Values of reminderDTO.State.
+const (
+	reminderNone    = "none"    // nothing downloaded yet, but the first 30 days are not over
+	reminderOK      = "ok"      // downloaded within the last 30 days
+	reminderDue     = "due"     // longer ago, or never
+	reminderDamaged = "damaged" // a database is damaged: do not ask for a copy of it (SPEC 8)
+)
+
 type reminderDTO struct {
-	Due bool `json:"due"`
+	State string `json:"state"`
 	// Days since the last download, null = never downloaded.
-	Days         *int          `json:"days"`
-	LastDownload *int64        `json:"last_download"`
-	Auto         autoBackupDTO `json:"auto"`
+	Days         *int   `json:"days"`
+	LastDownload *int64 `json:"last_download"`
 }
 
-type autoBackupDTO struct {
-	Enabled bool   `json:"enabled"`
-	Dir     string `json:"dir,omitempty"`
-	Newest  int64  `json:"newest_ms,omitempty"`
-	Count   int    `json:"count"`
-	Bytes   int64  `json:"bytes"`
-	Error   string `json:"error,omitempty"`
-}
-
-// backupReminder serves GET /api/backup/reminder: whether a download is overdue, and the
-// state of the automatic backup for the settings page.
+// backupReminder serves GET /api/backup/reminder: the dot at "Settings" and its reason.
 func (s *Server) backupReminder(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
@@ -110,47 +121,17 @@ func (s *Server) backupReminder(w http.ResponseWriter, r *http.Request) {
 		log.Printf("backup: %v", err)
 	}
 	st := s.BackupState.Load()
-	out := reminderDTO{Due: st.Due(now)}
-	if st.LastDownload > 0 {
-		days := int(now.Sub(time.UnixMilli(st.LastDownload)) / (24 * time.Hour))
-		if days < 0 {
-			days = 0
-		}
-		out.Days, out.LastDownload = &days, &st.LastDownload
+	out := reminderDTO{State: reminderNone}
+	switch {
+	case st.Damage.Any():
+		out.State = reminderDamaged
+	case st.Due(now):
+		out.State = reminderDue
+	case st.LastDownload > 0:
+		out.State = reminderOK
 	}
-	if s.BackupDir != "" {
-		a := autoBackupDTO{Enabled: true, Dir: s.BackupDir}
-		if filepath.Base(a.Dir) == ".adsbwatch-backups" { // in the home folder
-			a.Dir = "~/" + filepath.Base(a.Dir)
-		}
-		if st.AutoError != "" {
-			a.Error = i18n.Unpack(s.lang(r), st.AutoError)
-		}
-		sum, err := backup.Summary(s.BackupDir)
-		if err != nil {
-			a.Error = err.Error()
-		} else if sum.Count > 0 {
-			a.Newest, a.Count, a.Bytes = sum.Newest.UnixMilli(), sum.Count, sum.Bytes
-		}
-		out.Auto = a
+	if d, ok := st.Days(now); ok {
+		out.Days, out.LastDownload = &d, &st.LastDownload
 	}
 	writeJSON(w, out)
-}
-
-// backupDismiss serves POST /api/backup/reminder/dismiss {}: remind again in 30 days.
-func (s *Server) backupDismiss(w http.ResponseWriter, r *http.Request) {
-	var req struct{}
-	if !s.postJSON(w, r, &req) {
-		return
-	}
-	if s.BackupState == nil {
-		s.httpError(w, r, http.StatusNotFound, "err.web.not_available")
-		return
-	}
-	now := s.now()
-	if err := s.BackupState.Update(func(st *backup.State) { st.Dismissed = now.UnixMilli() }); err != nil {
-		s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
-		return
-	}
-	writeJSON(w, map[string]interface{}{"ok": true})
 }

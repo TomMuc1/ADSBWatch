@@ -10,9 +10,12 @@ var Cells = (function() {
     dist: 6, brg: 8, track: 4, squawk: 4, rssi: 6, seen: 5, src: 5, cat: 2, einsatz: 18,
     // the other pages
     typefull: 24, squawks: 14, sources: 18, time: 20, last_seen: 28, count: 8, share: 8, details: 8,
-    rule: 21, recipients: 30, status: 20, attempt: 3, error: 40, event: 60, level: 13,
+    rule: 21, recipients: 30, status: 23, attempt: 3, error: 40, event: 60, level: 13,
     positions: 7, min_height: 7, max_height: 7, min_dist: 7, alarm: 9, day: 31, number: 9
   };
+  // type is what is shown as the type of an aircraft everywhere: its code, like A320, else its name; never the ICAO
+  // description of the kind of aircraft, like L2J.
+  function type(code, desc) { return code || (/^[A-Z][0-9C][A-Z-]$/.test(desc || "") ? "" : desc) || "–"; }
   // One character each, a flag (two regional indicators) counts as one.
   function chars(s) { return s.match(/[\u{1F1E6}-\u{1F1FF}]{2}|[\s\S]/gu) || []; }
   function short(text, max) {
@@ -66,5 +69,5 @@ var Cells = (function() {
     var cell = e.target.closest("td[data-full]");
     if (cell && !e.target.closest("a")) open(cell);
   }, true);
-  return { td: td, free: make, MAX: MAX };
+  return { type: type, td: td, free: make, MAX: MAX };
 })();

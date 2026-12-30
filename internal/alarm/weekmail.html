@@ -80,7 +80,7 @@
       {{- end}}
     </tr></table>
     {{- end}}
-    <div style="font-size:14px;padding:14px 0 16px;"><span style="color:#6e6e73;">{{.ReachLabel}}</span>&nbsp;&nbsp;{{if .ReachRed}}<span style="color:#c62828;font-weight:600;">{{.ReachValue}}</span>{{else}}{{.ReachValue}}{{end}}</div>
+    {{if .ReachLabel}}<div style="font-size:14px;padding:14px 0 16px;"><span style="color:#6e6e73;">{{.ReachLabel}}</span>&nbsp;&nbsp;{{if .ReachRed}}<span style="color:#c62828;font-weight:600;">{{.ReachValue}}</span>{{else}}{{.ReachValue}}{{end}}</div>{{end}}
     {{- if .RangeBars}}
     <div style="font-size:13px;color:#6e6e73;padding:4px 0 2px;">{{.RangeTitle}}</div>
     {{template "bars" .RangeBars}}

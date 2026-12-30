@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon_32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon_192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>ADSBWatch</title>
 <link rel="stylesheet" href="vendor/leaflet.css">
@@ -19,7 +19,6 @@
 <style>
   html, body { height:100%; }
   body { display:flex; flex-direction:column; }
-  #banner { display:none; padding:8px 14px; background:var(--bad); color:#fff; }
   main { flex:1; min-height:0; display:flex; }
   #map { flex:1; min-width:0; position:relative; }
   #split { width:6px; cursor:col-resize; background:var(--page); border-left:1px solid var(--line); flex:none; touch-action:none; position:relative; }
@@ -105,8 +104,8 @@
   html[data-map="dark"] .circlelbl { text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000; }
   .ac .lbl { position:absolute; left:16px; top:-8px; white-space:nowrap; font-size:11px; font-weight:600; color:#111; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff; pointer-events:none; }
   .ac.sel svg { filter:drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ff0); }
-  #info { position:absolute; right:10px; bottom:24px; z-index:1000; max-width:200px; display:none; }
-  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; table-layout:fixed; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; }
+  #info { position:absolute; right:10px; bottom:24px; z-index:1000; width:290px; max-width:calc(100% - 20px); display:none; }
+  #info h2 { font-size:14px; margin:0 0 4px; } #info table { width:100%; table-layout:fixed; } #info td { border:0; padding:1px 4px 1px 0; white-space:normal; vertical-align:top; overflow-wrap:anywhere; } #info td.lb { width:42%; color:var(--mut); }
   #info .op { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #info .x { float:right; cursor:pointer; padding:0 4px; }
   tbody tr { cursor:pointer; } tr.sel td { background:rgba(255,215,0,.25); }
@@ -123,7 +122,6 @@
 </style>
 </head>
 <body>
-<div id="banner"></div>
 <main>
 <div id="map"><div id="info"></div><button id="sideTog" type="button" title="Show/hide side column" data-i18n-title="map.side_toggle">◂ ▸</button></div>
 <div id="split" title="Drag to change the width" data-i18n-title="map.split"><div id="grip" aria-hidden="true">⋮</div></div>
@@ -202,7 +200,7 @@ var COLS = [
   { k:"gs", title:U.sym("speed"), num:1, v:function(a){return a.gs_kmh;}, f:function(a){return U.num("speed", a.gs_kmh);} },
   { k:"gskt", title:"kt", num:1, v:function(a){return a.gs_kt;}, f:function(a){return fmt(a.gs_kt,0);} },
   { k:"dist", title:t("list.col.distance", {unit:U.sym("dist")}), num:1, v:function(a){return a.dist_km;}, f:function(a){return U.num("dist", a.dist_km);} },
-  { k:"brg", title:t("list.col.bearing"), v:function(a){return a.bearing;}, f:function(a){return a.bearing==null ? "–" : compass(a.bearing)+" "+fmt(a.bearing,0)+"°";} },
+  { k:"brg", title:t("list.col.bearing"), v:function(a){return a.bearing;}, f:function(a){return a.bearing==null ? "–" : compass(a.bearing)+" "+degrees(a.bearing);} },
   { k:"track", title:t("list.col.heading"), num:1, v:function(a){return a.track;}, f:function(a){return a.track==null ? "–" : fmt(a.track,0)+"°";} },
   { k:"squawk", title:t("list.col.squawk"), v:function(a){return a.squawk||"";} },
   { k:"rssi", title:t("list.col.signal"), num:1, v:function(a){return a.rssi;}, f:function(a){return a.rssi==null ? "–" : fmt(a.rssi,1);} },
@@ -225,8 +223,9 @@ var colSel = (function() {
   localStorage.setItem("adsbw.colsV", "7"); return DEF_COLS.slice();
 })();
 var FILT = { mode:"all", rad:null, from:null, to:null }, allData = [];
-function globMatch(p, s) {
+function globMatch(p, s) { // like selection.Match on the server: an unknown value never fits
   p = String(p).trim().toUpperCase(); s = String(s || "").trim().toUpperCase();
+  if (!s) return false;
   var parts = p.split("*");
   if (parts.length === 1) return p === s;
   if (s.indexOf(parts[0]) !== 0) return false;
@@ -235,14 +234,20 @@ function globMatch(p, s) {
   var last = parts[parts.length - 1];
   return s.length >= last.length && s.slice(s.length - last.length) === last;
 }
+function entryFits(e, a) {
+  return globMatch(e, a.hex) || globMatch(e, a.flight) || globMatch(e, a.type) || globMatch(e.replace(/-/g, ""), String(a.reg || "").replace(/-/g, ""));
+}
 /* mirrors alarm.Match on the server (without lockout); uses only data from the stream */
 function matchRule(r, a) {
   if (!a.has_pos || !a.pos_fresh || a.ground || a.alt_m == null || a.dist_km == null) return false;
   if (a.alt_m < r.height_from_m || a.alt_m > r.height_to_m || a.dist_km > r.radius_km) return false;
   if (r.category && r.category.toUpperCase() !== String(a.category || "").toUpperCase()) return false;
-  if (r.hex && r.hex.length && r.hex.map(function(x){ return String(x).toLowerCase(); }).indexOf(String(a.hex).toLowerCase()) < 0) return false;
-  if (r.callsign && !globMatch(r.callsign, a.flight)) return false;
+  if (r.match && r.match.length && !r.match.some(function(e){ return entryFits(e, a); })) return false;
   if (r.emergency_only && !a.emergency) return false;
+  if (r.einsatz) { // like einsatzMatches on the server: "unsure" (mil?, gov?) counts, too
+    var kind = String(a.einsatz || "").replace("?", "");
+    if (r.einsatz === "any" ? kind !== "mil" && kind !== "gov" : kind !== r.einsatz) return false;
+  }
   return true;
 }
 function activeRules() { return cfg && cfg.alarm && cfg.alarm.rules ? cfg.alarm.rules.filter(function(r){ return r.enabled; }) : []; }
@@ -254,6 +259,7 @@ function passes(a) {
   }
   var rad = FILT.rad, from = FILT.from, to = FILT.to;
   if (FILT.mode === "zone" && cfg) {
+    if (!a.pos_fresh) return false; // like the server
     rad = cfg.zone.radius_km; from = cfg.zone.height_from_m; to = cfg.zone.height_to_m;
   }
   if (rad != null && (a.dist_km == null || a.dist_km > rad)) return false;
@@ -266,13 +272,11 @@ function readFilter() {
   FILT.mode = document.querySelector('input[name="fmode"]:checked').value;
   var r = U.fromInput("dist", $("fRad").value), f = U.fromInput("alt", $("fFrom").value), u = U.fromInput("alt", $("fTo").value);
   var bad = [r, f, u].some(function(x){ return x !== x; });
-  $("fInfo").style.color = bad ? "var(--bad)" : "var(--mut)";
-  if (bad) { $("fInfo").textContent = t("list.filter_numbers"); return; }
-  FILT.rad = r; FILT.from = f; FILT.to = u;
-  var nAct = (FILT.mode !== "all" ? 1 : 0) + (r != null ? 1 : 0) + (f != null || u != null ? 1 : 0);
+  if (!bad) { FILT.rad = r; FILT.from = f; FILT.to = u; } // else the last valid ones go on
+  var nAct = (FILT.mode !== "all" ? 1 : 0) + (FILT.rad != null ? 1 : 0) + (FILT.from != null || FILT.to != null ? 1 : 0);
   $("fBtn").textContent = nAct ? t("list.filter_active", {n:nAct}) : t("list.filter");
-  var needHouse = (FILT.mode === "zone" || FILT.mode === "rule" || r != null || f != null || u != null) && !(cfg && cfg.house.lat != null);
-  refilter(needHouse ? t("list.filter_no_home") : "");
+  var needHouse = (FILT.mode === "zone" || FILT.mode === "rule" || FILT.rad != null) && !(cfg && cfg.house.lat != null);
+  refilter(bad ? U.unclear($("fRad").value) || t("list.filter_numbers") : needHouse ? t("list.filter_no_home") : "");
 }
 function refilter(msg) {
   data = allData.filter(passes);
@@ -290,6 +294,7 @@ function fmt(n, d) { return n==null ? "–" : I18N.num(Number(n), d); }
 var DIRS = t("map.compass").split(",");
 document.querySelectorAll("[data-unit]").forEach(function(e) { e.textContent = U.sym(e.getAttribute("data-unit")); });
 function compass(deg) { return DIRS[Math.round(deg / 22.5) % 16]; }
+function degrees(deg) { return fmt(Math.round(deg) % 360, 0) + "°"; } // 359.6 is 0
 function $(id) { return document.getElementById(id); }
 
 var haveReg = false; // the "Kennzeichen" column only appears once the database knows any registration
@@ -342,25 +347,24 @@ function render() {
   });
 }
 
-function setBanner(msg) { var b = $("banner"); b.style.display = msg ? "block" : "none"; b.textContent = msg || ""; }
-
-var lastEvent = 0, es = null;
+var lastEvent = 0, es = null, cfgSeen = null;
 function apply(r) {
-  failures = 0; lastEvent = Date.now(); setBanner(null);
+  failures = 0; lastEvent = Date.now();
   allData = r.aircraft || []; var st = r.status;
   var hr = allData.some(function(a){ return a.reg; }); if (hr !== haveReg) { haveReg = hr; buildHead(); }
   $("dot").className = "dot " + (st.online ? "ok" : "bad");
   $("recv").textContent = (st.online ? t("map.receiver_online") : t("map.receiver_offline") + (st.last_error ? " (" + st.last_error + ")" : "")) +
-    (Math.abs(st.clock_skew_s) > 30 ? " · " + t("map.clock_skew", {s:fmt(st.clock_skew_s, 0)}) : "");
-  $("count").textContent = tn("map.count", st.aircraft, {pos:st.with_position});
-  $("rate").textContent = t("map.rate", {n:fmt(st.msg_per_sec, 0)});
+    (st.online && Math.abs(st.clock_skew_s) > 30 ? " · " + t("map.clock_skew", {s:fmt(st.clock_skew_s, 0)}) : "");
+  $("count").textContent = st.online ? tn("map.count", st.aircraft, {pos:st.with_position}) : "–";
+  $("rate").textContent = st.online ? t("map.rate", {n:fmt(st.msg_per_sec, 0)}) : "–";
   var di = $("dbInfo");
   if (st.db) {
-    di.textContent = st.db.ok ? t("map.db_ok") : st.db.buffered ? t("map.db_down_buffered", {n:st.db.buffered}) : t("map.db_down");
+    di.textContent = st.db.ok ? t("map.db_ok") : st.db.full ? t("map.db_full", {n:st.db.buffered}) : st.db.buffered ? t("map.db_down_buffered", {n:st.db.buffered}) : t("map.db_down");
     di.style.color = st.db.ok ? "" : "#ff6b6b"; di.title = st.db.error || st.db.path || "";
   } else { di.textContent = t("map.db_none"); di.style.color = ""; di.title = ""; }
   $("dbDot").className = "dot" + (st.db ? st.db.ok ? " ok" : " bad" : "");
   readFilter();
+  if (r.config !== cfgSeen) { cfgSeen = r.config; loadConfig(); } // at the start and after each change, also from another window
 }
 var connectedAt = 0;
 function connect() {
@@ -368,19 +372,29 @@ function connect() {
   connectedAt = Date.now();
   es = new EventSource("/api/stream");
   es.addEventListener("update", function(e) { try { apply(JSON.parse(e.data)); } catch (err) { console.error(err); } });
-  es.onerror = function() { $("dot").className = "dot bad"; $("recv").textContent = t("map.no_connection"); };
+  es.onerror = lost;
+}
+// Without the service nothing on the page is current: no figures, and the aircraft go after 60 s like in operation (SPEC 3).
+function lost() {
+  $("dot").className = "dot bad"; $("recv").textContent = lastEvent ? t("map.retrying") : t("map.no_connection");
+  $("count").textContent = $("rate").textContent = $("dbInfo").textContent = "–"; $("dbInfo").style.color = $("dbInfo").title = "";
+  $("dbDot").className = "dot none";
+  if (allData.length && Date.now() - lastEvent > 60000) { allData = []; readFilter(); }
 }
 // Watchdog: after sleep the browser may keep a dead connection "open" without any error, so a
 // silent stream is always replaced (at most every 5 s), whatever its readyState says.
 function stale() { return Date.now() - lastEvent > 5000; }
 setInterval(function() {
-  if (!stale()) return;
-  if (lastEvent) setBanner(t("map.retrying"));
+  if (document.hidden || !stale()) return;
+  if (lastEvent) lost();
   if (Date.now() - connectedAt > 5000) connect();
 }, 2000);
 // Waking up: tab visible again, page restored from cache or network back → reconnect at once.
-function wake() { if (document.visibilityState !== "hidden" && lastEvent && stale()) connect(); }
-document.addEventListener("visibilitychange", wake);
+function wake() { if (document.visibilityState !== "hidden" && (!es || lastEvent && stale())) connect(); }
+// Nobody looks at a hidden page: it gets nothing.
+document.addEventListener("visibilitychange", function() {
+  if (document.hidden) { if (es) { es.close(); es = null; } } else wake();
+});
 window.addEventListener("pageshow", wake);
 window.addEventListener("online", wake);
 
@@ -420,10 +434,13 @@ legend.addTo(map);
 L.DomEvent.disableClickPropagation($("info"));
 /* fixed start view (K6-4, zoom and shift measured on a real screen): fractional zoom, house centred horizontally and CENTER_SHIFT_PX below the map centre */
 var CENTER_ZOOM = 6.59, CENTER_SHIFT_PX = 52;
+// from there zoomed out until two more 50 km rings fit in above and below, whatever the height of the map
 function centerView() {
   if (!cfg || cfg.house.lat == null || cfg.house.lon == null) { fitAll(); return; }
-  var p = map.project(L.latLng(cfg.house.lat, cfg.house.lon), CENTER_ZOOM).subtract([0, CENTER_SHIFT_PX]);
-  map.setView(map.unproject(p, CENTER_ZOOM), CENTER_ZOOM, { animate:false });
+  var house = L.latLng(cfg.house.lat, cfg.house.lon), half = Math.max(1, map.getSize().y / 2);
+  var ringPx = map.project(house, CENTER_ZOOM).y - map.project([house.lat + 50 / 111.32, house.lng], CENTER_ZOOM).y;
+  var scale = half / (half + 2 * ringPx), zoom = CENTER_ZOOM + Math.log2(scale);
+  map.setView(map.unproject(map.project(house, zoom).subtract([0, CENTER_SHIFT_PX * scale]), zoom), zoom, { animate:false });
 }
 var centerCtl = L.control({ position:"topleft" });
 centerCtl.onAdd = function() { var b = document.createElement("button"); b.type = "button"; b.textContent = t("map.center"); b.id = "centerBtn"; b.onclick = function(e) { e.stopPropagation(); centerView(); }; return b; };
@@ -474,9 +491,9 @@ function drawHouse() {
   if (!cfg || cfg.house.lat == null || cfg.house.lon == null) return;
   var ll = [cfg.house.lat, cfg.house.lon];
   houseMarker = L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon:locationIcon() }).addTo(map);
-  // round distances in the displayed unit: 50…450 km, else 25…250 mi or NM
-  var unitKm = U.size("dist"), step = unitKm === 1 ? 50 : 25, last = unitKm === 1 ? 450 : 250;
-  for (var n = step; n <= last; n += step) {
+  // 12 rings at round distances in the displayed unit: 50…600 km, else 25…300 mi or NM
+  var unitKm = U.size("dist"), step = unitKm === 1 ? 50 : 25;
+  for (var n = step; n <= 12 * step; n += step) {
     var km = n * unitKm;
     L.circle(ll, { radius:km * 1000, color:ringColor(), weight:1, opacity:1, fill:false, interactive:false }).addTo(ringLayer);
     L.marker([ll[0] - km / 111.32, ll[1]], { interactive:false, keyboard:false, icon:L.divIcon({ className:"", iconSize:[0,0], html:'<div class="ringlbl" style="transform:translate(-50%,calc(-50% - 8px))">' + U.dist(km, 0) + '</div>' }) }).addTo(ringLayer);
@@ -509,14 +526,12 @@ function fillRules() {
   if (rules.some(function(r){ return r.name === old; })) sel.value = old;
 }
 function loadConfig() {
-  return fetch("/api/config").then(function(r){ return r.json(); }).then(function(c){ var first = !cfg; cfg = c; useDisplay(c); drawHouse(); if (first) startView(); }).catch(function(){});
+  return fetch("/api/config").then(function(r){ return r.json(); }).then(function(c){ var first = !cfg; cfg = c; useDisplay(c); drawHouse(); if (first) startView(); }).catch(function(){ cfgSeen = null; });
 }
 function useDisplay(c) { if (c.display) { I18N.display = c.display; updateMap(); } }
-// Back from another tab (e.g. the settings): take over changed display settings without a reload.
+// Back from another tab: maybe locked or unlocked on the settings page.
 document.addEventListener("visibilitychange", function() {
-  if (document.visibilityState === "hidden") return;
-  checkLock(); // locked or unlocked on the settings page
-  fetch("/api/config").then(function(r){ return r.json(); }).then(useDisplay).catch(function(){});
+  if (document.visibilityState !== "hidden") checkLock();
 });
 var houseCtl = L.control({ position:"topleft" });
 houseCtl.onAdd = function() {
@@ -570,7 +585,7 @@ map.on("click", function(e) {
       if (!x.ok) { checkLock(); alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
       refreshSettingsHint();
       return loadConfig();
-    });
+    }, function() { alert(t("common.unreachable")); });
 });
 // One-line label as configured (display.labels): name with fallbacks, then the flight level or the type.
 function labelFor(a) {
@@ -693,10 +708,10 @@ function showInfo() {
   var h = document.createElement("h2"); h.append(ExtLink.call(ids(a)), " · ", a.reg ? ExtLink.reg(ids(a)) : ExtLink.hex(ids(a)));
   box.appendChild(x); box.appendChild(h);
   var rows = [
-    [t("map.info.type"), a.type ? a.type + (a.type_desc ? " – " + a.type_desc : "") + (a.icao_desc ? " (" + a.icao_desc + ")" : "") : "–"], [t("map.info.country"), a.country || "–"],
+    [t("map.info.type"), Cells.type(a.type, a.type_desc) + (a.type && a.type_desc ? " – " + a.type_desc : "")], [t("map.info.country"), a.country || "–"],
     [t("map.info.altitude"), a.ground ? t("map.ground") : a.alt_m == null ? "–" : altText(a)],
     [t("map.info.distance"), a.dist_km == null ? "–" : t("map.info.dist_slant", {dist:U.dist(a.dist_km, 2), slant:U.dist(a.slant_km, 2)})],
-    [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + fmt(a.bearing,0) + "°)"],
+    [t("map.info.bearing"), a.bearing == null ? "–" : compass(a.bearing) + " (" + degrees(a.bearing) + ")"],
     [t("map.info.gps_alt"), a.alt_geom_ft == null ? "–" : U.sym("alt") === "ft" ? U.alt(a.alt_geom_ft*0.3048) : fmt(a.alt_geom_ft,0) + " ft (" + U.alt(a.alt_geom_ft*0.3048) + ")"],
     [t("map.info.speed"), a.gs_kmh == null ? "–" : U.speed(a.gs_kmh) + (U.sym("speed") === "kt" ? "" : " (" + fmt(a.gs_kt,0) + " kt)")],
     [t("map.info.heading"), a.track == null ? "–" : fmt(a.track,0) + "°"],
@@ -709,10 +724,10 @@ function showInfo() {
   if (a.reg) rows.unshift([t("list.col.hex"), ExtLink.hex(ids(a))]);
   if (a.operator) { // only when known; one line with "…", full name as tooltip
     var op = document.createElement("span"); op.className = "op"; op.textContent = a.operator; op.title = a.operator;
-    rows.splice(a.reg ? 2 : 1, 0, [null, op]); // directly below the type
+    rows.splice(a.reg ? 2 : 1, 0, [t("list.col.operator"), op]); // directly below the type
   }
   var tb = document.createElement("table");
-  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(Cells.free(r[1])); tb.appendChild(tr); });
+  rows.forEach(function(r) { var tr = document.createElement("tr"); tr.appendChild(Cells.free(r[0], "lb")); tr.appendChild(Cells.free(r[1])); tb.appendChild(tr); });
   box.appendChild(tb); box.style.display = "block";
 }
 
@@ -777,7 +792,7 @@ function resized() { map.invalidateSize(); }
   window.addEventListener("resize", function() { var w2 = parseInt(localStorage.getItem("adsbw.sidew"), 10); if (w2) setSideW(w2); resized(); });
   resized();
 })();
-buildHead(); connect(); loadConfig();
+buildHead(); connect();
 });
 </script>
 </body>

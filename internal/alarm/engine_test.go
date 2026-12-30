@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/config"
+	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
 	"adsbwatch/internal/tracker"
 )
@@ -193,13 +195,14 @@ func TestFilters(t *testing.T) {
 		{"no height", rule("R"), func(t *tracker.Track) { t.AltGeom, t.AltBaro = nil, nil }, false},
 		{"category ok", mk(func(x *config.AlarmRule) { x.Category = "a3" }), nil, true},
 		{"category no", mk(func(x *config.AlarmRule) { x.Category = "A7" }), nil, false},
-		{"hex ok", mk(func(x *config.AlarmRule) { x.Hex = []string{"BBBBBB", "AAAAAA"} }), nil, true},
-		{"hex no", mk(func(x *config.AlarmRule) { x.Hex = []string{"111111"} }), nil, false},
-		{"callsign ok", mk(func(x *config.AlarmRule) { x.Callsign = "dlh*" }), nil, true},
-		{"callsign no", mk(func(x *config.AlarmRule) { x.Callsign = "RYR*" }), nil, false},
+		{"hex ok", mk(func(x *config.AlarmRule) { x.Match = []string{"BBBBBB", "AAAAAA"} }), nil, true},
+		{"hex no", mk(func(x *config.AlarmRule) { x.Match = []string{"111111"} }), nil, false},
+		{"callsign ok", mk(func(x *config.AlarmRule) { x.Match = []string{"dlh*"} }), nil, true},
+		{"callsign no", mk(func(x *config.AlarmRule) { x.Match = []string{"RYR*"} }), nil, false},
 		{"emergency no", mk(func(x *config.AlarmRule) { x.EmergencyOnly = true }), nil, false},
-		{"emergency squawk", mk(func(x *config.AlarmRule) { x.EmergencyOnly = true }), func(t *tracker.Track) { t.Squawk = "7700" }, true},
+		{"emergency squawk not yet 30 s", mk(func(x *config.AlarmRule) { x.EmergencyOnly = true }), func(t *tracker.Track) { t.Squawk = "7700" }, false},
 		{"emergency status", mk(func(x *config.AlarmRule) { x.EmergencyOnly = true }), func(t *tracker.Track) { t.Emergency = "general" }, true},
+		{"lifeguard is no emergency", mk(func(x *config.AlarmRule) { x.EmergencyOnly = true }), func(t *tracker.Track) { t.Emergency = "lifeguard" }, false},
 	}
 	for _, c := range cases {
 		r := newRig(t)
@@ -207,10 +210,50 @@ func TestFilters(t *testing.T) {
 		if c.mod != nil {
 			c.mod(&tr)
 		}
-		got := Match(c.r, &tr, r.now, hLat, hLon) && c.r.Enabled
+		got := Match(c.r, &tr, r.now, hLat, hLon, nil) && c.r.Enabled
 		if got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Type and registration come from the aircraft database, asked only inside the zone of the rule;
+// an aircraft whose type becomes known later still alerts. All other filters must match too.
+func TestRuleMatchesTypeAndRegistration(t *testing.T) {
+	r := newRig(t)
+	asked := 0
+	typ := "EC35"
+	look := func(hex string) (string, string, string, string) { asked++; return "D-HDSI", typ, "", "" }
+	in, far, high := r.plane("aaaaaa", 0.01, 500), r.plane("aaaaaa", 0.5, 500), r.plane("aaaaaa", 0.01, 5000)
+	rl := rule("R")
+	for e, want := range map[string]bool{"EC35": true, "ec*": true, "DHDSI": true, "D-H*": true, "A320": false} {
+		rl.Match = []string{"NOPE", e}
+		if Match(rl, &in, r.now, hLat, hLon, look) != want {
+			t.Errorf("%s: not %v", e, want)
+		}
+	}
+	rl.Match = []string{"EC35"}
+	asked = 0
+	if Match(rl, &far, r.now, hLat, hLon, look) || Match(rl, &high, r.now, hLat, hLon, look) || asked != 0 {
+		t.Errorf("outside the zone, asked %d times", asked)
+	}
+	rl.Category = "A7"
+	if Match(rl, &in, r.now, hLat, hLon, look) {
+		t.Error("category does not match")
+	}
+
+	rl.Category = ""
+	r = newRig(t, rl)
+	r.e.Lookup = look
+	typ = ""
+	r.tick(in)
+	if r.count() != 0 {
+		t.Fatal("alert without a known type")
+	}
+	typ = "EC35"
+	r.tick(in)
+	if r.count() != 1 {
+		t.Errorf("%d mails after the type was known", r.count())
 	}
 }
 
@@ -424,6 +467,12 @@ func TestCloseCancelsPendingRetry(t *testing.T) {
 	r.failN = 100
 	r.e.Sleep = nil // real timers: first retry would wait 30 s
 	r.e.Tick([]tracker.Track{r.plane("aaaaaa", 0.01, 500)}, r.now)
+	tried := func() bool { r.mu.Lock(); defer r.mu.Unlock(); return len(r.log) > 0 }
+	for end := time.Now().Add(3 * time.Second); !tried(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no first try")
+		}
+	}
 	done := make(chan struct{})
 	go func() { r.e.Close(); close(done) }()
 	select {
@@ -431,20 +480,8 @@ func TestCloseCancelsPendingRetry(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close did not stop the retry wait")
 	}
-}
-
-func TestGlobMatch(t *testing.T) {
-	cases := []struct {
-		p, s string
-		want bool
-	}{
-		{"DLH*", "DLH123", true}, {"dlh*", "DLH123", true}, {"*123", "DLH123", true}, {"D*H1*3", "DLH123", true},
-		{"DLH", "DLH123", false}, {"DLH123", "dlh123 ", true}, {"*", "", true}, {"*X*", "ABC", false}, {"A*B*C", "ACB", false},
-	}
-	for _, c := range cases {
-		if got := GlobMatch(c.p, c.s); got != c.want {
-			t.Errorf("GlobMatch(%q,%q)=%v", c.p, c.s, got)
-		}
+	if n := len(r.log); n != 2 || r.log[0].Status != StatusError || r.log[1].Status != StatusGaveUp || r.log[1].Error == "" {
+		t.Errorf("%+v", r.log)
 	}
 }
 
@@ -474,5 +511,155 @@ func TestMailsOffLogsOnly(t *testing.T) {
 		if en.Status != StatusMailOff {
 			t.Errorf("status %q", en.Status)
 		}
+	}
+}
+
+func TestEmergencySquawkAfter30s(t *testing.T) {
+	r := newRig(t)
+	rl := rule("R")
+	rl.EmergencyOnly = true
+	tr := tracker.New(tracker.Config{})
+	t0 := r.now
+	for s := 0; s <= 31; s++ {
+		p := r.plane("aaaaaa", 0.01, 500)
+		a := p.Aircraft
+		a.Squawk, a.Seen, a.SeenPos = "7700", new(float64), new(float64)
+		tr.Update(&adsb.Snapshot{Aircraft: []adsb.Aircraft{a}}, t0.Add(time.Duration(s)*time.Second))
+		got, _ := tr.Get("aaaaaa")
+		if want := s >= 30; Match(rl, &got, t0.Add(time.Duration(s)*time.Second), hLat, hLon, nil) != want {
+			t.Fatalf("after %d s: match != %v", s, want)
+		}
+	}
+}
+
+// Tick names the aircraft whose rule has fired, also when no mail goes out; the link in the mail
+// is left out while nothing is stored.
+func TestTickReturnsFired(t *testing.T) {
+	r := newRig(t, rule("Low"))
+	r.e.BaseURL = func() string { return "http://192.168.1.10:8090" }
+	in, out := r.plane("aaaaaa", 0.01, 500), r.plane("bbbbbb", 0.5, 500)
+	if f := r.e.Tick([]tracker.Track{in, out}, r.now); len(f) != 1 || f[0] != "aaaaaa" {
+		t.Errorf("fired %v", f)
+	}
+	if f := r.e.Tick([]tracker.Track{in, out}, r.now); len(f) != 0 {
+		t.Errorf("fired again %v", f)
+	}
+	r.e.wg.Wait()
+	c := r.store.Get()
+	c.Zone.RadiusKm = 0
+	if err := r.store.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(r.plane("cccccc", 0.01, 500))
+	if len(r.bodies) != 2 || !strings.Contains(r.bodies[0], "detail.html") || strings.Contains(r.bodies[1]+r.htmls[1], "detail.html") {
+		t.Errorf("links: %q", r.bodies)
+	}
+	c.Mail.Send = false
+	if err := r.store.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	if f := r.e.Tick([]tracker.Track{r.plane("dddddd", 0.01, 500)}, r.now); len(f) != 1 || f[0] != "dddddd" {
+		t.Errorf("mails off: fired %v", f)
+	}
+}
+
+// A mail that has reached some of the recipients is not repeated: they would get it again.
+func TestRejectedRecipientIsNotRetried(t *testing.T) {
+	r := newRig(t, rule("Nah"))
+	calls := 0
+	r.e.Send = func(mailer.Settings, []string, mailer.Message) error {
+		calls++
+		return &mailer.Rejected{Addresses: []string{"b@example.org"},
+			Err: i18n.E("err.smtp.recipient_rejected", "address", "b@example.org", "error", "550")}
+	}
+	r.tick(r.plane("aaaaaa", 0.01, 500))
+	if calls != 1 || len(r.log) != 1 || r.log[0].Status != StatusSent || r.log[0].Attempt != 1 ||
+		i18n.PackedKey(r.log[0].Error) != "err.smtp.recipient_rejected" || i18n.PackedArg(r.log[0].Error, "address") != "b@example.org" {
+		t.Errorf("%d calls, log %+v", calls, r.log)
+	}
+}
+
+// Without an altitude for a moment nobody knows whether the aircraft has left.
+func TestMissingAltitudeKeepsInside(t *testing.T) {
+	rl := rule("Nah")
+	rl.LockoutMin = 0
+	r := newRig(t, rl)
+	step := func(dLat float64, change func(*tracker.Track)) {
+		p := r.plane("aaaaaa", dLat, 500)
+		if change != nil {
+			change(&p)
+		}
+		r.tick(p)
+		r.now = r.now.Add(time.Second)
+	}
+	noAlt := func(p *tracker.Track) { p.AltBaro, p.AltGeom = nil, nil }
+	step(0.01, nil)
+	step(0.01, noAlt)
+	step(0.01, nil)
+	if r.count() != 1 {
+		t.Errorf("%d mails, want 1", r.count())
+	}
+	step(0.2, noAlt) // too far away, whatever its altitude
+	step(0.01, nil)
+	if r.count() != 2 {
+		t.Errorf("%d mails after leaving without altitude, want 2", r.count())
+	}
+	step(0.01, func(p *tracker.Track) { noAlt(p); p.Ground = true }) // on the ground is known
+	step(0.01, nil)
+	if r.count() != 3 {
+		t.Errorf("%d mails after landing, want 3", r.count())
+	}
+}
+
+// Mails go out one after the other, and what waits when the service ends is given up.
+func TestOneMailAtATime(t *testing.T) {
+	r := newRig(t)
+	var now, most atomic.Int32
+	gate := make(chan struct{})
+	r.e.Send = func(mailer.Settings, []string, mailer.Message) error {
+		if n := now.Add(1); n > most.Load() {
+			most.Store(n)
+		}
+		<-gate
+		now.Add(-1)
+		return nil
+	}
+	for i := 0; i < 6; i++ {
+		r.e.deliver(Entry{Rule: "a"}, mailer.Message{})
+	}
+	for i := 0; i < 3; i++ {
+		gate <- struct{}{}
+	}
+	closed := make(chan struct{})
+	go func() { r.e.Close(); close(closed) }()
+	<-r.e.ctx.Done()
+	for done := false; !done; {
+		select {
+		case gate <- struct{}{}:
+		case <-closed:
+			done = true
+		}
+	}
+	sent, gaveUp := 0, 0
+	for _, e := range r.log {
+		if e.Status == StatusSent {
+			sent++
+		} else if e.Status == StatusGaveUp {
+			gaveUp++
+		}
+	}
+	if most.Load() != 1 || sent+gaveUp != 6 || sent < 3 {
+		t.Errorf("at once %d, sent %d, given up %d", most.Load(), sent, gaveUp)
+	}
+}
+
+func TestLevelFlight(t *testing.T) {
+	zero := 0.04
+	if b := Body("de", "metric", Info{Hex: "3c6444", ClimbMs: &zero}); !strings.Contains(b, "Steigrate: Waagerecht") {
+		t.Error(b)
+	}
+	zero = -0.04
+	if b := Body("en", "metric", Info{Hex: "3c6444", ClimbMs: &zero}); !strings.Contains(b, "Vertical rate: Level flight") {
+		t.Error(b)
 	}
 }

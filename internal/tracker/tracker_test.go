@@ -73,6 +73,20 @@ func TestExpire(t *testing.T) {
 	}
 }
 
+// Without data nothing calls Update.
+func TestExpireWithoutData(t *testing.T) {
+	tr := New(Config{})
+	tr.Update(snap(ac("aaaaaa", 50, 0, 0)), t0)
+	tr.Expire(t0.Add(time.Minute))
+	if _, ok := tr.Get("aaaaaa"); !ok {
+		t.Error("gone too early")
+	}
+	tr.Expire(t0.Add(61 * time.Second))
+	if _, ok := tr.Get("aaaaaa"); ok {
+		t.Error("still there")
+	}
+}
+
 func TestNoPositionAircraft(t *testing.T) {
 	tr := New(Config{})
 	tr.Update(snap(adsb.Aircraft{Hex: "cccccc", Seen: f(1)}), t0)
@@ -221,7 +235,72 @@ func TestHistoryCopies(t *testing.T) {
 	if all := tr.All(); all[0].hist != nil {
 		t.Error("All must not copy the history")
 	}
+	if live := tr.Live(); len(live) != 1 || live[0].hist != nil || live[0].Trail != nil || live[0].Hex != "aaaaaa" || len(tr.All()[0].Trail) != 1 {
+		t.Errorf("Live: %+v", live)
+	}
 	if _, ok := tr.History("ffffff"); ok {
 		t.Error("unknown aircraft must return false")
+	}
+}
+
+func TestEmergencySquawkAfter30s(t *testing.T) {
+	sq := func(hex, squawk, status string) adsb.Aircraft {
+		a := ac(hex, 50, 0, 0)
+		a.Squawk, a.Emergency = squawk, status
+		return a
+	}
+	tr := New(Config{})
+	isEm := func(hex string) bool { g, _ := tr.Get(hex); return g.IsEmergency() }
+	for s := 0; s <= 20; s++ {
+		tr.Update(snap(sq("aaaaaa", "7700", "none")), t0.Add(time.Duration(s)*time.Second))
+	}
+	if isEm("aaaaaa") {
+		t.Error("squawk 7700 for 20 s must not count")
+	}
+	for s := 21; s <= 31; s++ {
+		tr.Update(snap(sq("aaaaaa", "7700", "none")), t0.Add(time.Duration(s)*time.Second))
+	}
+	if !isEm("aaaaaa") {
+		t.Error("squawk 7700 for 31 s must count")
+	}
+	// another squawk resets the run
+	tr.Update(snap(sq("aaaaaa", "1200", "none")), t0.Add(32*time.Second))
+	tr.Update(snap(sq("aaaaaa", "7700", "none")), t0.Add(33*time.Second))
+	if isEm("aaaaaa") {
+		t.Error("run must restart after another squawk")
+	}
+	// aircraft missing from a snapshot resets the run
+	tr = New(Config{})
+	for s := 0; s <= 25; s++ {
+		tr.Update(snap(sq("bbbbbb", "7500", "")), t0.Add(time.Duration(s)*time.Second))
+	}
+	tr.Update(snap(ac("cccccc", 51, 0, 0)), t0.Add(26*time.Second))
+	for s := 27; s <= 40; s++ {
+		tr.Update(snap(sq("bbbbbb", "7500", "")), t0.Add(time.Duration(s)*time.Second))
+	}
+	if isEm("bbbbbb") {
+		t.Error("run must restart after the aircraft was missing")
+	}
+	// receiver status counts at once
+	tr.Update(snap(sq("dddddd", "1200", "general")), t0.Add(41*time.Second))
+	if !isEm("dddddd") {
+		t.Error("status general must count at once")
+	}
+}
+
+// "Received minus seen_pos" of one and the same position wobbles by some milliseconds.
+func TestSamePositionIsOnePoint(t *testing.T) {
+	tr := New(Config{})
+	tr.Update(snap(ac("aaaaaa", 50, 0, 0.5)), t0)
+	tr.Update(snap(ac("aaaaaa", 50, 0, 1.5)), t0.Add(1004*time.Millisecond))
+	tr.Update(snap(ac("aaaaaa", 50, 0, 2.4)), t0.Add(2007*time.Millisecond))
+	got, _ := tr.Get("aaaaaa")
+	if len(got.Trail) != 1 || !got.PosTime.Equal(got.Trail[0].TS) {
+		t.Errorf("%d points, position of %v", len(got.Trail), got.PosTime)
+	}
+	tr.Update(snap(ac("aaaaaa", 50, 0, 0.4)), t0.Add(3*time.Second)) // standing, but received anew
+	tr.Update(snap(ac("aaaaaa", 50.001, 0, 1.3)), t0.Add(4*time.Second))
+	if got, _ = tr.Get("aaaaaa"); len(got.Trail) != 3 {
+		t.Errorf("%d points, want 3", len(got.Trail))
 	}
 }

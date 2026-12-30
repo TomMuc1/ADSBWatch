@@ -1,6 +1,6 @@
-// Package backup builds the backup ZIP and puts databases and settings of a backup in place
-// of the current ones (SPEC 8): everything is unpacked and checked first, only what was
-// uploaded is replaced, and if one part cannot be, the ones already replaced are taken back.
+// Package backup builds the backup ZIP and puts databases and settings of a backup in place of the current ones
+// (SPEC 8): everything is unpacked and checked first, then the service ends, and the next start exchanges the
+// files that were uploaded (start.go). If one of them cannot be used, all previous ones come back.
 package backup
 
 import (
@@ -10,13 +10,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
+	"adsbwatch/internal/sqlitedrv"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/swap"
 )
@@ -29,49 +33,16 @@ const (
 	MetricsName = store.MetricsFileName
 	// Received files are kept as restore<n>.part in the data folder (UploadPath).
 	uploadPrefix, uploadSuffix = "restore", ".part"
-	// MaxUpload is the most one restore may upload, all files together.
-	MaxUpload = 1 << 30
 	// MaxFiles is the most files of one restore.
 	MaxFiles = 5
-	// MinFreeBytes must be free in the data folder before a backup is restored.
-	MinFreeBytes = reflist.MinFreeBytes
 )
 
 // maxSettings bounds config.json in a backup.
 const maxSettings = 1 << 20
 
-// maxUnpacked bounds the entries together (a variable for tests).
-var maxUnpacked uint64 = 2 << 30
-
-// Targets are the running databases.
-type Targets struct {
-	// Overflights and Aircraft put the file at src in place ("" = empty) and return where the
-	// previous file is now; calling them with that path takes the replacement back.
-	Overflights func(src string) (old string, err error)
-	Metrics     func(src string) (old string, err error)
-	Aircraft    func(src string) (old string, err error)
-	// List puts the aircraft list in place, "" = none. It changes nothing if it fails.
-	List func(src string) error
-	// Settings checks the config.json of a backup and returns what puts it into effect; that
-	// returns how to take it back. Without one in the upload it is not called.
-	Settings func(data []byte) (apply func() (undo func() error, err error), err error)
-	// Logf is optional.
-	Logf func(format string, args ...interface{})
-}
-
-// CheckSpace refuses to work in a folder with too little free space.
-func CheckSpace(dir string, free func(string) (uint64, error)) error {
-	if free == nil {
-		return nil
-	}
-	n, err := free(dir)
-	if err != nil {
-		return i18n.E("err.restore.write", "error", err.Error())
-	}
-	if n < MinFreeBytes {
-		return i18n.E("err.reflist.no_space", "free", n>>20)
-	}
-	return nil
+// CheckSpace refuses to restore in a folder that has no room for size bytes and SpareBytes more.
+func CheckSpace(dir string, free func(string) (uint64, error), size uint64) error {
+	return room(dir, free, size, "err.restore.no_space")
 }
 
 // Kind is what a restored file holds, recognised by its content.
@@ -96,14 +67,37 @@ var entryName = map[Kind]string{KindOverflights: DBName, KindMetrics: MetricsNam
 // holds the reception values and system events itself.
 const lastSchemaWithValues = 7
 
-// Prepared is a checked upload that has not replaced anything yet. Apply or Discard ends it.
+// Paths say where the files of a service are.
+type Paths struct {
+	Settings string // folder of config.json
+	DB       string // overflight database; the other databases are next to it
+}
+
+// Dir is the folder of the databases, which takes the uploads.
+func (p Paths) Dir() string { return filepath.Dir(p.DB) }
+
+// File is the file of a kind.
+func (p Paths) File(k Kind) string {
+	switch k {
+	case KindSettings:
+		return filepath.Join(p.Settings, ConfigName)
+	case KindOverflights:
+		return p.DB
+	case KindMetrics:
+		return store.MetricsPath(p.DB)
+	}
+	return filepath.Join(p.Dir(), entryName[k])
+}
+
+// Prepared is a checked upload that has not replaced anything yet. Release or Discard ends it.
 type Prepared struct {
-	dir       string
-	files     map[Kind]string // unpacked and checked files
+	paths     Paths
+	files     map[Kind]string // unpacked and checked files, next to the ones they replace
+	settings  []byte          // config.json of the backup; its file is made by Release
 	oldSchema bool            // the overflight database holds the values of metrics.db
 }
 
-// Replaces says what Apply will replace.
+// Replaces says what Release will replace.
 func (p *Prepared) Replaces() []Kind {
 	var out []Kind
 	for _, k := range kinds {
@@ -114,7 +108,7 @@ func (p *Prepared) Replaces() []Kind {
 	return out
 }
 
-// Has tells whether Apply will replace k.
+// Has tells whether Release will replace k.
 func (p *Prepared) Has(k Kind) bool {
 	for _, r := range p.Replaces() {
 		if r == k {
@@ -131,86 +125,70 @@ func (p *Prepared) Discard() {
 	}
 }
 
-// Apply puts the prepared files in place of the current ones; what was not uploaded stays. On
-// an error everything is as before. metrics.db goes first: an overflight database of 1.10.0
-// or older without one empties it and moves its values there when it is opened.
-func (p *Prepared) Apply(t Targets) error {
-	defer p.Discard()
-	var apply func() (func() error, error)
-	if f := p.files[KindSettings]; f != "" && t.Settings != nil {
-		data, err := os.ReadFile(f)
+// Release lets the next start put the prepared files in place of the current ones; what was not uploaded
+// stays. The service has to end now. merge makes the settings of the backup those of this device
+// (config.Store.Import). An overflight database of 1.10.0 or older without a metrics.db empties that one and
+// moves its values there when it is opened. On an error nothing is replaced and the files are gone.
+func (p *Prepared) Release(merge func([]byte) ([]byte, error)) (err error) {
+	defer func() {
 		if err != nil {
-			return fileError(ConfigName, i18n.E("err.restore.write", "error", err.Error()))
+			p.Discard()
 		}
-		if apply, err = t.Settings(data); err != nil {
+	}()
+	if p.settings != nil {
+		b, err := merge(p.settings)
+		if err != nil {
 			return fileError(ConfigName, err)
 		}
+		if err := writeFile(p.files[KindSettings], b, config.FileMode); err != nil {
+			return fileError(ConfigName, i18n.E("err.restore.write", "error", err.Error()))
+		}
 	}
+	return release(p.paths, p.Replaces())
+}
 
-	var done []step // replaced already, the latest first
-	var replaced []string
-	var undo func() error
-	fail := func(cause error) error {
-		if undo != nil {
-			if err := undo(); err != nil {
-				cause = i18n.E("err.restore.rollback", "error", err)
-			}
-		}
-		return takeBack(cause, done...)
-	}
-	for _, d := range []struct {
-		kind    Kind
-		replace func(string) (string, error)
-	}{{KindMetrics, t.Metrics}, {KindOverflights, t.Overflights}, {KindAircraft, t.Aircraft}} {
-		if !p.Has(d.kind) {
-			continue
-		}
-		old, err := d.replace(p.files[d.kind])
-		if err != nil {
-			return fail(fileError(entryName[d.kind], err))
-		}
-		done = append([]step{{d.replace, old}}, done...)
-		replaced = append(replaced, old)
-	}
-	if apply != nil {
-		u, err := apply()
-		if err != nil {
-			return fail(fileError(ConfigName, err))
-		}
-		undo = u
-	}
-	if f := p.files[KindList]; f != "" {
-		if err := t.List(f); err != nil {
-			return fail(fileError(reflist.FileName, err))
+// ReleaseEmpty lets the next start put an empty database in place of the one of kind k. The service has to
+// end now.
+func ReleaseEmpty(paths Paths, k Kind) error { return release(paths, []Kind{k}) }
+
+// release frees the exchange for the next start; what has no new file gets an empty one.
+func release(paths Paths, replaced []Kind) error {
+	var files []string
+	var err error
+	for _, k := range replaced {
+		f := paths.File(k)
+		files = append(files, f)
+		if _, e := os.Stat(f + swap.TmpSuffix); os.IsNotExist(e) && err == nil {
+			err = writeFile(f+swap.TmpSuffix, nil, 0o600)
 		}
 	}
-	for _, old := range replaced {
-		if old != "" {
-			if err := swap.Remove(old); err != nil && t.Logf != nil {
-				t.Logf("restore: %v", err)
-			}
+	if err == nil {
+		err = swap.Marker(paths.Settings).Release(files)
+	}
+	if err != nil {
+		for _, f := range files {
+			swap.Remove(f + swap.TmpSuffix)
 		}
+		if sqlitedrv.Full(err) {
+			return sqlitedrv.ErrFull
+		}
+		return i18n.E("err.restore.write", "error", err.Error())
 	}
 	return nil
 }
 
-type step struct {
-	replace func(string) (string, error)
-	old     string
-}
-
-// takeBack puts the previous files back after cause stopped the restore.
-func takeBack(cause error, steps ...step) error {
-	for _, s := range steps {
-		newer, err := s.replace(s.old)
-		if err != nil {
-			return i18n.E("err.restore.rollback", "error", err)
-		}
-		if newer != "" {
-			swap.Remove(newer)
-		}
+func writeFile(path string, b []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
 	}
-	return cause
+	if _, err = f.Write(b); err == nil && len(b) > 0 {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func fileError(name string, err error) error {
@@ -226,25 +204,25 @@ func UploadPath(dir string, i int) string {
 }
 
 // PrepareRestore recognises and checks the uploads: one backup ZIP or up to MaxFiles single files.
-// It unpacks and renames them inside dir and replaces nothing. The uploads are used up, also
-// on an error.
-func PrepareRestore(ctx context.Context, uploads []Upload, dir string, free func(string) (uint64, error)) (p *Prepared, err error) {
+// It unpacks and renames them in the folder of the databases and replaces nothing. A ZIP is only unpacked if
+// there is room for all of it. Every database is read completely to find damage, which can take many minutes;
+// ctx ends that. merge is the one for Release: settings it refuses are found out before that. The uploads are
+// used up, also on an error.
+func PrepareRestore(ctx context.Context, uploads []Upload, paths Paths, free func(string) (uint64, error), merge func([]byte) ([]byte, error)) (p *Prepared, err error) {
+	dir := paths.Dir()
 	defer func() {
 		for _, u := range uploads {
-			os.Remove(u.Path) // renamed already if it was used
+			swap.Remove(u.Path) // renamed already if it was used; its log files are from looking at it
 		}
 	}()
-	if err := CheckSpace(dir, free); err != nil {
-		return nil, err
-	}
 	if len(uploads) > MaxFiles {
 		return nil, i18n.E("err.restore.too_many", "n", len(uploads))
 	}
-	p = &Prepared{dir: dir, files: map[Kind]string{}}
+	p = &Prepared{paths: paths, files: map[Kind]string{}}
 	var unpacked []string
 	defer func() {
 		for _, f := range unpacked {
-			os.Remove(f) // renamed already if it was used
+			swap.Remove(f) // like the uploads
 		}
 		if err != nil {
 			p.Discard()
@@ -257,14 +235,20 @@ func PrepareRestore(ctx context.Context, uploads []Upload, dir string, free func
 			return p, i18n.E("err.restore.not_zip")
 		}
 		defer zr.Close()
-		entries, err := entriesOf(&zr.Reader)
+		entries, size, err := entriesOf(&zr.Reader)
 		if err != nil {
+			return p, err
+		}
+		if err := CheckSpace(dir, free, size); err != nil {
 			return p, err
 		}
 		for i, f := range entries {
 			dst := filepath.Join(dir, fmt.Sprintf("%sz%d%s", uploadPrefix, i, uploadSuffix))
 			unpacked = append(unpacked, dst)
 			if err := extract(ctx, f, dst); err != nil {
+				if ctx.Err() != nil {
+					return p, i18n.E("err.restore.cancelled")
+				}
 				return p, fileError(shorten(f.Name), i18n.E("err.restore.write", "error", err.Error()))
 			}
 			if err := p.add(dst, f.Name); err != nil {
@@ -281,31 +265,56 @@ func PrepareRestore(ctx context.Context, uploads []Upload, dir string, free func
 	if len(p.files) == 0 {
 		return p, i18n.E("err.restore.empty")
 	}
-	return p, nil
+	if p.settings != nil {
+		if _, err := merge(p.settings); err != nil {
+			return p, fileError(ConfigName, err)
+		}
+	}
+	return p, p.examine(ctx)
 }
 
-// entriesOf returns the files of a ZIP, without folders and what macOS adds, and checks
-// their number and sizes. Their names are never used as paths.
-func entriesOf(zr *zip.Reader) ([]*zip.File, error) {
-	var out []*zip.File
-	var total uint64
+// examine looks for damage in the databases.
+func (p *Prepared) examine(ctx context.Context) error {
+	for _, k := range dataKinds {
+		f := p.files[k]
+		if f == "" {
+			continue
+		}
+		damage, err := store.CheckFile(ctx, f)
+		os.Remove(f + "-wal") // empty, made by looking at it
+		os.Remove(f + "-shm")
+		switch {
+		case ctx.Err() != nil:
+			return i18n.E("err.restore.cancelled")
+		case err != nil:
+			return fileError(entryName[k], err)
+		case damage != "":
+			return fileError(entryName[k], i18n.E("err.restore.damaged", "error", damage))
+		}
+	}
+	return ctx.Err()
+}
+
+// entriesOf returns the files of a ZIP, without folders and what macOS adds, and their size together
+// unpacked, and checks their number. Their names are never used as paths.
+func entriesOf(zr *zip.Reader) (out []*zip.File, total uint64, err error) {
 	for _, f := range zr.File {
 		if strings.HasSuffix(f.Name, "/") || f.Mode().IsDir() || macExtra(f.Name) {
 			continue
 		}
 		if !f.Mode().IsRegular() {
-			return nil, i18n.E("err.restore.content", "name", shorten(f.Name))
+			return nil, 0, i18n.E("err.restore.content", "name", shorten(f.Name))
 		}
-		if f.UncompressedSize64 > maxUnpacked || total+f.UncompressedSize64 > maxUnpacked {
-			return nil, i18n.E("err.reflist.file_too_large", "mb", maxUnpacked>>20)
+		if f.UncompressedSize64 > math.MaxInt64-total { // no real size
+			return nil, 0, i18n.E("err.restore.not_zip")
 		}
 		total += f.UncompressedSize64
 		out = append(out, f)
 	}
 	if len(out) > MaxFiles {
-		return nil, i18n.E("err.restore.too_many", "n", len(out))
+		return nil, 0, i18n.E("err.restore.too_many", "n", len(out))
 	}
-	return out, nil
+	return out, total, nil
 }
 
 func macExtra(name string) bool {
@@ -354,7 +363,15 @@ func (p *Prepared) add(src, name string) error {
 	if p.files[kind] != "" {
 		return i18n.E("err.restore.duplicate", "name", name)
 	}
-	dst := filepath.Join(p.dir, entryName[kind]+swap.TmpSuffix)
+	dst := p.paths.File(kind) + swap.TmpSuffix
+	if kind == KindSettings {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return fileError(name, i18n.E("err.restore.write", "error", err.Error()))
+		}
+		p.settings, p.files[kind] = b, dst
+		return nil
+	}
 	if err := swap.Remove(dst); err != nil {
 		return fileError(name, i18n.E("err.restore.write", "error", err.Error()))
 	}
@@ -405,7 +422,7 @@ func identifyDB(path string) (Kind, error) {
 		return KindAircraft, nil
 	case has["list"] && (has["total"] || has["meta"]):
 		return KindList, nil
-	case has["metrics"] && has["events"]:
+	case has["events"] && (has["q60"] || has["metrics"]): // version 2, or 1.x before its conversion
 		return KindMetrics, nil
 	}
 	return "", nil
@@ -430,7 +447,7 @@ func identifySettings(path string) (Kind, error) {
 		return "", i18n.E("err.reflist.file_too_large", "mb", maxSettings>>20)
 	}
 	var doc map[string]json.RawMessage
-	if json.Unmarshal(b, &doc) != nil {
+	if json.Unmarshal(config.TrimBOM(b), &doc) != nil {
 		return "", nil
 	}
 	for _, section := range []string{"receiver", "database", "zone"} {
@@ -442,8 +459,7 @@ func identifySettings(path string) (Kind, error) {
 	return KindSettings, nil
 }
 
-// check looks at a recognised file before anything is replaced. The settings are checked by
-// Apply.
+// check looks at a recognised database before anything is replaced.
 func (p *Prepared) check(kind Kind, path string) error {
 	name := entryName[kind]
 	switch kind {
@@ -498,7 +514,8 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// extract writes one entry to a new file. The ZIP reader checks length and checksum.
+// extract writes one entry to a new file, never more than its size in the ZIP. The ZIP reader checks
+// the checksum.
 func extract(ctx context.Context, f *zip.File, dst string) error {
 	if err := swap.Remove(dst); err != nil {
 		return err
@@ -512,8 +529,14 @@ func extract(ctx context.Context, f *zip.File, dst string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(ctxReader{ctx, rc}, int64(f.UncompressedSize64)+1))
-	if err == nil && uint64(n) != f.UncompressedSize64 {
+	r := ctxReader{ctx, rc}
+	if _, err = io.CopyN(out, r, int64(f.UncompressedSize64)); err == nil {
+		if _, err = r.Read(make([]byte, 1)); err == io.EOF { // checked by now
+			err = nil
+		} else if err == nil {
+			err = zip.ErrFormat
+		}
+	} else if err == io.EOF {
 		err = zip.ErrFormat
 	}
 	if err == nil {
@@ -525,8 +548,11 @@ func extract(ctx context.Context, f *zip.File, dst string) error {
 	return err
 }
 
-// Clean removes what an interrupted restore or clear left next to the overflight database at
-// dbPath. A database that was moved aside and has no successor is moved back.
+// uploadName matches the names of uploads and their log files.
+var uploadName = regexp.MustCompile(regexp.QuoteMeta(uploadSuffix) + `(-wal|-shm|-journal)?$`)
+
+// Clean removes what an interrupted upload left next to the overflight database at dbPath. A database that was
+// moved aside and has no successor is moved back (test versions of 2.0). Not while an exchange is under way.
 func Clean(dbPath string) error {
 	dir := filepath.Dir(dbPath)
 	var first error
@@ -552,8 +578,8 @@ func Clean(dbPath string) error {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		// *.dl.tmp: copies of a backup that a power cut interrupted
-		if !e.IsDir() && (strings.HasPrefix(n, uploadPrefix) && strings.HasSuffix(n, uploadSuffix) || strings.Contains(n, swap.TmpSuffix) || strings.HasPrefix(n, "backup-") && strings.HasSuffix(n, ".dl.tmp")) {
+		// *.dl.tmp, *.dl.tmp-journal: copies of a backup that was interrupted
+		if !e.IsDir() && (strings.HasPrefix(n, uploadPrefix) && uploadName.MatchString(n) || strings.Contains(n, swap.TmpSuffix) || strings.HasPrefix(n, "backup-") && strings.Contains(n, ".dl.tmp")) {
 			keep(os.Remove(filepath.Join(dir, n)))
 		}
 	}

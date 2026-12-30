@@ -1,8 +1,8 @@
 package store
 
 import (
+	"context"
 	"database/sql"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -50,7 +50,7 @@ type StatSeries struct {
 	Passes   []int `json:"passes"`
 	Aircraft []int `json:"aircraft"` // different aircraft within the step
 	Missions []int `json:"missions"`
-	Alarms   []int `json:"alarms"` // passes with an alarm log entry
+	Alarms   []int `json:"alarms"` // alarms that fired, by trigger time
 }
 
 // StatTotals holds the four figures of a whole window.
@@ -128,6 +128,8 @@ type Stats struct {
 	Series StatSeries    `json:"series"`
 	Avg7   *StatAverages `json:"avg7,omitempty"` // daily steps only, not for 7d
 	Total  StatTotals    `json:"total"`
+	// Summary: change to the window before, fewest, most and mean per figure.
+	Summary StatSummaries `json:"summary"`
 	// Prev is the window of the same length directly before, cut at the same time of day;
 	// nil if the stored passes do not reach back that far.
 	Prev *StatTotals `json:"prev,omitempty"`
@@ -206,14 +208,15 @@ func window(now, first time.Time, loc *time.Location, rng string) (from time.Tim
 	case Range1y:
 		return stepStart(now, loc, StepWeek).AddDate(0, 0, -51*7), StepWeek, 52 * 7
 	case RangeMax:
-		// At least as wide as "1y", further back if there are older passes.
-		from, _, _ = window(now, first, loc, Range1y)
-		if first.IsZero() || !first.Before(from) {
-			return from, StepWeek, 0
+		// From the oldest pass on, with steps that make a readable number of columns.
+		if first.IsZero() || first.After(now) {
+			first = now
 		}
-		step = StepWeek
-		if startOfDay(first, loc).Before(today.AddDate(-2, 0, 0)) {
+		step = StepDay
+		if day := startOfDay(first, loc); day.Before(today.AddDate(-2, 0, 0)) {
 			step = StepMonth
+		} else if day.Before(today.AddDate(0, 0, -89)) {
+			step = StepWeek
 		}
 		return stepStart(first, loc, step), step, 0
 	}
@@ -229,6 +232,9 @@ type topEntry struct {
 }
 
 func (l *topList) add(id int64, v float64) {
+	if len(*l) == listLen && v >= (*l)[listLen-1].v {
+		return
+	}
 	i := sort.Search(len(*l), func(i int) bool { return (*l)[i].v > v })
 	if i >= listLen {
 		return
@@ -268,17 +274,60 @@ func (l latest) ids() []int64 {
 	return out
 }
 
-// median returns the median of v (which it sorts), nil without values.
-func median(v []float64) *float64 {
+// middle returns the two values in the middle of the sorted v (twice the same one for an odd
+// number) without sorting all of it; it changes the order of v. ok is false without values.
+func middle[T int64 | float64](v []T) (lo, hi T, ok bool) {
 	if len(v) == 0 {
+		return lo, hi, false
+	}
+	k := len(v) / 2
+	l, r := 0, len(v)-1
+	for l < r { // quickselect: v[k] gets its place, smaller ones before it
+		p := v[l+(r-l)/2]
+		i, j := l, r
+		for i <= j {
+			for v[i] < p {
+				i++
+			}
+			for v[j] > p {
+				j--
+			}
+			if i <= j {
+				v[i], v[j] = v[j], v[i]
+				i++
+				j--
+			}
+		}
+		if k <= j {
+			r = j
+		} else if k >= i {
+			l = i
+		} else {
+			break
+		}
+	}
+	lo, hi = v[k], v[k]
+	if len(v)%2 == 0 {
+		lo = v[0]
+		for _, x := range v[1:k] {
+			if x > lo {
+				lo = x
+			}
+		}
+	}
+	return lo, hi, true
+}
+
+// median returns the median of v (whose order it changes), nil without values.
+func median(v []float64) *float64 {
+	lo, hi, ok := middle(v)
+	if !ok {
 		return nil
 	}
-	sort.Float64s(v)
-	m := v[len(v)/2]
 	if len(v)%2 == 0 {
-		m = (m + v[len(v)/2-1]) / 2
+		hi = (hi + lo) / 2
 	}
-	return &m
+	return &hi
 }
 
 var (
@@ -286,28 +335,46 @@ var (
 	distWidths = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50}
 )
 
-// distribution sorts metric values (metres) into at most fields fields; size is one
-// displayed unit in metres.
-func distribution(v []float64, size float64, widths []float64, fields int) Distribution {
-	r := Distribution{Counts: []int{}, Median: median(v)} // sorts v
-	if len(v) == 0 {
-		return r
+// fieldOf returns the field of the width w (in units of size) in which x lies. The small summand keeps a
+// value on a field limit in the upper field despite rounding.
+func fieldOf(x, size, w float64) int {
+	if f := x/size/w + 1e-9; f > 0 {
+		return int(f)
 	}
-	// The small summand keeps a value on a field limit in the upper field despite rounding.
-	field := func(x, w float64) int { return int(math.Max(0, math.Floor(x/size/w+1e-9))) }
-	var w float64
+	return 0
+}
+
+// fieldWidth chooses the width for values up to max and the number of fields; open: the last one has
+// no upper limit.
+func fieldWidth(max, size float64, widths []float64, fields int) (w float64, n int, open bool) {
 	for _, w = range widths {
-		if field(v[len(v)-1], w) < fields {
+		if fieldOf(max, size, w) < fields {
 			break
 		}
 	}
-	n := field(v[len(v)-1], w) + 1
-	if n > fields {
-		n, r.Open = fields, true
+	if n = fieldOf(max, size, w) + 1; n > fields {
+		return w, fields, true
 	}
-	r.Width, r.Counts = w*size, make([]int, n)
+	return w, n, false
+}
+
+// distribution sorts metric values (metres) into at most fields fields; size is one
+// displayed unit in metres.
+func distribution(v []float64, size float64, widths []float64, fields int) Distribution {
+	r := Distribution{Counts: []int{}, Median: median(v)}
+	if len(v) == 0 {
+		return r
+	}
+	max := v[0]
 	for _, x := range v {
-		i := field(x, w)
+		if x > max {
+			max = x
+		}
+	}
+	w, n, open := fieldWidth(max, size, widths, fields)
+	r.Width, r.Counts, r.Open = w*size, make([]int, n), open
+	for _, x := range v {
+		i := fieldOf(x, size, w)
 		if i >= n {
 			i = n - 1
 		}
@@ -316,10 +383,13 @@ func distribution(v []float64, size float64, widths []float64, fields int) Distr
 	return r
 }
 
-func ranking(m map[string]int) []NameCount {
-	out := make([]NameCount, 0, len(m))
-	for n, c := range m {
-		out = append(out, NameCount{n, c})
+// ranking returns the most frequent names; counts[i] is the number of names[i].
+func ranking(counts []int, names []string) []NameCount {
+	out := make([]NameCount, 0, len(counts))
+	for i, c := range counts {
+		if c > 0 {
+			out = append(out, NameCount{names[i], c})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Count != out[j].Count {
@@ -333,38 +403,37 @@ func ranking(m map[string]int) []NameCount {
 	return out
 }
 
-// hexSet returns the first column of a query as a set.
-func hexSet(rows *sql.Rows, err error) (map[string]bool, error) {
+// newAircraft counts the aircraft whose first pass of all started in [from, to) (ms) and returns
+// the ids of the newest listLen of these passes, newest first.
+func newAircraft(tx *sql.Tx, from, to int64) (n int, ids []int64, err error) {
+	if err = tx.QueryRow(`SELECT COUNT(*) FROM hexes WHERE first_ts >= ? AND first_ts < ?`, from, to).Scan(&n); err != nil {
+		return 0, nil, err
+	}
+	// The limit is the time of the last one shown; of equal times the higher ids come first.
+	rows, err := tx.Query(`WITH h AS MATERIALIZED (SELECT hex, first_ts FROM hexes WHERE first_ts < ?2 AND first_ts >= MAX(?1, COALESCE(
+			(SELECT first_ts FROM hexes WHERE first_ts >= ?1 AND first_ts < ?2 ORDER BY first_ts DESC LIMIT 1 OFFSET ?3), ?1)))
+		SELECT (SELECT MIN(p.id) FROM passes p WHERE p.hex = h.hex AND p.first_ts = h.first_ts) AS id
+		FROM h ORDER BY h.first_ts DESC, id DESC LIMIT ?4`, from, to, listLen-1, listLen)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, err
-		}
-		out[s] = true
-	}
-	return out, rows.Err()
-}
-
-func (d *DB) alarmPasses() (map[int64]bool, error) {
-	rows, err := d.SQL.Query(`SELECT DISTINCT pass_id FROM alarms WHERE pass_id IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]bool{}
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
-		out[id] = true
+		ids = append(ids, id)
 	}
-	return out, rows.Err()
+	return n, ids, rows.Err()
+}
+
+// knownOf returns hexes.known of an aircraft, 3 (look for both) while the step that fills it is not
+// done in the snapshot of tx.
+func knownOf(tx *sql.Tx, hex string) (known int, err error) {
+	err = tx.QueryRow(`SELECT CASE WHEN CAST((SELECT value FROM meta WHERE key = ?) AS INTEGER) >= ? THEN known ELSE 3 END
+		FROM hexes WHERE hex = ?`, metaFill, fillTypes, hex).Scan(&known)
+	return known, err
 }
 
 // passesByID loads passes with one query.
@@ -393,13 +462,25 @@ func (d *DB) passesByID(ids []int64) (map[int64]Pass, error) {
 }
 
 // Stats computes the statistics of a range (see ValidRange; unknown ones count as 30d) with
-// calendar steps in loc. system is the unit system the distributions are divided in. It reads
-// the passes once and never the positions.
-func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats, error) {
-	s := Stats{To: now.UnixMilli(), TopTypes: []NameCount{}, TopOps: []NameCount{}, Regulars: []Regular{}}
+// calendar steps in loc. system is the unit system the distributions are divided in. The
+// days come packed (passdays.go, daysums.go) as far as they are; the positions are never read. It ends with ctx.
+func (d *DB) Stats(ctx context.Context, now time.Time, loc *time.Location, rng, system string) (Stats, error) {
+	if rng == RangeMax {
+		if s, ok, err := d.stats(ctx, now, loc, rng, system, true); err != nil || ok {
+			return s, err
+		}
+	}
+	s, _, err := d.stats(ctx, now, loc, rng, system, false)
+	return s, err
+}
+
+// stats is Stats; with sums it takes whole days from their sums (daysums.go), for a range that
+// holds all overflights. ok is false if that turns out not to be possible.
+func (d *DB) stats(ctx context.Context, now time.Time, loc *time.Location, rng, system string, sums bool) (s Stats, ok bool, err error) {
+	s = Stats{To: now.UnixMilli(), TopTypes: []NameCount{}, TopOps: []NameCount{}, Regulars: []Regular{}}
 	var firstMS sql.NullInt64
-	if err := d.SQL.QueryRow(`SELECT MIN(first_ts) FROM passes`).Scan(&firstMS); err != nil {
-		return s, err
+	if err := d.SQL.QueryRowContext(ctx, `SELECT MIN(first_ts) FROM passes`).Scan(&firstMS); err != nil {
+		return s, false, err
 	}
 	var first time.Time
 	if firstMS.Valid {
@@ -422,7 +503,6 @@ func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats
 	s.T = append([]int64{}, bounds[lead:]...)
 	raw := StatSeries{make([]int, len(bounds)), make([]int, len(bounds)), make([]int, len(bounds)), make([]int, len(bounds))}
 
-	lower := bounds[0]
 	var prevFrom, prevTo int64
 	if back > 0 && !first.IsZero() {
 		shift := func(t time.Time) time.Time { return t.In(loc).AddDate(0, 0, -back) }
@@ -432,176 +512,270 @@ func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats
 		if pf := shift(from); !first.After(pf) {
 			s.Prev = &StatTotals{}
 			prevFrom, prevTo = pf.UnixMilli(), shift(now).UnixMilli()
-			if prevFrom < lower {
-				lower = prevFrom
-			}
 		}
 	}
 
-	// Aircraft without an older pass; only meaningful if there are older passes at all.
-	var fresh map[string]bool
-	if !first.IsZero() && first.Before(from) {
-		var err error
-		fresh, err = hexSet(d.SQL.Query(`SELECT h.hex FROM (SELECT DISTINCT hex FROM passes WHERE first_ts >= ? AND first_ts <= ?) h
-			WHERE NOT EXISTS (SELECT 1 FROM passes o WHERE o.hex = h.hex AND o.first_ts < ?)`, s.From, s.To, s.From))
-		if err != nil {
-			return s, err
-		}
-		count := len(fresh)
-		s.New = &count
+	if err := d.needHexes(); err != nil {
+		return s, false, err
 	}
-	alarmed, err := d.alarmPasses()
+	tx, err := d.SQL.BeginTx(ctx, nil) // reads only: one snapshot for everything read from the overflights
 	if err != nil {
-		return s, err
+		return s, false, err
+	}
+	defer tx.Rollback()
+	var craftMax, stored sql.NullInt64
+	// The numbers of overflights go on after old ones were deleted: the highest is only taken until they are counted.
+	if err := tx.QueryRow(`SELECT (SELECT MAX(id) FROM hexes), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), (SELECT MAX(id) FROM passes))`,
+		metaCount).Scan(&craftMax, &stored); err != nil {
+		return s, false, err
+	}
+	read := statReader{tx: tx}
+	// Aircraft without an older pass; only meaningful if there are older passes at all.
+	var firstSight []int64
+	if !first.IsZero() && first.Before(from) {
+		count, ids, err := newAircraft(tx, s.From, s.To)
+		if err != nil {
+			return s, false, err
+		}
+		s.New, firstSight = &count, ids
+	}
+	// The alarms are read once, from the earliest time needed: the window before or the lead of
+	// the running mean. Totals, comparison and steps all count from this list.
+	alarmsFrom := bounds[0]
+	if s.Prev != nil && prevFrom < alarmsFrom {
+		alarmsFrom = prevFrom
+	}
+	triggers, err := d.alarmTriggers(alarmsFrom, s.To)
+	if err != nil {
+		return s, false, err
+	}
+	alarms := func(from, to int64) int { // those of [from, to)
+		before := func(t int64) int {
+			return sort.Search(len(triggers), func(i int) bool { return triggers[i] >= t })
+		}
+		return before(to) - before(from)
+	}
+	s.Total.Alarms = alarms(s.From, s.To)
+	if s.Prev != nil {
+		to := prevTo + 1 // the same moment a period ago counts, like "now" itself
+		if s.From < to {
+			to = s.From
+		}
+		heard := make([]bool, craftMax.Int64+1)
+		err := read.each(prevFrom, to, func(r *statRow) {
+			s.Prev.Passes++
+			if r.flags&(flagMil|flagGov) != 0 {
+				s.Prev.Missions++
+			}
+			if !heard[r.hex] {
+				heard[r.hex] = true
+				s.Prev.Aircraft++
+			}
+		})
+		if err != nil {
+			return s, false, err
+		}
+		s.Prev.Alarms = alarms(prevFrom, to)
+	}
+	for _, t := range triggers {
+		if i := sort.Search(len(bounds), func(i int) bool { return bounds[i] > t }) - 1; i >= 0 {
+			raw.Alarms[i]++
+		}
 	}
 
 	type craft struct {
-		step int // the last step it was counted in
-		Regular
+		step   int32 // the last step it was counted in, plus one
+		count  int32 // within the range
+		lastTS int64 // not with sums
 	}
 	var (
-		seen                              = map[string]*craft{} // aircraft within the range
-		stepSeen                          = map[string]int{}    // before the range: last step of each aircraft
-		prevHex                           = map[string]bool{}
-		types, ops                        = map[string]int{}, map[string]int{}
-		hours                             = map[int64]int{}
-		alts, dists, durs                 []float64
-		perHour                           [24]int
-		heat                              [7][24]int
-		lowest, nearest                   topList
-		missions, emergencies, firstSight latest
-		longest                           int64
-		longestS                          = -1.0
+		crafts                = make([]craft, craftMax.Int64+1) // by hexes.id
+		types, ops            []int
+		alts, dists           []float64
+		distBins              []int // with sums, instead of dists
+		durs                  []int64
+		perHour               [24]int
+		heat                  [7][24]int
+		lowest, nearest       topList
+		missions, emergencies latest
+		longest               int64
+		longestMS             = int64(-1)
+		i                     = 0 // the running step: the passes come by time
+		hour                  = localHour{loc: loc}
+		hourCount             HourCount
 	)
-	rows, err := d.SQL.Query(`SELECT id, hex, first_ts, zone_enter_ts, zone_leave_ts, min_dist_m, min_height_m, COALESCE(emergency,0),
-		COALESCE(einsatz,''), COALESCE(NULLIF(type_desc,''), type_code, ''), COALESCE(operator,''), COALESCE(registration,'')
-		FROM passes WHERE first_ts >= ? AND first_ts <= ? ORDER BY first_ts, id`, lower, s.To)
-	if err != nil {
-		return s, err
+	// Room for the values of the overflights to expect, so that the lists do not grow in many steps.
+	room := stored.Int64
+	if all := s.To - s.First; s.First < s.From && all > 0 {
+		room = int64(float64(room) * 1.1 * float64(s.To-s.From) / float64(all))
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			id, ts                int64
-			enter, leave          sql.NullInt64
-			dist, height          sql.NullFloat64
-			em                    int
-			hex, ein, typ, op, rg string
-		)
-		if err := rows.Scan(&id, &hex, &ts, &enter, &leave, &dist, &height, &em, &ein, &typ, &op, &rg); err != nil {
-			return s, err
+	alts, durs = make([]float64, 0, room), make([]int64, 0, room)
+	if !sums {
+		dists = make([]float64, 0, room)
+	}
+	count := func(list *[]int, id int32, n int) {
+		if id < 0 {
+			return
 		}
-		mil, gov := strings.HasPrefix(ein, "mil"), strings.HasPrefix(ein, "gov")
-		alarm := alarmed[id]
-		if s.Prev != nil && ts >= prevFrom && ts <= prevTo && ts < s.From {
-			s.Prev.Passes++
-			prevHex[hex] = true
-			if mil || gov {
-				s.Prev.Missions++
+		for int(id) >= len(*list) {
+			*list = append(*list, 0)
+		}
+		(*list)[id] += n
+	}
+	// hourDone: the passes come by time, so an hour is complete when the next one begins.
+	hourDone := func() {
+		if hourCount.Count > 0 && (s.Busiest == nil || hourCount.Count >= s.Busiest.Count) {
+			c := hourCount
+			s.Busiest = &c
+		}
+	}
+	inHour := func(ts int64, n int) { // n passes at that time
+		hour.move(ts)
+		h := hour.h
+		perHour[h] += n
+		heat[hour.weekday][h] += n
+		if h >= nightFrom || h < nightUntil {
+			s.Night += n
+		}
+		if hour.start != hourCount.TS || hourCount.Count == 0 {
+			hourDone()
+			hourCount = HourCount{TS: hour.start}
+		}
+		hourCount.Count += n
+	}
+	if sums {
+		// A day counts by its sums if no step begins within it.
+		read.wantSum = func(start int64) bool {
+			at := sort.Search(len(bounds), func(i int) bool { return bounds[i] > start })
+			return start >= bounds[0] && start+dayMS <= s.To && (at == len(bounds) || bounds[at] >= start+dayMS)
+		}
+		read.sum = func(start int64, x *daySum) {
+			for i+1 < len(bounds) && bounds[i+1] <= start {
+				i++
 			}
-			if alarm {
-				s.Prev.Alarms++
+			raw.Passes[i] += x.n
+			raw.Missions[i] += x.mil + x.gov
+			s.Total.Passes += x.n
+			s.Mil += x.mil
+			s.Gov += x.gov
+			for k, h := range x.hexes {
+				c := &crafts[h]
+				if c.step != int32(i+1) {
+					c.step = int32(i + 1)
+					raw.Aircraft[i]++
+				}
+				if c.count == 0 {
+					s.Total.Aircraft++
+				}
+				c.count += int32(x.hexN[k])
+			}
+			for _, id := range x.missions {
+				missions.add(id)
+			}
+			for _, id := range x.emergency {
+				emergencies.add(id)
+			}
+			for k, n := range x.typeN {
+				count(&types, x.types[k+1], int(n))
+			}
+			for k, n := range x.opN {
+				count(&ops, x.ops[k+1], int(n))
+			}
+			for q, n := range x.quarters {
+				if n > 0 {
+					inHour(start+int64(q)*quarterMS, int(n))
+				}
+			}
+			for k, h := range x.heights {
+				for n := x.heightN[k]; n > 0; n-- {
+					alts = append(alts, h)
+				}
+			}
+			for b, n := range x.dist {
+				if n > 0 {
+					count(&distBins, int32(b), int(n))
+				}
+			}
+			for _, e := range x.lowest {
+				lowest.add(e.id, e.v)
+			}
+			for _, e := range x.nearest {
+				nearest.add(e.id, e.v)
+			}
+			durs = append(durs, x.durs...)
+			if x.longestMS >= 0 && x.longestMS >= longestMS {
+				longest, longestMS = x.longest, x.longestMS
 			}
 		}
-		i := sort.Search(len(bounds), func(i int) bool { return bounds[i] > ts }) - 1
-		if i < 0 {
-			continue // only part of the comparison window
+	}
+	err = read.each(bounds[0], s.To, func(r *statRow) {
+		for i+1 < len(bounds) && bounds[i+1] <= r.ts {
+			i++
 		}
+		mission := r.flags&(flagMil|flagGov) != 0
 		raw.Passes[i]++
-		if mil || gov {
+		if mission {
 			raw.Missions[i]++
 		}
-		if alarm {
-			raw.Alarms[i]++
-		}
-		if i < lead {
-			if last, ok := stepSeen[hex]; !ok || last != i {
-				stepSeen[hex] = i
-				raw.Aircraft[i]++
-			}
-			continue
-		}
-
-		c := seen[hex]
-		if c == nil {
-			c = &craft{step: -1, Regular: Regular{Hex: hex}}
-			seen[hex] = c
-			if fresh[hex] {
-				firstSight.add(id)
-			}
-		}
-		if c.step != i {
-			c.step = i
+		c := &crafts[r.hex]
+		if c.step != int32(i+1) {
+			c.step = int32(i + 1)
 			raw.Aircraft[i]++
 		}
-		c.Count++
-		c.LastTS = ts
-		for _, v := range []struct {
-			v  string
-			to *string
-		}{{rg, &c.Registration}, {typ, &c.Type}, {op, &c.Operator}} {
-			if v.v != "" {
-				*v.to = v.v
-			}
+		if i < lead {
+			return
 		}
-
 		s.Total.Passes++
-		switch {
-		case mil:
-			s.Mil++
-			s.Total.Missions++
-			missions.add(id)
-		case gov:
-			s.Gov++
-			s.Total.Missions++
-			missions.add(id)
+		if c.count == 0 {
+			s.Total.Aircraft++
 		}
-		if alarm {
-			s.Total.Alarms++
-		}
-		if em != 0 {
-			emergencies.add(id)
-		}
-		if typ != "" {
-			types[typ]++
-		}
-		if op != "" {
-			ops[op]++
-		}
-
-		t := time.UnixMilli(ts).In(loc)
-		h := t.Hour()
-		perHour[h]++
-		heat[mondayFirst(t.Weekday())][h]++
-		if h >= nightFrom || h < nightUntil {
-			s.Night++
-		}
-		hours[stepStart(t, loc, StepHour).UnixMilli()]++
-		if height.Valid {
-			alts = append(alts, height.Float64)
-			lowest.add(id, height.Float64)
-		}
-		if dist.Valid {
-			dists = append(dists, dist.Float64)
-			nearest.add(id, dist.Float64)
-		}
-		if enter.Valid && leave.Valid {
-			sec := float64(leave.Int64-enter.Int64) / 1000
-			durs = append(durs, sec)
-			if sec >= longestS {
-				longest, longestS = id, sec
+		c.count++
+		c.lastTS = r.ts
+		if r.flags != 0 {
+			if r.flags&flagMil != 0 {
+				s.Mil++
+			}
+			if r.flags&flagGov != 0 {
+				s.Gov++
+			}
+			if mission {
+				missions.add(r.id)
+			}
+			if r.flags&flagEmergency != 0 {
+				emergencies.add(r.id)
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return s, err
-	}
-	rows.Close()
+		count(&types, r.typ, 1)
+		count(&ops, r.op, 1)
 
-	s.Total.Aircraft = len(seen)
-	if s.Prev != nil {
-		s.Prev.Aircraft = len(prevHex)
+		inHour(r.ts, 1)
+		if r.height == r.height { // NaN = none
+			alts = append(alts, r.height)
+			lowest.add(r.id, r.height)
+		}
+		if r.dist == r.dist {
+			if sums {
+				count(&distBins, int32(r.dist/distBinM), 1)
+			} else {
+				dists = append(dists, r.dist)
+			}
+			nearest.add(r.id, r.dist)
+		}
+		// Time in the zone: the stretches inside (from version 2); older passes from the
+		// first entry to the last exit.
+		if r.dur >= 0 {
+			durs = append(durs, r.dur)
+			if r.dur >= longestMS {
+				longest, longestMS = r.id, r.dur
+			}
+		}
+	})
+	if err != nil {
+		return s, false, err
 	}
+	hourDone()
+	s.Total.Missions = s.Mil + s.Gov
+
 	s.Series = StatSeries{raw.Passes[lead:], raw.Aircraft[lead:], raw.Missions[lead:], raw.Alarms[lead:]}
 
 	var firstDay time.Time
@@ -658,51 +832,108 @@ func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats
 
 	s.Alt = distribution(alts, units.Size(system, "alt"), altWidths, 12)
 	// The base unit of distances in package units is km.
-	s.Dist = distribution(dists, 1000*units.Size(system, "dist"), distWidths, 10)
-	s.DurMedian = median(durs)
-	for ts, c := range hours {
-		if s.Busiest == nil || c > s.Busiest.Count || (c == s.Busiest.Count && ts > s.Busiest.TS) {
-			s.Busiest = &HourCount{ts, c}
+	if sums {
+		if s.Dist, ok, err = distributionOfBins(tx, distBins, 1000*units.Size(system, "dist"), distWidths, 10); err != nil || !ok {
+			return s, false, err
 		}
+	} else {
+		s.Dist = distribution(dists, 1000*units.Size(system, "dist"), distWidths, 10)
+	}
+	if lo, hi, ok := middle(durs); ok {
+		m := float64(hi) / 1000
+		if lo != hi {
+			m = (m + float64(lo)/1000) / 2
+		}
+		s.DurMedian = &m
 	}
 
-	s.TopTypes, s.TopOps = ranking(types), ranking(ops)
-	regs := make([]Regular, 0, len(seen))
-	for _, c := range seen {
-		regs = append(regs, c.Regular)
-	}
-	sort.Slice(regs, func(i, j int) bool {
-		a, b := regs[i], regs[j]
-		if a.Count != b.Count {
-			return a.Count > b.Count
+	s.TopTypes, s.TopOps = ranking(types, read.types.list), ranking(ops, read.ops.list)
+	least := int32(1) // the count of the last place
+	{
+		var places [rankLen]int32
+		for id := range crafts {
+			for i, n := 0, crafts[id].count; i < rankLen && n > 0; i++ {
+				if n > places[i] {
+					n, places[i] = places[i], n
+				}
+			}
 		}
-		if a.LastTS != b.LastTS {
-			return a.LastTS > b.LastTS
+		if n := places[rankLen-1]; n > 0 {
+			least = n
 		}
-		return a.Hex < b.Hex
-	})
-	if len(regs) > rankLen {
-		regs = regs[:rankLen]
 	}
-	s.Regulars = regs
+	var top []Regular
+	for id := range crafts {
+		c := &crafts[id]
+		if c.count < least {
+			continue
+		}
+		if sums {
+			if err := tx.QueryRow(`SELECT MAX(first_ts) FROM passes WHERE hex = (SELECT hex FROM hexes WHERE id = ?) AND first_ts >= ? AND first_ts < ?`,
+				id, s.From, s.To).Scan(&c.lastTS); err != nil {
+				return s, false, err
+			}
+		}
+		if len(top) == rankLen && int(c.count) == top[rankLen-1].Count && c.lastTS < top[rankLen-1].LastTS {
+			continue
+		}
+		r := Regular{Count: int(c.count), LastTS: c.lastTS}
+		if err := tx.QueryRow(`SELECT hex FROM hexes WHERE id = ?`, id).Scan(&r.Hex); err != nil {
+			return s, false, err
+		}
+		at := sort.Search(len(top), func(i int) bool {
+			t := top[i]
+			if t.Count != r.Count {
+				return t.Count < r.Count
+			}
+			if t.LastTS != r.LastTS {
+				return t.LastTS < r.LastTS
+			}
+			return t.Hex > r.Hex
+		})
+		top = append(top, Regular{})
+		copy(top[at+1:], top[at:])
+		top[at] = r
+		if len(top) > rankLen {
+			top = top[:rankLen]
+		}
+	}
+	for i := range top {
+		// The latest value that is not empty.
+		known, err := knownOf(tx, top[i].Hex)
+		if err != nil {
+			return s, false, err
+		}
+		for col, to := range map[string]*string{"registration": &top[i].Registration, statType: &top[i].Type, "operator": &top[i].Operator} {
+			if col == "registration" && known&1 == 0 || col == "operator" && known&2 == 0 {
+				continue // else all its overflights would be read in vain
+			}
+			err := tx.QueryRow(`SELECT `+statText(col)+` FROM passes WHERE hex = ? AND first_ts >= ? AND first_ts < ? AND `+statText(col)+` <> ''
+				ORDER BY first_ts DESC, id DESC LIMIT 1`, top[i].Hex, s.From, s.To).Scan(to)
+			if err != nil && err != sql.ErrNoRows {
+				return s, false, err
+			}
+		}
+		s.Regulars = append(s.Regulars, top[i])
+	}
 
 	lists := []struct {
 		ids []int64
 		to  *[]Pass
 	}{
 		{lowest.ids(), &s.Lists.Lowest}, {nearest.ids(), &s.Lists.Nearest}, {missions.ids(), &s.Lists.Missions},
-		{emergencies.ids(), &s.Lists.Emergency}, {firstSight.ids(), &s.Lists.New},
+		{emergencies.ids(), &s.Lists.Emergency}, {firstSight, &s.Lists.New},
 	}
 	var want []int64
 	for _, l := range lists {
 		want = append(want, l.ids...)
 	}
-	if longestS >= 0 {
+	if longestMS >= 0 {
 		want = append(want, longest)
 	}
 	byID, err := d.passesByID(want)
 	if err != nil {
-		return s, err
+		return s, false, err
 	}
 	for _, l := range lists {
 		*l.to = []Pass{}
@@ -712,8 +943,34 @@ func (d *DB) Stats(now time.Time, loc *time.Location, rng, system string) (Stats
 			}
 		}
 	}
-	if p, ok := byID[longest]; ok && longestS >= 0 {
-		s.DurMax = &PassDuration{p, longestS}
+	if p, ok := byID[longest]; ok && longestMS >= 0 {
+		s.DurMax = &PassDuration{p, float64(longestMS) / 1000}
 	}
-	return s, nil
+	s.summarize()
+	return s, true, nil
+}
+
+// localHour is the local hour of one pass after the other. It is worked out once per hour, for
+// passes in order of time.
+type localHour struct {
+	loc        *time.Location
+	start      int64 // its start, ms
+	h, weekday int   // Monday first
+	until      int64 // valid up to here
+}
+
+func (l *localHour) move(ts int64) {
+	if ts >= l.start && ts < l.until {
+		return
+	}
+	t := time.UnixMilli(ts).In(l.loc)
+	s := stepStart(t, l.loc, StepHour)
+	l.start, l.h, l.weekday = s.UnixMilli(), t.Hour(), mondayFirst(t.Weekday())
+	// The clocks changed within this hour: the next pass is worked out by itself.
+	l.until = l.start
+	_, off := t.Zone()
+	_, first := s.Zone()
+	if _, last := s.Add(time.Hour - time.Millisecond).Zone(); first == off && last == off {
+		l.until = s.Add(time.Hour).UnixMilli()
+	}
 }

@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"net/mail"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"adsbwatch/internal/i18n"
 )
@@ -16,11 +18,36 @@ type AlarmRule struct {
 	HeightFromM   float64  `json:"height_from_m"`
 	HeightToM     float64  `json:"height_to_m"`
 	Category      string   `json:"category"`       // e.g. "A7" (helicopter); empty = any
-	Hex           []string `json:"hex"`            // 6-digit hex codes; empty = any
-	Callsign      string   `json:"callsign"`       // pattern with "*"; empty = any
+	Match         []string `json:"match"`          // entries of selection.Match, one must fit; empty = any
 	EmergencyOnly bool     `json:"emergency_only"` // squawk 7500/7600/7700 only
 	Einsatz       string   `json:"einsatz"`        // one of the Einsatz* filters; empty = any
 	LockoutMin    int      `json:"lockout_min"`    // minimum minutes between mails per aircraft
+}
+
+// UnmarshalJSON also reads the rules of versions before 2.0 (config.json, backups, pages that are
+// still open), which had a callsign pattern and hex codes in place of match. A rule with both
+// keeps the hex codes: as entries either would be enough, which would mean more mails. After an
+// error r holds what could be read.
+func (r *AlarmRule) UnmarshalJSON(b []byte) error {
+	type plain AlarmRule // without this method
+	var raw struct {
+		plain
+		Match    *[]string `json:"match"`
+		Hex      []string  `json:"hex"`
+		Callsign string    `json:"callsign"`
+	}
+	err := json.Unmarshal(b, &raw)
+	*r = AlarmRule(raw.plain)
+	switch {
+	case raw.Match != nil:
+		r.Match = *raw.Match
+	case len(raw.Hex) > 0:
+		r.Match = raw.Hex
+	case strings.Trim(raw.Callsign, "* ") != "": // "*" was any callsign
+		r.Match = []string{strings.TrimSpace(raw.Callsign)}
+	}
+	r.Match = nonEmpty(r.Match)
+	return err
 }
 
 // Values of AlarmRule.Einsatz. Uncertain classifications ("mil?", "gov?") count as well.
@@ -72,11 +99,7 @@ func MailPresets(name string) (server string, port int, security string, ok bool
 	return "", 0, "", false
 }
 
-var hexRe = regexp.MustCompile(`^[0-9a-f]{6}$`)
 var categoryRe = regexp.MustCompile(`^[A-D][0-7]$`)
-
-// NormalizeHex lower-cases and trims a hex code.
-func NormalizeHex(h string) string { return strings.ToLower(strings.TrimSpace(h)) }
 
 // check tests the enabled rules; a rule that is switched off may hold anything until it
 // is switched on. The correction of an invalid rule is to switch it off.
@@ -90,40 +113,73 @@ func (a *Alarm) check(add problemFunc) {
 		off := func() { a.Rules[i].Enabled = false }
 		n := i18n.E("err.rule.number", "n", i+1)
 		if strings.TrimSpace(r.Name) == "" {
-			add(off, "err.rule.name_missing", "rule", n)
+			add(off, "err.rule.name_missing", "rule", n, "index", i)
 		} else {
 			n = i18n.E("err.rule.named", "name", r.Name)
 			if seen[strings.ToLower(r.Name)] {
-				add(off, "err.rule.name_twice", "rule", n)
+				add(off, "err.rule.name_twice", "rule", n, "index", i)
 			}
 			seen[strings.ToLower(r.Name)] = true
 		}
 		if r.RadiusKm < 0 || r.RadiusKm > MaxRadiusKm {
-			add(off, "err.rule.radius", "rule", n)
+			add(off, "err.rule.radius", "rule", n, "index", i)
 		}
 		if r.HeightFromM >= r.HeightToM {
-			add(off, "err.rule.height", "rule", n)
+			add(off, "err.rule.height", "rule", n, "index", i)
 		}
 		if r.Category != "" && !categoryRe.MatchString(strings.ToUpper(r.Category)) {
-			add(off, "err.rule.category", "rule", n)
+			add(off, "err.rule.category", "rule", n, "index", i)
 		}
-		for _, h := range r.Hex {
-			if !hexRe.MatchString(NormalizeHex(h)) {
-				add(off, "err.rule.hex", "rule", n, "hex", h)
-			}
+		_, bad := splitEntries(r.Match)
+		for _, b := range bad {
+			add(off, "err.selection.entry", "where", n, "entry", b, "index", i)
 		}
 		switch r.Einsatz {
 		case "", EinsatzMil, EinsatzGov, EinsatzAny:
 		default:
-			add(off, "err.rule.einsatz", "rule", n)
-		}
-		if len(r.Callsign) > 8 {
-			add(off, "err.rule.callsign", "rule", n)
+			add(off, "err.rule.einsatz", "rule", n, "index", i)
 		}
 		if r.LockoutMin < 0 || r.LockoutMin > 1440 {
-			add(off, "err.rule.lockout", "rule", n)
+			add(off, "err.rule.lockout", "rule", n, "index", i)
 		}
 	}
+}
+
+// maxRuleName is the length of the name of a rule, in characters.
+const maxRuleName = 60
+
+// checkNew tests what is only refused for rules that were not there before.
+func (a *Alarm) checkNew(before Alarm) (e []error) {
+	known := map[string]bool{}
+	for _, r := range before.Rules {
+		known[r.Name] = true
+	}
+	for i, r := range a.Rules {
+		if !known[r.Name] && utf8.RuneCountInString(r.Name) > maxRuleName {
+			e = append(e, i18n.E("err.rule.name_long", "rule", i18n.E("err.rule.number", "n", i+1), "max", maxRuleName, "index", i))
+		}
+		if !known[r.Name] && reservedRules[strings.ToLower(strings.TrimSpace(r.Name))] {
+			e = append(e, i18n.E("err.rule.name_reserved", "rule", i18n.E("err.rule.named", "name", r.Name), "index", i))
+		}
+	}
+	return e
+}
+
+// reservedRules are the names under which the alert log keeps the mails that belong to no rule.
+var reservedRules = map[string]bool{"summary": true, "system": true, "digest": true}
+
+// SameAccount reports whether mails still go to the same server with the same user, in the same way.
+func (m Mail) SameAccount(o Mail) bool {
+	return m.Server == o.Server && m.Port == o.Port && m.Security == o.Security && m.User == o.User
+}
+
+// checkNew refuses a new account that cannot work: a password is never sent unencrypted, except to this computer.
+func (m Mail) checkNew(before Mail) []error {
+	local := m.Server == "localhost" || m.Server == "127.0.0.1" || m.Server == "::1"
+	if m.Security == "none" && m.User != "" && !local && !m.SameAccount(before) {
+		return []error{i18n.E("err.mail.plain_user")}
+	}
+	return nil
 }
 
 // check reports invalid mail settings. If it is unclear where or how to send, mails are

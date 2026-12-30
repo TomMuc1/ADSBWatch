@@ -57,7 +57,17 @@ type Message struct {
 	Images  []Image
 }
 
-// Send delivers one mail to all recipients. Errors are *i18n.Error (English via Error(),
+// Rejected is the error of Send when the mail has gone out, but not to these recipients: the server does not take
+// mail for them.
+type Rejected struct {
+	Addresses []string
+	Err       error // says so to the user
+}
+
+func (r *Rejected) Error() string { return r.Err.Error() }
+func (r *Rejected) Unwrap() error { return r.Err }
+
+// Send delivers one mail to all recipients. One that the server rejects is left out (*Rejected). Errors are *i18n.Error (English via Error(),
 // translated with i18n.Msg); secrets never appear in them.
 func Send(s Settings, to []string, m Message) error {
 	if len(to) == 0 {
@@ -74,6 +84,9 @@ func Send(s Settings, to []string, m Message) error {
 			return i18n.E("err.smtp.bad_recipient", "address", r)
 		}
 		rcpt = append(rcpt, a.Address)
+	}
+	if s.Security == "none" && s.User != "" && s.Server != "localhost" && s.Server != "127.0.0.1" && s.Server != "::1" {
+		return i18n.E("err.mail.plain_user") // smtp.PlainAuth refuses it, too
 	}
 	msg := buildMessage(from, rcpt, m, time.Now())
 
@@ -114,10 +127,21 @@ func Send(s Settings, to []string, m Message) error {
 	if err := c.Mail(from.Address); err != nil {
 		return i18n.E("err.smtp.from_rejected", "error", shorten(err))
 	}
+	var rejected, why []string
 	for _, r := range rcpt {
 		if err := c.Rcpt(r); err != nil {
-			return i18n.E("err.smtp.recipient_rejected", "address", r, "error", shorten(err))
+			var answer *textproto.Error
+			if !errors.As(err, &answer) { // the connection is gone
+				return i18n.E("err.smtp.send", "error", shorten(err))
+			}
+			rejected, why = append(rejected, r), append(why, shorten(err))
 		}
+	}
+	reject := func() error {
+		return i18n.E("err.smtp.recipient_rejected", "address", strings.Join(rejected, ", "), "error", strings.Join(why, "; "))
+	}
+	if len(rejected) == len(rcpt) {
+		return reject()
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -130,6 +154,9 @@ func Send(s Settings, to []string, m Message) error {
 		return i18n.E("err.smtp.not_accepted", "error", shorten(err))
 	}
 	c.Quit()
+	if len(rejected) > 0 {
+		return &Rejected{Addresses: rejected, Err: reject()}
+	}
 	return nil
 }
 

@@ -22,11 +22,13 @@ function einsatzReason(reason) {
     var i = r.indexOf(":"), code = i < 0 ? r : r.slice(0, i), p = { value: i < 0 ? "" : r.slice(i + 1) };
     switch (code) {
       case "piaware_mil": return t("mission.reason.piaware_mil");
+      case "list_mil": return t("mission.reason.list_mil");
       case "registration": return t("mission.reason.registration");
       case "callsign": return t("mission.reason.callsign", p);
       case "operator": return t("mission.reason.operator");
       case "hexblock": return t("mission.reason.hexblock", p);
       case "piaware_interesting": return t("mission.reason.piaware_interesting");
+      case "list_interesting": return t("mission.reason.list_interesting");
       case "squawk_0020": return t("mission.reason.squawk_0020");
       case "helicopter": return t("mission.reason.helicopter");
     }

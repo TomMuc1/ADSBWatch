@@ -13,11 +13,11 @@ import (
 )
 
 // Regenerate with: go test ./internal/adsb -run TestGenReadsb -update
-var update = flag.Bool("update", false, "rewrite testdata/sample-readsb.ndjson")
+var update = flag.Bool("update", false, "rewrite testdata/sample_readsb.ndjson")
 
 const (
 	samplePath       = "../../testdata/sample.ndjson"
-	readsbSamplePath = "../../testdata/sample-readsb.ndjson"
+	readsbSamplePath = "../../testdata/sample_readsb.ndjson"
 	militaryHex      = "f00003" // gets dbFlags 1
 	interestingHex   = "f00006" // gets dbFlags 2
 	staleAfter_s     = 30.0     // older positions move to lastPosition

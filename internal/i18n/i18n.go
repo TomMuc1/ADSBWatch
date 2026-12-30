@@ -122,13 +122,13 @@ func T(lang, key string, args ...interface{}) string {
 	return strings.NewReplacer(pairs...).Replace(s)
 }
 
-// N returns the plural form key.one or key.other for n and fills {n}.
+// N returns the plural form key.one or key.other for n and fills {n}, with n unless args have a formatted one.
 func N(lang, key string, n int, args ...interface{}) string {
 	form := ".other"
 	if n == 1 || (zeroIsOne(lang) && n == 0) {
 		form = ".one"
 	}
-	return T(lang, key+form, append([]interface{}{"n", n}, args...)...)
+	return T(lang, key+form, append(append([]interface{}{}, args...), "n", n)...)
 }
 
 // zeroIsOne reports whether 0 takes the singular form (French, Brazilian Portuguese).
@@ -155,6 +155,16 @@ type Error struct {
 func E(key string, args ...interface{}) error { return &Error{Key: key, Args: args} }
 
 func (e *Error) Error() string { return e.text(Default) }
+
+// Unwrap returns the errors among the args, so that errors.Is and errors.As see the cause.
+func (e *Error) Unwrap() (causes []error) {
+	for _, a := range e.Args {
+		if err, ok := a.(error); ok {
+			causes = append(causes, err)
+		}
+	}
+	return causes
+}
 
 func (e *Error) text(lang string) string {
 	args := make([]interface{}, len(e.Args))

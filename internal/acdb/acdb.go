@@ -1,12 +1,13 @@
 // Package acdb is the aircraft database (aircraft.db): type, description, wake category and
 // country per ICAO hex address, looked up lazily at the receiver's PiAware database
-// (http://<receiver>/db/…) and kept forever, including a history of changed values.
+// (http://<receiver>/db/…) and kept forever.
 // The PiAware database only knows the type code (no registration/operator); richer
 // entries (fields r, t, d, f, op) are used if a receiver provides them.
 // readsb sends these values in aircraft.json itself; they arrive through Offer.
 package acdb
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,10 +21,10 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go driver
-
 	"adsbwatch/internal/adsb"
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/safe"
+	"adsbwatch/internal/sqlitedrv" // registers "sqlite", too
 	"adsbwatch/internal/swap"
 )
 
@@ -31,9 +32,12 @@ const (
 	statusOK      = "ok"
 	statusUnknown = "unknown"
 	recheckAfter  = 30 * 24 * time.Hour
+	filesFor      = 24 * time.Hour // how long the files of the receiver are kept in memory
 	retryAfter    = 10 * time.Minute
+	reopenAfter   = time.Minute            // pause after a failure of the file
 	requestGap    = 100 * time.Millisecond // at most ~10 requests/s
 	queueSize     = 4096
+	writeBlock    = 1000 // aircraft per transaction; mu is held only to copy them
 	// FileName is the fixed name of the file next to adsbwatch.db.
 	FileName = "aircraft.db"
 )
@@ -55,6 +59,9 @@ ALTER TABLE aircraft ADD COLUMN interesting INTEGER;
 ALTER TABLE aircraft ADD COLUMN pia INTEGER;
 ALTER TABLE aircraft ADD COLUMN ladd INTEGER;
 ALTER TABLE aircraft ADD COLUMN ref_fields TEXT;`,
+	// 2.0.0: the history of changed values was never read. meta says which list the aircraft have (SetApplied).
+	`DROP TABLE aircraft_history;
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
 }
 
 // Flag is a yes/no value that only an aircraft list knows.
@@ -133,11 +140,6 @@ type rec struct {
 	retryAt                      time.Time
 }
 
-type histRow struct {
-	hex, field, oldV, newV string
-	ts                     int64
-}
-
 type prefixFile struct {
 	entries  map[string]json.RawMessage
 	children []string
@@ -157,6 +159,7 @@ type Stats struct {
 	OK           bool   `json:"ok"`    // last receiver request worked (or none made yet)
 	Error        string `json:"error"` // last request error
 	ErrorSinceMs int64  `json:"error_since_ms"`
+	FileError    string `json:"file_error,omitempty"` // why the file cannot be used now (packed)
 }
 
 // Lookup is the aircraft database. All methods are safe for concurrent use.
@@ -168,11 +171,13 @@ type Lookup struct {
 	now     func() time.Time
 	gap     time.Duration
 
+	// io serialises the work on the file; mu guards the rest and is never held while the file is read or written: the
+	// live page and the alarms ask every second. Lock order: io before mu. db and dbPath change only with both held.
+	io        sync.Mutex
 	mu        sync.Mutex
 	db        *sql.DB
 	dbPath    string
 	cache     map[string]*rec
-	hist      []histRow
 	queue     chan string
 	lastErr   string
 	errSince  time.Time
@@ -180,10 +185,15 @@ type Lookup struct {
 	lastAdded int64
 	ref       RefFunc // aircraft list, nil = none
 	refGen    int     // counts SetReference calls
+	fileErr   error   // of the last work on the file
+	gone      bool    // the next start replaces the file (Discard)
 
 	pmu      sync.Mutex // prefix/type caches (worker only, but Stats never touches them)
 	prefixes map[string]*prefixFile
 	types    map[string]typeInfo
+	base     string    // address these were read from
+	since    time.Time // when the first of them was read
+	noData   time.Time // when it had no list of types, which means no data about aircraft at all
 
 	stop chan struct{}
 	done chan struct{}
@@ -232,7 +242,7 @@ func (l *Lookup) worker() {
 		case <-l.stop:
 			return
 		case hex := <-l.queue:
-			l.process(hex)
+			safe.Do("aircraft lookup", func() { l.process(hex) })
 			select {
 			case <-l.stop:
 				return
@@ -249,12 +259,12 @@ func (l *Lookup) Peek(hex string) Info {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if r := l.cache[hex]; r != nil {
-		l.checkRef(r, l.now())
+		l.checkRef(r)
 		return r.Info
 	}
 	if l.ref != nil && len(hex) == 6 { // not stored: what the list says, without keeping it
 		r := &rec{Info: Info{Hex: hex, Country: CountryFromHex(hex)}}
-		l.checkRef(r, l.now())
+		l.checkRef(r)
 		return r.Info
 	}
 	return Info{Hex: hex}
@@ -291,7 +301,7 @@ func (l *Lookup) entry(hex string, now time.Time) *rec {
 		l.cache[hex] = r
 	}
 	r.lastSeen = now.UnixMilli()
-	l.checkRef(r, now)
+	l.checkRef(r)
 	return r
 }
 
@@ -317,8 +327,7 @@ func InfoFromAircraft(a adsb.Aircraft) (in Info, ok bool) {
 }
 
 // Offer stores data that is already known about hex. Empty fields never erase known
-// values (list values stay list values); changes are recorded in the history. No receiver
-// lookup is queued.
+// values (list values stay list values). No receiver lookup is queued.
 func (l *Lookup) Offer(hex string, in Info) {
 	hex = strings.ToLower(strings.TrimSpace(hex))
 	if len(hex) != 6 {
@@ -354,15 +363,15 @@ func (l *Lookup) process(hex string) {
 		base = l.baseURL()
 	}
 	if base == "" {
-		l.mu.Lock()
-		if r := l.cache[hex]; r != nil {
-			r.queued = false
-			r.retryAt = l.now().Add(retryAfter)
-		}
-		l.mu.Unlock()
+		l.leave(hex)
 		return
 	}
+	l.useBase(base)
 	e, found, err := l.fetch(base, strings.ToUpper(hex))
+	if err == errNoData {
+		l.leave(hex)
+		return
+	}
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -386,6 +395,38 @@ func (l *Lookup) process(hex string) {
 	l.apply(r, e, found, now)
 }
 
+// leave asks for hex again later: there is nobody to ask now.
+func (l *Lookup) leave(hex string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lastErr, l.errSince = "", time.Time{}
+	if r := l.cache[hex]; r != nil {
+		r.queued = false
+		r.retryAt = l.now().Add(retryAfter)
+	}
+}
+
+// useBase notes the address that is asked. Another one knows other files, and maybe the aircraft that the one
+// before did not know: they are asked for again when they are seen next. After a day the files are read anew.
+func (l *Lookup) useBase(base string) {
+	l.pmu.Lock()
+	changed := l.base != "" && l.base != base
+	if now := l.now(); l.base != base || now.Sub(l.since) >= filesFor {
+		l.base, l.since, l.prefixes, l.types, l.noData = base, now, map[string]*prefixFile{}, nil, time.Time{}
+	}
+	l.pmu.Unlock()
+	if !changed {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.cache {
+		if r.Status == statusUnknown {
+			r.fetched, r.dirty = 0, true
+		}
+	}
+}
+
 func (l *Lookup) dropIfOffered(hex string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -397,7 +438,7 @@ func (l *Lookup) dropIfOffered(hex string) bool {
 	return true
 }
 
-// apply stores a lookup result, recording changes of known values in the history.
+// apply (mu held) stores a lookup result.
 // Receiver values win over list values; an empty receiver value leaves a list value.
 func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 	ms := now.UnixMilli()
@@ -411,17 +452,7 @@ func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 	}
 	e.Hex, e.Country = prev.Hex, prev.Country
 	lost := mergeReceiver(&e, prev)
-	if wasOK && found {
-		for _, c := range []struct{ f, o, n string }{
-			{"registration", prev.Registration, e.Registration}, {"type_code", prev.TypeCode, e.TypeCode},
-			{"type_desc", prev.TypeDesc, e.TypeDesc}, {"icao_desc", prev.ICAODesc, e.ICAODesc},
-			{"wtc", prev.WTC, e.WTC}, {"operator", prev.Operator, e.Operator}, {"flags", prev.Flags, e.Flags},
-		} {
-			if c.o != c.n {
-				l.hist = append(l.hist, histRow{prev.Hex, c.f, c.o, c.n, ms})
-			}
-		}
-	} else if wasOK && !found {
+	if wasOK && !found {
 		e = prev // a vanished entry never erases known data; only the check date moves
 		lost = false
 	}
@@ -432,7 +463,7 @@ func (l *Lookup) apply(r *rec, e Info, found bool, now time.Time) {
 	}
 	if lost && l.ref != nil { // the receiver dropped a value: the list may fill it
 		le, ok := l.ref(r.Hex)
-		l.fillFromList(r, le, ok, now)
+		l.fillFromList(r, le, ok)
 	}
 }
 
@@ -533,21 +564,29 @@ func (l *Lookup) loadPrefix(base, key string) (*prefixFile, error) {
 	return pf, nil
 }
 
+// errNoData: the web server of the receiver has no data about aircraft. That says nothing about any of them.
+var errNoData = errors.New("no aircraft data")
+
 func (l *Lookup) loadTypes(base string) (map[string]typeInfo, error) {
 	l.pmu.Lock()
 	defer l.pmu.Unlock()
 	if l.types != nil {
 		return l.types, nil
 	}
+	if !l.noData.IsZero() && l.now().Sub(l.noData) < retryAfter {
+		return nil, errNoData
+	}
 	b, code, err := l.get(base + "aircraft_types/icao_aircraft_types.json")
 	if err != nil {
 		return nil, err
 	}
+	if code != 200 {
+		l.noData = l.now()
+		return nil, errNoData
+	}
 	t := map[string]typeInfo{}
-	if code == 200 {
-		if err := json.Unmarshal(b, &t); err != nil {
-			return nil, i18n.E("err.acdb.types", "error", err.Error())
-		}
+	if err := json.Unmarshal(b, &t); err != nil {
+		return nil, i18n.E("err.acdb.types", "error", err.Error())
 	}
 	l.types = t
 	return t, nil
@@ -559,7 +598,10 @@ func openDB(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+escapePath(path)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	if err := sqlitedrv.CheckRoom(path); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+sqlitedrv.EscapePath(path)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -591,10 +633,25 @@ func openDB(path string) (*sql.DB, error) {
 		}
 	}
 	os.Chmod(path, 0o600)
+	shrink(db)
 	return db, nil
 }
 
-// ensureOpen (mu held) opens the file at the current path and loads it into the cache.
+// shrink compacts a file that is mostly empty, as it is after the history is gone. Without room for it the file
+// stays as it is; the next start tries again.
+func shrink(db *sql.DB) {
+	var free, pages int
+	if db.QueryRow(`PRAGMA freelist_count`).Scan(&free) != nil || db.QueryRow(`PRAGMA page_count`).Scan(&pages) != nil {
+		return
+	}
+	if free > 256 && free > pages/2 {
+		if _, err := db.Exec(`VACUUM`); err == nil {
+			db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+		}
+	}
+}
+
+// ensureOpen (io held) opens the file at the current path and loads it into the cache.
 // A path change writes nothing here: Flush runs first and saves into the old file.
 func (l *Lookup) ensureOpen() error {
 	p := l.path()
@@ -608,37 +665,46 @@ func (l *Lookup) ensureOpen() error {
 				return i18n.E("err.acdb.copy", "path", p, "error", err.Error())
 			}
 		}
-		l.db.Close()
-		l.db, l.dbPath = nil, ""
+		l.setDB(nil, "")
 	}
 	db, err := openDB(p)
 	if err != nil {
 		return err
 	}
-	rows, err := db.Query(`SELECT hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms,
+	rows, err := db.Query(`SELECT hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, status, first_seen_ms, last_seen_ms, fetched_ms,
 		year, military, interesting, pia, ladd, ref_fields FROM aircraft`)
 	if err != nil {
 		db.Close()
 		return err
 	}
 	defer rows.Close()
+	var stored []*rec
 	for rows.Next() {
 		var r rec
-		var reg, tc, td, id, wtc, op, fl, co sql.NullString
+		var reg, tc, td, id, wtc, op, fl sql.NullString
 		var fs, ls, fe sql.NullInt64
 		var year, mil, interesting, pia, ladd sql.NullInt64
 		var refFields sql.NullString
-		if err := rows.Scan(&r.Hex, &reg, &tc, &td, &id, &wtc, &op, &fl, &co, &r.Status, &fs, &ls, &fe,
+		if err := rows.Scan(&r.Hex, &reg, &tc, &td, &id, &wtc, &op, &fl, &r.Status, &fs, &ls, &fe,
 			&year, &mil, &interesting, &pia, &ladd, &refFields); err != nil {
 			db.Close()
 			return err
 		}
 		r.Registration, r.TypeCode, r.TypeDesc, r.ICAODesc = reg.String, tc.String, td.String, id.String
-		r.WTC, r.Operator, r.Flags, r.Country = wtc.String, op.String, fl.String, co.String
+		r.WTC, r.Operator, r.Flags = wtc.String, op.String, fl.String
+		r.Country = CountryFromHex(r.Hex) // not the stored one: older versions knew fewer blocks
 		r.firstSeen, r.lastSeen, r.fetched = fs.Int64, ls.Int64, fe.Int64
 		r.Year, r.RefFields = int(year.Int64), refFields.String
 		r.Military, r.Interesting = flagFromColumn(mil), flagFromColumn(interesting)
 		r.PIA, r.LADD = flagFromColumn(pia), flagFromColumn(ladd)
+		stored = append(stored, &r)
+	}
+	if err := rows.Err(); err != nil {
+		db.Close()
+		return err
+	}
+	l.mu.Lock()
+	for _, r := range stored {
 		if old := l.cache[r.Hex]; old != nil { // keep in-memory values newer than the file
 			if old.fetched > r.fetched {
 				continue
@@ -646,14 +712,22 @@ func (l *Lookup) ensureOpen() error {
 			r.lastSeen = max64(r.lastSeen, old.lastSeen)
 			r.queued = old.queued
 		}
-		l.cache[r.Hex] = &r
+		l.cache[r.Hex] = r
 	}
-	if err := rows.Err(); err != nil {
-		db.Close()
-		return err
-	}
-	l.db, l.dbPath = db, p
+	l.mu.Unlock()
+	l.setDB(db, p)
 	return nil
+}
+
+// setDB (io held) replaces the open file (nil = none) and closes the one before.
+func (l *Lookup) setDB(db *sql.DB, path string) {
+	l.mu.Lock()
+	old := l.db
+	l.db, l.dbPath = db, path
+	l.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
 }
 
 func max64(a, b int64) int64 {
@@ -666,15 +740,37 @@ func max64(a, b int64) int64 {
 // Load opens the file and reads it into memory (called once at start; errors only mean
 // "database not reachable now", lookups keep working from memory).
 func (l *Lookup) Load() error {
+	l.io.Lock()
+	defer l.io.Unlock()
+	return l.noteFile(l.ensureOpen())
+}
+
+// noteFile keeps how the last work on the file has ended and returns it.
+func (l *Lookup) noteFile(err error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.ensureOpen()
+	l.fileErr = err
+	return err
+}
+
+// Unusable returns why the file cannot be used now (nil = it can). A full disk is no fault of the file.
+func (l *Lookup) Unusable() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if sqlitedrv.Full(l.fileErr) {
+		return nil
+	}
+	return l.fileErr
 }
 
 // Tick writes pending changes when flushEvery has passed.
 func (l *Lookup) Tick(now time.Time) error {
 	l.mu.Lock()
-	due := l.lastFlush.IsZero() || now.Sub(l.lastFlush) >= l.flushEv
+	every := l.flushEv
+	if l.fileErr != nil {
+		every = min(every, reopenAfter)
+	}
+	due := l.lastFlush.IsZero() || now.Sub(l.lastFlush) >= every
 	l.mu.Unlock()
 	if !due {
 		return nil
@@ -682,42 +778,75 @@ func (l *Lookup) Tick(now time.Time) error {
 	return l.Flush(now)
 }
 
-// Flush writes all changed entries and history rows in one transaction.
+// Flush writes all changed entries.
 func (l *Lookup) Flush(now time.Time) error {
+	l.io.Lock()
+	defer l.io.Unlock()
+	return l.noteFile(l.flush(now))
+}
+
+func (l *Lookup) flush(now time.Time) error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.lastFlush = now
+	gone := l.gone
+	l.mu.Unlock()
+	if gone {
+		return nil
+	}
 	if l.db != nil && l.dbPath != l.path() {
 		// Path changed: save into the old file first, then ensureOpen copies it to the new
-		// place (if nothing is there yet) so the history moves along. Never overwrites.
-		if err := l.writeLocked(); err != nil {
+		// place (if nothing is there yet). Never overwrites.
+		if err := l.write(); err != nil {
 			return err
 		}
 	}
 	if err := l.ensureOpen(); err != nil {
 		return err
 	}
-	return l.writeLocked()
+	return l.write()
 }
 
-// writeLocked (mu held) writes changed entries and history rows into the open file.
-func (l *Lookup) writeLocked() error {
-	if l.db == nil {
-		return nil
-	}
+// write (io held) writes the changed entries into the open file, writeBlock at a time.
+func (l *Lookup) write() error {
 	var dirty []*rec
+	l.mu.Lock()
 	for _, r := range l.cache {
 		if r.dirty && r.Status != "" {
 			dirty = append(dirty, r)
 		}
 	}
-	if len(dirty) == 0 && len(l.hist) == 0 {
-		return nil
+	l.mu.Unlock()
+	for len(dirty) > 0 {
+		block := dirty[:min(writeBlock, len(dirty))]
+		dirty = dirty[len(block):]
+		rows := make([]rec, len(block))
+		l.mu.Lock()
+		if l.gone {
+			l.mu.Unlock()
+			return nil
+		}
+		for i, r := range block {
+			rows[i], r.dirty = *r, false
+		}
+		l.mu.Unlock()
+		if err := writeRows(l.db, rows); err != nil {
+			l.mu.Lock()
+			for _, r := range block {
+				r.dirty = true
+			}
+			l.mu.Unlock()
+			return err
+		}
 	}
-	tx, err := l.db.Begin()
+	return nil
+}
+
+func writeRows(db *sql.DB, rows []rec) error {
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 	st, err := tx.Prepare(`INSERT INTO aircraft(hex, registration, type_code, type_desc, icao_desc, wtc, operator, flags, country, status, first_seen_ms, last_seen_ms, fetched_ms,
  year, military, interesting, pia, ladd, ref_fields)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -727,32 +856,18 @@ ON CONFLICT(hex) DO UPDATE SET registration=excluded.registration, type_code=exc
  year=excluded.year, military=excluded.military, interesting=excluded.interesting, pia=excluded.pia,
  ladd=excluded.ladd, ref_fields=excluded.ref_fields`)
 	if err != nil {
-		tx.Rollback()
 		return err
 	}
 	defer st.Close()
-	for _, r := range dirty {
+	for i := range rows {
+		r := &rows[i]
 		if _, err := st.Exec(r.Hex, r.Registration, r.TypeCode, r.TypeDesc, r.ICAODesc, r.WTC, r.Operator, r.Flags, r.Country, r.Status, r.firstSeen, r.lastSeen, r.fetched,
 			nullIfZero(r.Year), r.Military.column(), r.Interesting.column(), r.PIA.column(), r.LADD.column(),
 			nullIfZero(r.RefFields)); err != nil {
-			tx.Rollback()
 			return err
 		}
 	}
-	for _, h := range l.hist {
-		if _, err := tx.Exec(`INSERT INTO aircraft_history(hex, field, old_value, new_value, changed_ms) VALUES(?,?,?,?,?)`, h.hex, h.field, h.oldV, h.newV, h.ts); err != nil {
-			tx.Rollback()
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	for _, r := range dirty {
-		r.dirty = false
-	}
-	l.hist = nil
-	return nil
+	return tx.Commit()
 }
 
 // Stats counts entries in memory.
@@ -769,6 +884,9 @@ func (l *Lookup) Stats() Stats {
 			s.Unknown++
 		}
 	}
+	if l.fileErr != nil {
+		s.FileError = i18n.Pack(l.fileErr)
+	}
 	if !l.errSince.IsZero() {
 		s.ErrorSinceMs = l.errSince.UnixMilli()
 	}
@@ -783,75 +901,42 @@ func (l *Lookup) Close(now time.Time) error {
 		close(l.stop)
 	}
 	err := l.Flush(now)
-	l.mu.Lock()
-	if l.db != nil {
-		l.db.Close()
-		l.db = nil
-	}
-	l.mu.Unlock()
+	l.io.Lock()
+	defer l.io.Unlock()
+	l.setDB(nil, "")
 	return err
 }
 
 // Dir is the folder that holds aircraft.db.
 func (l *Lookup) Dir() string { return filepath.Dir(l.path()) }
 
-// CopyTo writes pending changes, then makes a consistent copy of the open file at dst
-// (VACUUM INTO). dst must not exist.
-func (l *Lookup) CopyTo(dst string, now time.Time) error {
+// CopyTo writes pending changes, then makes a consistent copy of the open file at dst. dst must not exist. The end
+// of ctx stops it. Copying does not hold mu: the live page asks for the aircraft every second.
+func (l *Lookup) CopyTo(ctx context.Context, dst string, now time.Time) error {
 	if err := l.Flush(now); err != nil {
 		return err
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.db == nil {
+	open, path := l.db != nil, l.dbPath
+	l.mu.Unlock()
+	if !open {
 		return i18n.E("err.acdb.not_open")
 	}
 	if _, err := os.Stat(dst); err == nil {
 		return i18n.E("err.db.target_exists")
 	}
-	if _, err := l.db.Exec(`VACUUM INTO ?`, dst); err != nil {
-		os.Remove(dst)
-		return i18n.E("err.acdb.copy", "path", dst, "error", err.Error())
+	if err := sqlitedrv.Copy(ctx, path, dst); err != nil {
+		swap.Remove(dst)
+		return i18n.E("err.acdb.copy", "path", dst, "error", err)
 	}
 	return os.Chmod(dst, 0o600)
 }
 
-// Replace puts the file at src in the place of aircraft.db, or an empty database if src is ""
-// (clear). What is in memory and not yet written is dropped with the old content. It returns
-// where the previous file is now (<name>.old, "" if there was none); the caller deletes it, or
-// takes the replacement back with Replace(now, old). A file of an older version is migrated.
-// If the new file cannot be opened, everything stays as it was.
-func (l *Lookup) Replace(now time.Time, src string) (old string, err error) {
+// Discard drops what is known and lets nothing more be written: the next start replaces the file.
+func (l *Lookup) Discard() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	path := l.path()
-	if l.db != nil {
-		if err := l.db.Close(); err != nil { // writes the log into the file
-			return "", i18n.E("err.replace.rename", "error", err.Error())
-		}
-		l.db, l.dbPath = nil, ""
-	}
-	if st, err := os.Stat(path + "-wal"); err == nil && st.Size() > 0 {
-		l.ensureOpen()
-		return "", i18n.E("err.replace.busy")
-	}
-	sw, err := swap.In(path, src)
-	if err != nil {
-		l.ensureOpen()
-		return "", i18n.E("err.replace.rename", "error", err.Error())
-	}
-	cache, hist := l.cache, l.hist
-	l.cache, l.hist = map[string]*rec{}, nil
-	if err := l.ensureOpen(); err != nil {
-		l.cache, l.hist = cache, hist
-		if e := sw.Undo(); e != nil {
-			return "", i18n.E("err.replace.rename", "error", e.Error())
-		}
-		l.ensureOpen()
-		return "", i18n.E("err.replace.new_db", "error", err)
-	}
-	l.lastErr, l.errSince, l.lastAdded, l.lastFlush = "", time.Time{}, 0, now
-	return sw.Old, nil
+	l.gone, l.cache = true, map[string]*rec{}
 }
 
 // Inspect says whether the file at path is an aircraft database this version can use. It
@@ -860,7 +945,7 @@ func Inspect(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", "file:"+escapePath(path)+"?mode=ro&_pragma=busy_timeout(2000)")
+	db, err := sql.Open("sqlite", "file:"+sqlitedrv.EscapePath(path)+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return i18n.E("err.acdb.not_ours")
 	}
@@ -875,10 +960,8 @@ func Inspect(path string) error {
 	if v == 0 || db.QueryRow(`SELECT count(*) FROM aircraft`).Scan(&n) != nil {
 		return i18n.E("err.acdb.not_ours")
 	}
+	if v >= 3 && db.QueryRow(`SELECT count(*) FROM meta`).Scan(&n) != nil {
+		return i18n.E("err.db.no_table", "table", "meta")
+	}
 	return nil
-}
-
-// escapePath makes a path usable in a "file:" address.
-func escapePath(path string) string {
-	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
 }

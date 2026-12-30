@@ -1,17 +1,17 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"adsbwatch/internal/backup"
-	"adsbwatch/internal/config"
-	"adsbwatch/internal/reflist"
+	"adsbwatch/internal/sqlitedrv"
 )
 
 type jobReply struct {
@@ -49,25 +49,16 @@ func serve(h http.Handler, w http.ResponseWriter, method, target, contentType, b
 
 func TestBackupJobOneAtATime(t *testing.T) {
 	s, dir := dlServer(t)
-	m := reflist.NewManager(reflist.Options{Dir: func() string { return dir }})
-	t.Cleanup(m.Close)
-	s.RefList = m
-	restored := 0
-	s.Restore = func(files *backup.Prepared, list func(string) error) error { restored++; files.Discard(); return nil }
-	st, err := config.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Config = st
+	m, restarts := restoreServer(t, s, dir)
 	h := s.Handler()
 
 	// the first download waits inside the copy of the overflights
 	copyDB := s.DBCopy
 	entered, release := make(chan struct{}), make(chan struct{})
-	s.DBCopy = func(dst string) error {
+	s.DBCopy = func(ctx context.Context, dst string) error {
 		entered <- struct{}{}
 		<-release
-		return copyDB(dst)
+		return copyDB(ctx, dst)
 	}
 	first := httptest.NewRecorder()
 	finished := make(chan struct{})
@@ -118,54 +109,21 @@ func TestBackupJobOneAtATime(t *testing.T) {
 	}
 	s.DBCopy = copyDB
 
-	// free again: a restore, and a download after it
-	w = httptest.NewRecorder()
-	serve(h, w, "POST", "/api/backup/restore", "application/octet-stream", settingsFile)
-	m.Wait()
-	id := restoreAnswer(t, w).ID
-	// a download may run between the upload and the confirmation
+	// free again: a restore; a download may run between the upload and the confirmation
+	id := uploaded(t, s, settingsFile).ID
 	if w := get(h, "/api/backup?token=between", "127.0.0.1:1"); w.Code != 200 {
 		t.Errorf("download before the confirmation: %d", w.Code)
 	}
-	w = httptest.NewRecorder()
-	serve(h, w, "POST", "/api/backup/restore/apply", "application/json", `{"id":"`+id+`"}`)
-	m.Wait()
-	if w.Code != 200 || restored != 1 {
+	if w := postBody(s, "/api/backup/restore/apply", `{"id":"`+id+`"}`); w.Code != 200 || len(*restarts) != 1 {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
 	}
-	if w := get(h, "/api/backup?token=after4", "127.0.0.1:1"); w.Code != 200 {
-		t.Errorf("download after restore: %d", w.Code)
-	}
-
-	// a download while a restore runs
-	w = httptest.NewRecorder()
-	serve(h, w, "POST", "/api/backup/restore", "application/octet-stream", settingsFile)
 	m.Wait()
-	id = restoreAnswer(t, w).ID
-	s.Restore = func(files *backup.Prepared, list func(string) error) error {
-		files.Discard()
-		entered <- struct{}{}
-		<-release
-		return nil
-	}
-	release = make(chan struct{})
-	finished = make(chan struct{})
-	go func() {
-		serve(h, httptest.NewRecorder(), "POST", "/api/backup/restore/apply", "application/json", `{"id":"`+id+`"}`)
-		close(finished)
-	}()
-	<-entered
+	// from now on the service is ending
 	if r := jobState(t, s, ""); r.Running != "restore" || r.Token != "unknown" {
-		t.Errorf("while restoring: %+v", r)
+		t.Errorf("while restarting: %+v", r)
 	}
 	if w := get(h, "/api/backup?token=during5", "127.0.0.1:1"); w.Code != 409 {
-		t.Errorf("download while restoring: %d", w.Code)
-	}
-	close(release)
-	<-finished
-	m.Wait()
-	if r := jobState(t, s, ""); r.Running != "" {
-		t.Errorf("after the restore: %+v", r)
+		t.Errorf("download while restarting: %d", w.Code)
 	}
 	noTemp(t, dir)
 }
@@ -174,13 +132,13 @@ func TestBackupJobFreedAfterFailures(t *testing.T) {
 	s, dir := dlServer(t)
 	h := s.Handler()
 
-	// the copy fails
+	// the copy does not fit on the card (what cannot be read is left out: TestBackupWithoutUnreadable)
 	copyDB := s.DBCopy
-	s.DBCopy = func(string) error { return errors.New("disk on fire") }
+	s.DBCopy = func(context.Context, string) error { return sqlitedrv.ErrFull }
 	if w := get(h, "/api/backup?token=fail1", "127.0.0.1:1"); w.Code != 409 {
 		t.Errorf("copy error: %d", w.Code)
 	}
-	if r := jobState(t, s, "fail1"); r.Running != "" || r.Token != "failed" || !strings.Contains(r.Error, "disk on fire") {
+	if r := jobState(t, s, "fail1"); r.Running != "" || r.Token != "failed" || !strings.Contains(r.Error, sqlitedrv.ErrFull.Error()) {
 		t.Errorf("after copy error: %+v", r)
 	}
 	s.DBCopy = copyDB
@@ -196,7 +154,7 @@ func TestBackupJobFreedAfterFailures(t *testing.T) {
 	noTemp(t, dir)
 
 	// a panic inside the copy frees the slot as well
-	s.DBCopy = func(string) error { panic("boom") }
+	s.DBCopy = func(context.Context, string) error { panic("boom") }
 	if p := serve(h, httptest.NewRecorder(), "GET", "/api/backup?token=boom3", "", ""); p != "boom" {
 		t.Errorf("panic: %v", p)
 	}
@@ -282,4 +240,47 @@ func TestBackupJobResultsExpire(t *testing.T) {
 	if r := j.state(tok(24), "en", now); r.Token != "failed" || r.Running != "" {
 		t.Errorf("reused failed: %+v", r)
 	}
+}
+
+// A browser that goes away while the copies are made, or the end of the service, stops them at once.
+func TestBackupStoppedWhileCopying(t *testing.T) {
+	s, dir := dlServer(t)
+	ctx, end := context.WithCancel(context.Background())
+	s.MetricsCopy = func(ctx context.Context, dst string) error {
+		end()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.ACCopy = func(context.Context, string) error { t.Error("went on"); return nil }
+	r := httptest.NewRequest("GET", "/api/backup?token=gone1", nil).WithContext(ctx)
+	r.RemoteAddr = "127.0.0.1:1"
+	p := func() (p any) {
+		defer func() { p = recover() }()
+		s.Handler().ServeHTTP(httptest.NewRecorder(), r)
+		return nil
+	}()
+	if p != http.ErrAbortHandler {
+		t.Errorf("an answer without a backup: %v", p)
+	}
+	if r := jobState(t, s, "gone1"); r.Running != "" || r.Token != "failed" {
+		t.Errorf("%+v", r)
+	}
+	noTemp(t, dir)
+}
+
+// The copy of the aircraft list is the last one and does not notice the end.
+func TestBackupStoppedDuringTheLastCopy(t *testing.T) {
+	s, dir := dlServer(t)
+	ctx, end := context.WithCancel(context.Background())
+	s.RefCopy = func(dst string) error {
+		end()
+		return os.WriteFile(dst, []byte("list"), 0o600)
+	}
+	r := httptest.NewRequest("GET", "/api/backup", nil).WithContext(ctx)
+	r.RemoteAddr = "127.0.0.1:1"
+	func() {
+		defer func() { recover() }()
+		s.Handler().ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	noTemp(t, dir)
 }

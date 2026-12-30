@@ -22,9 +22,16 @@ const (
 	unlockFor    = 30 * 24 * time.Hour
 	maxFails     = 5
 	failPause    = 30 * time.Second
-	minPassword  = 6   // characters
-	maxPassword  = 200 // bytes
+	forgetFails  = time.Hour // so that the list of devices stays short
+	minPassword  = 6         // characters
+	maxPassword  = 200       // bytes
 )
+
+// authFail counts the wrong passwords of one device in a row, and holds the pause they caused.
+type authFail struct {
+	n           int
+	last, pause time.Time
+}
 
 // token is the cookie value: the expiry (Unix seconds) and its signature.
 func token(secret []byte, expires time.Time) string {
@@ -133,18 +140,35 @@ func (s *Server) authUnlock(w http.ResponseWriter, r *http.Request) {
 	// One attempt at a time: parallel guesses cannot get around the pause.
 	s.authMu.Lock()
 	defer s.authMu.Unlock()
-	if s.now().Before(s.authPause) {
+	// Another device cannot lock this one out. An IPv6 device can take any address of its network.
+	ip := remoteIP(r)
+	device := ip.String()
+	if n := network64(ip); n != nil {
+		device = n.String()
+	}
+	now, f := s.now(), s.authFails[device]
+	if now.Before(f.pause) {
 		s.refuse(w, r, http.StatusTooManyRequests, i18n.E("err.auth.wait"))
 		return
 	}
 	if len(req.Password) > maxPassword || !s.Config.CheckSettingsPassword(req.Password) {
-		if s.authFails++; s.authFails >= maxFails {
-			s.authFails, s.authPause = 0, s.now().Add(failPause)
+		if s.authFails == nil {
+			s.authFails = map[string]authFail{}
 		}
+		for d, old := range s.authFails {
+			if now.Sub(old.last) > forgetFails {
+				delete(s.authFails, d)
+			}
+		}
+		f.last = now
+		if f.n++; f.n >= maxFails {
+			f.n, f.pause = 0, now.Add(failPause)
+		}
+		s.authFails[device] = f
 		s.refuse(w, r, http.StatusForbidden, i18n.E("err.auth.wrong"))
 		return
 	}
-	s.authFails = 0
+	delete(s.authFails, device)
 	s.setUnlockCookie(w)
 	writeJSON(w, map[string]bool{"ok": true})
 }

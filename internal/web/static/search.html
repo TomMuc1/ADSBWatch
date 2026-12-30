@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon_32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon_192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title data-i18n="title.search">ADSBWatch – Search</title>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
 <script src="cells.js"></script>
+<script src="afterwrite.js"></script>
 <script src="backuphint.js"></script>
 <script src="extlinks.js"></script>
 <script src="units.js"></script>
@@ -30,6 +31,7 @@
   table { border-collapse:collapse; width:100%; min-width:860px; }
   th, td { text-align:left; padding:5px 9px; border-bottom:1px solid var(--line); white-space:nowrap; }
   th { background:var(--hd); cursor:pointer; user-select:none; position:sticky; top:0; }
+  th.off { cursor:default; color:var(--mut); }
   th.sorted::after { content:" ▲"; font-size:10px; } th.sorted.desc::after { content:" ▼"; }
   td.num, th.num { text-align:right; }
   #err { color:var(--bad); } #empty { color:var(--mut); padding:12px 0; }
@@ -56,7 +58,7 @@
 </form>
 </div></div>
 <div class="panel"><h2 data-i18n="search.results">Overflights</h2><div class="pb">
-<div class="bar"><span id="count" class="mut"></span><button type="button" id="prev" data-i18n="search.prev">‹ Back</button><span id="pg" class="mut"></span><button type="button" id="next" data-i18n="search.next">Next ›</button><a id="csv" href="#" data-i18n="search.csv">CSV export (all results)</a></div>
+<div class="bar"><span id="count" class="mut"></span><button type="button" id="prev" data-i18n="search.newer_prev">‹ Newer</button><span id="pg" class="mut"></span><button type="button" id="next" data-i18n="search.older_next">Older ›</button><a id="csv" href="#" data-i18n="search.csv">CSV export (all results)</a></div>
 <p id="err"></p>
 <p id="empty" hidden data-i18n="search.none">No overflights found.</p>
 <div class="tw"><table id="t" hidden><thead><tr id="hr"></tr></thead><tbody></tbody></table></div>
@@ -72,7 +74,13 @@ var COLS = [
 ];
 document.querySelectorAll("[data-example]").forEach(function(e) { e.placeholder = t("search.example", {example:e.getAttribute("data-example")}); });
 var form = document.getElementById("f");
-var state = { sort:"first_ts", order:"desc", page:1, pages:1 };
+// Sorting by these columns is only possible with at most 10,000 matches (SPEC 9).
+var NO_INDEX = { last_ts:1, type_code:1, max_height_m:1, position_count:1, sources:1 };
+var LIMIT = 10000;
+// Time order pages by key (after/before); every other sort pages by number.
+var state = { sort:"first_ts", order:"desc", page:1, pages:1, more:false, after:"", before:"", prev:null, next:null };
+function byTime() { return state.sort === "first_ts"; }
+function restart() { state.page = 1; state.after = state.before = ""; }
 
 function params(withPaging) {
   var p = new URLSearchParams();
@@ -86,7 +94,11 @@ function params(withPaging) {
     }
   });
   p.set("sort", state.sort); p.set("order", state.order);
-  if (withPaging) p.set("page", String(state.page));
+  if (withPaging) {
+    if (!byTime()) p.set("page", String(state.page));
+    else if (state.after) p.set("after", state.after);
+    else if (state.before) p.set("before", state.before);
+  }
   return p;
 }
 function header() {
@@ -94,26 +106,44 @@ function header() {
   COLS.forEach(function(c) {
     var th = document.createElement("th"); th.textContent = c[1];
     if (c[2]) th.className = "num";
-    if (c[0]) {
+    if (c[0] && state.more && NO_INDEX[c[0]]) {
+      th.className += " off"; th.title = t("search.sort_off", {n:I18N.num(LIMIT)});
+    } else if (c[0]) {
       if (c[0] === state.sort) th.className += " sorted" + (state.order === "desc" ? " desc" : "");
       th.addEventListener("click", function() {
         if (state.sort === c[0]) state.order = state.order === "desc" ? "asc" : "desc";
         else { state.sort = c[0]; state.order = c[0] === "first_ts" || c[2] ? "desc" : "asc"; }
-        state.page = 1; load();
+        restart(); load();
       });
     }
     hr.appendChild(th);
   });
 }
 function cell(tr, field, content, cls) { tr.appendChild(Cells.td(field, content, cls)); }
-function load() {
+// fail shows why there is no result, and nothing of the one before.
+function fail(text) {
+  document.getElementById("err").textContent = text;
+  document.getElementById("t").hidden = document.getElementById("empty").hidden = true;
+  document.getElementById("count").textContent = document.getElementById("pg").textContent = "";
+  document.getElementById("prev").disabled = document.getElementById("next").disabled = true;
+}
+var loads = 0;
+function load(retry) {
+  var mine = ++loads, began = Date.now();
   header();
+  if (form.elements.from.value && form.elements.to.value && form.elements.from.value > form.elements.to.value) { fail(t("search.from_after_to")); return; }
+  var unclear = U.unclear(form.elements.max_dist_km.value);
+  if (unclear) { fail(unclear); return; }
   var q = params(true).toString();
   document.getElementById("csv").href = "/api/passes?format=csv&" + params(false).toString();
+  // A slow search does not leave the result of the one before.
+  var slow = setTimeout(function() { if (mine === loads) { fail(""); document.getElementById("count").textContent = t("common.loading"); } }, 500);
   fetch("/api/passes?" + q).then(function(r) {
-    if (!r.ok) return r.text().then(function(body) { throw new Error(body.trim() || t("common.error_code", {code:r.status})); });
+    if (!r.ok) return r.text().then(function(body) { var e = new Error(body.trim() || t("common.error_code", {code:r.status})); e.status = r.status; throw e; });
     return r.json();
   }).then(function(d) {
+    clearTimeout(slow);
+    if (mine !== loads) return; // a later search has asked for something else
     document.getElementById("err").textContent = "";
     var tb = document.querySelector("#t tbody"); tb.textContent = "";
     d.passes.forEach(function(p) {
@@ -123,7 +153,7 @@ function load() {
       cell(tr, "flight", ExtLink.call(ids));
       cell(tr, "hex", ExtLink.hex(ids));
       cell(tr, "reg", ExtLink.reg(ids));
-      cell(tr, "type", p.type_code || "–");
+      cell(tr, "type", Cells.type(p.type_code, p.type_desc));
       cell(tr, "einsatz", einsatzNode(p.einsatz, p.einsatz_grund) || "–");
       cell(tr, "min_dist", U.num("dist", p.min_dist_m == null ? null : p.min_dist_m / 1000), "num");
       cell(tr, "min_height", U.num("alt", p.min_height_m), "num");
@@ -131,27 +161,53 @@ function load() {
       cell(tr, "sources", p.sources || "–");
       cell(tr, "positions", String(p.position_count), "num");
       cell(tr, "squawks", (p.squawks || []).join(" ") || "–", p.emergency ? "em" : "");
-      cell(tr, "alarm", p.alarm_sent ? t("search.alarm_sent") : "", p.alarm_sent ? "ok" : "");
+      cell(tr, "alarm", p.alarm ? t("common.yes") : "", p.alarm ? "warn" : "");
       var a = document.createElement("a"); a.href = "detail.html?id=" + p.id; a.textContent = t("common.details");
       cell(tr, "details", a);
       tb.appendChild(tr);
     });
+    var wasMore = state.more;
+    state.more = d.more;
+    if (d.more !== wasMore) header();
     state.pages = Math.max(1, Math.ceil(d.total / d.per_page));
     document.getElementById("t").hidden = !d.passes.length;
     document.getElementById("empty").hidden = d.total > 0;
-    document.getElementById("count").textContent = tn("search.count", d.total, {n:I18N.num(d.total)});
-    document.getElementById("pg").textContent = t("search.page", {page:state.page, pages:state.pages});
-    document.getElementById("prev").disabled = state.page <= 1;
-    document.getElementById("next").disabled = state.page >= state.pages;
+    document.getElementById("count").textContent = d.more ? t("search.count_more", {n:I18N.num(LIMIT)}) : tn("search.count", d.total, {n:I18N.num(d.total)});
+    var prev = document.getElementById("prev"), next = document.getElementById("next"), pg = document.getElementById("pg");
+    if (byTime()) {
+      state.prev = d.prev; state.next = d.next;
+      var newestFirst = state.order === "desc";
+      prev.textContent = t(newestFirst ? "search.newer_prev" : "search.older_prev");
+      next.textContent = t(newestFirst ? "search.older_next" : "search.newer_next");
+      pg.textContent = "";
+      prev.disabled = !d.prev; next.disabled = !d.next;
+    } else {
+      prev.textContent = t("search.prev"); next.textContent = t("search.next");
+      pg.textContent = d.more ? t("search.page_only", {page:state.page}) : t("search.page", {page:state.page, pages:state.pages});
+      prev.disabled = state.page <= 1;
+      next.disabled = d.more ? d.passes.length < d.per_page : state.page >= state.pages;
+    }
+    // The newest overflights may still be on their way to the file; a slow search is not repeated.
+    if (byTime() && state.order === "desc" && !state.after && !state.before && Date.now() - began < 2000)
+      afterWrite(function() { if (mine === loads) load(); });
   }).catch(function(e) {
-    document.getElementById("err").textContent = e.message;
-    document.getElementById("t").hidden = true;
+    clearTimeout(slow);
+    if (mine !== loads) return;
+    // Too many matches for the chosen sort: fall back to the time order once.
+    if (e.status === 400 && NO_INDEX[state.sort] && !retry) { state.sort = "first_ts"; state.order = "desc"; restart(); state.more = true; load(true); return; }
+    fail(e.message);
   });
 }
-form.addEventListener("submit", function(e) { e.preventDefault(); state.page = 1; load(); });
-document.getElementById("resetBtn").addEventListener("click", function() { form.reset(); state.page = 1; load(); });
-document.getElementById("prev").addEventListener("click", function() { if (state.page > 1) { state.page--; load(); } });
-document.getElementById("next").addEventListener("click", function() { if (state.page < state.pages) { state.page++; load(); } });
+form.addEventListener("submit", function(e) { e.preventDefault(); restart(); load(); });
+document.getElementById("resetBtn").addEventListener("click", function() { form.reset(); state.sort = "first_ts"; state.order = "desc"; restart(); load(); });
+document.getElementById("prev").addEventListener("click", function() {
+  if (byTime()) { if (state.prev) { state.before = state.prev; state.after = ""; load(); } }
+  else if (state.page > 1) { state.page--; load(); }
+});
+document.getElementById("next").addEventListener("click", function() {
+  if (byTime()) { if (state.next) { state.after = state.next; state.before = ""; load(); } }
+  else { state.page++; load(); }
+});
 load();
 });
 </script>

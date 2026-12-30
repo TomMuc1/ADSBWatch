@@ -42,12 +42,12 @@ func values(s *Stats) map[string]*float64 {
 
 func TestParseStatsFiles(t *testing.T) {
 	for file, want := range map[string]map[string]float64{
-		"stats-fa.json": {
+		"stats_fa.json": {
 			"start": 1700000000, "end": 1700000060, "signal": -12.4, "peak": -1.9, "noise": -31.8,
 			"strong": 1350, "accepted": 54000, "positions": 5000, "cpu": 12600,
 			"tracks": 42, "single": 11, "gain": 43.9, // adaptive wins over local
 		},
-		"stats-readsb.json": {
+		"stats_readsb.json": {
 			"start": 1700000000.1, "end": 1700000060.1, "signal": -13.1, "peak": -2.4, "noise": -30.5,
 			"strong": 510, "accepted": 51000, "positions": 4600, "cpu": 11020,
 			"tracks": 39, "single": 8, "gain": 49.6, // only at the top level
@@ -173,7 +173,7 @@ func TestParseReceiver(t *testing.T) {
 }
 
 func TestParseHostFile(t *testing.T) {
-	h, err := ParseHost(readTestdata(t, "status-piaware.json"))
+	h, err := ParseHost(readTestdata(t, "status_piaware.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,5 +219,24 @@ func TestParseHostWrongValues(t *testing.T) {
 	h, _ = ParseHost([]byte(`{}`))
 	if h.Services != nil || h.PiAwareVersion != "" || h.Uptime != nil {
 		t.Errorf("empty document: %+v", h)
+	}
+}
+
+func TestParseReceiverDecoder(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"version":"dump1090-aw 0.9.0","lat":50,"lon":8}`: "dump1090-aw 0.9.0",
+		`{"version":"dump1090-aw 0.9.0"}`:                  "dump1090-aw 0.9.0", // no location
+		`{"version":" dump1090-aw\u0007 0.9.0 "}`:          "dump1090-aw 0.9.0",
+		`{"version":"x 1` + strings.Repeat("0", 60) + `"}`: "x 1" + strings.Repeat("0", maxVersion-3),
+		`{"version":"11.1"}`:                               "",
+		`{"version":"synthetic"}`:                          "",
+		`{"version":"3.14.1 wiedehopf git: abc"}`:          "",
+		`{"version":""}`:                                   "",
+		`{"version":11}`:                                   "",
+		`{}`:                                               "",
+	} {
+		if r, err := ParseReceiver([]byte(doc)); err != nil || r.Decoder != want {
+			t.Errorf("%s: %+v (%v), want %q", doc, r, err, want)
+		}
 	}
 }

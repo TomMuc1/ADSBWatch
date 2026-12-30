@@ -8,7 +8,7 @@ import (
 )
 
 // The manual explains every field and button of the settings page (SPEC 9): each is
-// named by a data-field attribute in manual.html.
+// named by a data-field attribute in manual.html. It names none that does not exist.
 func TestManualCoversSettings(t *testing.T) {
 	read := func(name string) string {
 		b, err := fs.ReadFile(staticFS, "static/"+name)
@@ -48,9 +48,17 @@ func TestManualCoversSettings(t *testing.T) {
 	if len(want) < 40 {
 		t.Fatalf("only %d fields found on the settings page", len(want))
 	}
+	real := map[string]bool{"rule.delete": true} // a button the script builds without a name
 	for _, f := range want {
 		if !documented[f] {
 			t.Errorf("manual.html does not explain %q", f)
 		}
+		real[f] = true
+	}
+	for f := range documented {
+		if real[f] {
+			continue
+		}
+		t.Errorf("manual.html explains %q, which the settings page does not have", f)
 	}
 }

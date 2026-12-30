@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon_32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="favicon_192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title data-i18n="title.stats">ADSBWatch – Statistics</title>
 <link rel="stylesheet" href="style.css">
@@ -80,8 +80,10 @@
 <header class="nav"><h1><a href="./">ADSBWatch</a></h1><a href="./" data-i18n="nav.live">← Live</a><a href="search.html" data-i18n="nav.search">Search</a><a href="alarms.html" data-i18n="nav.alarms">Alerts</a><span data-i18n="nav.stats">Statistics</span><a href="reception.html" data-i18n="nav.reception">Reception</a><a href="status.html" data-i18n="nav.status">Status</a><a href="settings.html" style="margin-left:auto" data-i18n="nav.settings">Settings</a></header>
 <main class="t12">
 <div class="bar"><div id="ranges" role="group" data-i18n-aria="reception.period"></div><span class="sp"></span><span class="mut" id="period"></span></div>
+<p class="mut" id="selection" hidden><span data-i18n="stats.selection">Only selected aircraft and those with an alert are stored. The figures do not show all traffic.</span> <a href="settings.html#zone.only" data-i18n="stats.selection_link">Change selection</a></p>
 <p id="err" role="alert"></p>
 <p class="mut" id="loading" role="status" data-i18n="stats.loading" hidden>Computing statistics …</p>
+<p class="mut" id="preparing" role="status" data-i18n="stats.preparing" hidden></p>
 <p class="mut" id="empty" hidden></p>
 <div id="body" hidden>
   <div class="panel"><h2><span data-i18n="stats.overview">Overview</span><span class="now" data-i18n="stats.tile_hint">Click a tile to see its course below</span></h2><div class="pb">
@@ -149,19 +151,22 @@ function perStep(name) {
     month: t("stats.per.month", params) }[data.step];
 }
 
-// change describes the difference to the window before.
-function change(n, before) {
-  if (!before) return t("stats.before", { n: I18N.num(before) });
-  var pc = Math.round((n / before - 1) * 100);
+// change describes the difference to the window before (computed by the server).
+function change(pc) {
   return t("stats.change", { change: (pc > 0 ? "▲ " : pc < 0 ? "▼ " : "± ") + I18N.num(Math.abs(pc)) });
 }
 function tileNote(key) {
-  var parts = [], prev = data.prev, n = data.total[key];
+  var parts = [], prev = data.prev, sum = data.summary[key];
   if (key === "missions") parts.push(t("stats.mil_gov", { mil: I18N.num(data.mil), gov: I18N.num(data.gov) }));
-  if (prev) parts.push(key === "passes" || key === "aircraft" ? change(n, prev[key]) : t("stats.before", { n: I18N.num(prev[key]) }));
+  if (prev) parts.push(sum.change != null ? change(sum.change) : t("stats.before", { n: I18N.num(prev[key]) }));
   if (key === "aircraft" && data.new != null) parts.push(t("stats.new", { n: I18N.num(data.new) }));
   return parts.join(" · ");
 }
+
+fetch("/api/config").then(function(r) { return r.json(); }).then(function(c) {
+  var z = c.zone;
+  $("selection").hidden = !(z.only.length || z.only_mil || z.only_gov || z.only_heli || z.only_emergency);
+}).catch(function() {});
 
 var tiles = {};
 FIGURES.forEach(function(key) {
@@ -181,20 +186,8 @@ var big = Chart($("big"), bigOptions);
 // stepName names a step in the line below the chart.
 function stepName(i) { return Chart.when(data.t[i], STEP_S[data.step], data.step === "month"); }
 
-// extremes returns the indices of the fewest and the most, of equal ones the latest.
-// The running step and steps before the first pass do not count as the fewest.
-function extremes(values) {
-  var min = -1, max = -1;
-  values.forEach(function(v, i) {
-    if (max < 0 || v >= values[max]) max = i;
-    var before = i + 1 < data.t.length && data.t[i + 1] <= data.first;
-    if (i < values.length - 1 && !before && (min < 0 || v <= values[min])) min = i;
-  });
-  return { min: min, max: max };
-}
-
-function foot(values) {
-  var root = $("foot"), e = extremes(values);
+function foot() {
+  var root = $("foot"), sum = data.summary[figure];
   root.textContent = "";
   function item(text, value, rest) {
     var s = node("span", null, text + " ", root);
@@ -202,14 +195,9 @@ function foot(values) {
     if (rest) s.appendChild(document.createTextNode(" " + rest));
   }
   if (!data.total.passes) return;
-  if (e.min >= 0) item(t("stats.fewest"), I18N.num(values[e.min]), "(" + stepName(e.min) + ")");
-  // With weeks and months an aircraft counts once per step: no mean per day follows from that.
-  var summable = figure !== "aircraft" || data.step === "hour" || data.step === "day";
-  if (data.days && summable) {
-    var sum = values.reduce(function(a, b) { return a + b; }, 0);
-    item(t("stats.average"), I18N.num(sum / data.days, 1), data.step === "hour" ? t("stats.unit.hour") : t("stats.unit.day"));
-  }
-  if (e.max >= 0) item(t("stats.most"), I18N.num(values[e.max]), "(" + stepName(e.max) + ")");
+  if (sum.fewest) item(t("stats.fewest"), I18N.num(sum.fewest.n), "(" + stepName(sum.fewest.i) + ")");
+  if (sum.avg != null) item(t("stats.average"), I18N.num(sum.avg, 1), data.step === "hour" ? t("stats.unit.hour") : t("stats.unit.day"));
+  if (sum.most) item(t("stats.most"), I18N.num(sum.most.n), "(" + stepName(sum.most.i) + ")");
 }
 
 function draw() {
@@ -237,7 +225,7 @@ function draw() {
   }
   big.set({ t: data.t, step_s: STEP_S[data.step], month: data.step === "month", series: series });
   Chart.legend($("legend"), bigOptions.series.map(function(s) { return { name: s.name, color: s.color, kind: "line" }; }));
-  foot(values);
+  foot();
 }
 
 function periodText() {
@@ -385,7 +373,7 @@ function notable() {
     cell(tr, "time", dayTime(p.first_ts));
     cell(tr, "flight", !p.callsign && !p.registration ? ExtLink.hex(ids) : ExtLink.call(ids));
     cell(tr, "reg", ExtLink.reg(ids));
-    cell(tr, "typefull", p.type_desc || p.type_code || "–");
+    cell(tr, "type", Cells.type(p.type_code, p.type_desc));
     cell(tr, "operator", p.operator || "–");
     if (missions) cell(tr, "einsatz", einsatzNode(p.einsatz, p.einsatz_grund) || "–");
     cell(tr, "min_height", U.num("alt", p.min_height_m), "num");
@@ -463,6 +451,7 @@ function load() {
   pending = true;
   if (name !== shown) clear();
   $("loading").hidden = !!data;
+  setTimeout(function() { if (id === request && pending) window.askFiguresWork(); }, 3000);
   fetch(I18N.url("/api/stats?range=" + name)).then(function(r) {
     if (!r.ok) return r.text().then(function(body) {
       throw new Error(r.status === 503 ? t("stats.db_unreachable") : (body.trim() || t("common.error_code", { code: r.status })));
@@ -510,6 +499,7 @@ function due() {
   if (Date.now() - loaded >= every - 1000) load();
 }
 document.addEventListener("visibilitychange", due);
+document.addEventListener("figureswork", function(e) { $("preparing").hidden = e.detail !== "preparing"; });
 setInterval(due, 5000);
 mark();
 load();
