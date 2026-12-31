@@ -128,9 +128,12 @@ function fail(text) {
   document.getElementById("prev").disabled = document.getElementById("next").disabled = true;
 }
 var loads = 0;
-function load(retry) {
+// again: the reload after a write, which is not followed by another one.
+function load(retry, again) {
   var mine = ++loads, began = Date.now();
   header();
+  document.getElementById("csv").removeAttribute("href"); // it was that of the search before
+  document.getElementById("prev").disabled = document.getElementById("next").disabled = true; // until there is an answer
   if (form.elements.from.value && form.elements.to.value && form.elements.from.value > form.elements.to.value) { fail(t("search.from_after_to")); return; }
   var unclear = U.unclear(form.elements.max_dist_km.value);
   if (unclear) { fail(unclear); return; }
@@ -188,8 +191,8 @@ function load(retry) {
       next.disabled = d.more ? d.passes.length < d.per_page : state.page >= state.pages;
     }
     // The newest overflights may still be on their way to the file; a slow search is not repeated.
-    if (byTime() && state.order === "desc" && !state.after && !state.before && Date.now() - began < 2000)
-      afterWrite(function() { if (mine === loads) load(); });
+    if (!again && byTime() && state.order === "desc" && !state.after && !state.before && Date.now() - began < 2000)
+      afterWrite(d.writes, function() { if (mine === loads) load(false, true); });
   }).catch(function(e) {
     clearTimeout(slow);
     if (mine !== loads) return;

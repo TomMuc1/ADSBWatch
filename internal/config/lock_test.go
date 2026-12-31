@@ -21,7 +21,7 @@ func TestSettingsPassword(t *testing.T) {
 	}
 	first := s.SettingsSecret()
 	// Other writes of config.json keep the lock.
-	if err := s.SetMailPassword("test-mail"); err != nil {
+	if err := s.Change(func(_ *Config, pw *string) error { *pw = "test-mail"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Update(s.Get()); err != nil {

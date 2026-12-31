@@ -158,9 +158,14 @@ func checkDays(t *testing.T, d *store.DB, loc *time.Location, now int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.ReadDays(math.MinInt64, math.MaxInt64, store.NeedAll)
+	got, err := d.ReadDays(math.MinInt64, math.MaxInt64, store.NeedAll&^store.NeedDir|store.NeedDirRaw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, r := range got.Rows {
+		if r.DirHist, err = figures.DecodeDirHist(r.DirRaw); err != nil {
+			t.Fatal(err)
+		}
 	}
 	byDay := map[int64]*store.DayRow{}
 	for _, r := range got.Rows {
@@ -216,6 +221,44 @@ func TestFormDays(t *testing.T) {
 			d := openDays(t, dayData(1))
 			formAll(t, d, loc, now)
 			checkDays(t, d, loc, now)
+		})
+	}
+}
+
+// midnightZones change to summer time at midnight on these days: they have no 00:00.
+var midnightZones = map[string]time.Time{
+	"America/Santiago": time.Date(2026, 9, 6, 0, 0, 0, 0, time.UTC),
+	"America/Havana":   time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC),
+	"Atlantic/Azores":  time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC),
+}
+
+// A day without 00:00 has its row and its columns like any other, and forming the days comes to an end.
+func TestFormDaysWithoutMidnight(t *testing.T) {
+	oldStart, oldEnd := dayStart, dataEnd
+	defer func() { dayStart, dataEnd = oldStart, oldEnd }()
+	for name, change := range midnightZones {
+		t.Run(name, func(t *testing.T) {
+			dayStart = change.AddDate(0, 0, -5).Unix()
+			dataEnd = dayStart + 8*86400
+			now, loc := dataEnd+60*86400, zone(t, name)
+			d := openDays(t, dayData(1))
+			formAll(t, d, loc, now)
+			checkDays(t, d, loc, now)
+
+			from, to := utc(dayStart+86400), utc(dataEnd)
+			for what, b := range map[string][]int64{"days": dayBounds(from, to, loc), "steps": stepBounds(from, to, StepDay, loc)} {
+				dates := map[string]bool{}
+				for i, x := range b[:len(b)-1] {
+					l := time.Unix(x, 0).In(loc)
+					dates[l.Format("2006-01-02")] = true
+					if i > 0 && l.Add(-time.Second).Day() == l.Day() {
+						t.Errorf("%s: %v is not the start of a day", what, l)
+					}
+				}
+				if len(dates) != len(b)-1 || !dates[change.Format("2006-01-02")] {
+					t.Errorf("%s: %d parts for the days %v", what, len(b)-1, dates)
+				}
+			}
 		})
 	}
 }

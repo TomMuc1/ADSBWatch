@@ -108,10 +108,3 @@ func TestRealRun(t *testing.T) {
 	t.Logf("heap above baseline: peak %.1f MB; database %.1f MB (%.0f bytes/position)",
 		float64(peak-base)/1e6, float64(st.Size())/1e6, float64(st.Size())/float64(max(samples, 1)))
 }
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}

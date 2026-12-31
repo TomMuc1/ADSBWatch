@@ -15,6 +15,7 @@ import (
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/sysinfo"
+	"adsbwatch/internal/update"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -75,7 +76,7 @@ type Server struct {
 	// Paths and Restart serve restoring and clearing: where the files are, and what ends the service so that
 	// its next start exchanges those of kinds. nil = not available.
 	Paths   func() backup.Paths
-	Restart func(kinds []backup.Kind)
+	Restart func(kinds []backup.Kind, cleared bool)
 	// Restored is what the exchange at this start has done; nil = there was none.
 	Restored *backup.Result
 	// Ctx ends with the service, and with it the check of an uploaded backup; nil = never.
@@ -88,6 +89,8 @@ type Server struct {
 	// time. Both optional.
 	ImportantEvents func(n int) ([]store.Event, error)
 	EventCounts     func(since time.Time) (store.EventCounts, error)
+	// Marks are the marks in the reception curves (/api/marks); nil = not available.
+	Marks MarkStore
 	// DBStatus reports the database state; nil = no database attached.
 	DBStatus func() DBStatusDTO
 	// Unusable returns the names of the databases that cannot be used now; nil = never.
@@ -115,6 +118,12 @@ type Server struct {
 	WithoutWeb  func() bool
 	// Direct reports whether our receiver is read in place of the address of the settings; nil = no.
 	Direct func() bool
+	// Update looks for new versions; nil = not available.
+	Update *update.Checker
+	// UpdateDir is where a running update tells its progress, "" = there are none here; UpdateFree the free space for
+	// one, nil = not checked.
+	UpdateDir  string
+	UpdateFree func() (uint64, error)
 	// System returns the latest values of this computer for /api/system; nil = none.
 	System func() *sysinfo.Snapshot
 	// InZone reports the number of aircraft currently in the storage zone; nil = 0.
@@ -126,6 +135,9 @@ type Server struct {
 	statsCache statsCache
 	jobs       backupJobs // one backup download or restore at a time
 	pending    pendingRestore
+
+	updateStart sync.Mutex
+	updateClick updateClick
 
 	limitMu    sync.Mutex
 	limitAsked limitQuestion // the last question about a size limit
@@ -167,22 +179,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/mail/test", s.guard(s.mailTest))
 	mux.HandleFunc("/api/acdb", s.acdbInfo)
 	mux.HandleFunc("/api/receiver", s.guard(s.ownReceiver))
+	mux.HandleFunc("/api/marks", s.guard(s.marksAPI))
+	mux.HandleFunc("/api/update", s.guard(s.updateAPI))
 	mux.HandleFunc("/api/reflist", s.reflistInfo)
-	mux.HandleFunc("/api/reflist/load", s.guard(s.reflistLoad))
-	mux.HandleFunc("/api/reflist/upload", s.guard(s.reflistUpload))
-	mux.HandleFunc("/api/reflist/remove", s.guard(s.reflistRemove))
+	mux.HandleFunc("/api/reflist/load", s.guard(s.unlessUpdating(s.reflistLoad)))
+	mux.HandleFunc("/api/reflist/upload", s.guard(s.unlessUpdating(s.reflistUpload)))
+	mux.HandleFunc("/api/reflist/remove", s.guard(s.unlessUpdating(s.reflistRemove)))
 	mux.HandleFunc("/api/backup", s.backup)
-	mux.HandleFunc("/api/backup/restore", s.guard(s.backupRestore))
+	mux.HandleFunc("/api/backup/restore", s.guard(s.unlessUpdating(s.backupRestore)))
 	mux.HandleFunc("/api/backup/restore/check", s.guard(s.restoreCheck))
-	mux.HandleFunc("/api/backup/restore/apply", s.guard(s.restoreApply))
+	mux.HandleFunc("/api/backup/restore/apply", s.guard(s.unlessUpdating(s.restoreApply)))
 	mux.HandleFunc("/api/backup/restore/cancel", s.guard(s.restoreCancel))
 	mux.HandleFunc("/api/backup/job", s.backupJob)
 	mux.HandleFunc("/api/backup/reminder", s.backupReminder)
 	mux.HandleFunc("/api/warnings", s.warnings)
 	mux.HandleFunc("/api/db", s.dbInfo)
-	mux.HandleFunc("/api/db/clear", s.guard(s.clearOne(backup.KindOverflights)))
-	mux.HandleFunc("/api/metricsdb/clear", s.guard(s.clearOne(backup.KindMetrics)))
-	mux.HandleFunc("/api/acdb/clear", s.guard(s.clearOne(backup.KindAircraft)))
+	mux.HandleFunc("/api/db/clear", s.guard(s.unlessUpdating(s.clearOne(backup.KindOverflights))))
+	mux.HandleFunc("/api/metricsdb/clear", s.guard(s.unlessUpdating(s.clearOne(backup.KindMetrics))))
+	mux.HandleFunc("/api/acdb/clear", s.guard(s.unlessUpdating(s.clearOne(backup.KindAircraft))))
 	mux.HandleFunc("/api/alarms", s.alarms)
 	mux.HandleFunc("/api/passes", s.passes)
 	mux.HandleFunc("/api/metrics", s.metricsAPI)
@@ -235,8 +249,9 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// health also tells an update which version answers (pi/install.sh).
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]string{"status": "ok"})
+	writeJSON(w, map[string]string{"status": "ok", "version": s.Version})
 }
 
 // StatusDTO is returned by /api/status.
@@ -254,7 +269,6 @@ type StatusDTO struct {
 	ClockSkewS   float64 `json:"clock_skew_s"`
 	Polls        int64   `json:"polls"`
 	Failures     int64   `json:"failures"`
-	ServerTimeMs int64   `json:"server_time_ms"`
 	InZone       int     `json:"in_zone"`   // aircraft currently in the storage zone
 	HouseSet     bool    `json:"house_set"` // without a house there is no zone
 	// DB is the database state; omitted when no database is attached.
@@ -289,6 +303,16 @@ type DBStatusDTO struct {
 	NextFlushMS int64 `json:"next_flush_ms,omitempty"`
 	// Writing: a page has started a write; its data is there when this is false again.
 	Writing bool `json:"writing,omitempty"`
+	// Writes counts what was written since the start; a page compares it with that of its answer (afterwrite.js).
+	Writes uint64 `json:"writes"`
+}
+
+// writes is DBStatusDTO.Writes, 0 without a database.
+func (s *Server) writes() uint64 {
+	if s.DBStatus == nil {
+		return 0
+	}
+	return s.DBStatus().Writes
 }
 
 func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
@@ -337,7 +361,6 @@ func (s *Server) statusDTO(r *http.Request, all []tracker.Track) StatusDTO {
 		Online: st.Online, LastError: s.tr(r, st.LastError), URL: st.URL, Source: st.Source,
 		MsgPerSec: st.MsgPerSec, Aircraft: aircraft, WithPosition: withPos,
 		ClockSkewS: st.ClockSkew.Seconds(), Polls: st.Polls, Failures: st.Failures,
-		ServerTimeMs: now.UnixMilli(),
 	}
 }
 
@@ -595,11 +618,12 @@ func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 		}
 		pg.Page = n - 1
 	}
+	writes := s.writes() // before the query, which may start one
 	reply := func(l []alarm.Entry, total int, err string) {
 		if l == nil {
 			l = []alarm.Entry{}
 		}
-		writeJSON(w, map[string]interface{}{"total": total, "per_page": pg.PerPage, "page": pg.Page + 1, "alarms": s.trAlarms(r, l), "error": err})
+		writeJSON(w, map[string]interface{}{"total": total, "per_page": pg.PerPage, "page": pg.Page + 1, "alarms": s.trAlarms(r, l), "error": err, "writes": writes})
 	}
 	if s.AlarmList != nil {
 		if l, total, err := s.AlarmList(pg); err == nil {

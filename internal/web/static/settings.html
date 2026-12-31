@@ -36,7 +36,7 @@
   .rule .st.off { color:var(--mut); background:rgba(128,128,128,.18); }
   .rule .st.dirty { color:var(--warn); background:rgba(245,124,0,.15); }
   .rule .top { display:flex; gap:10px; align-items:end; } .rule .top > div:first-child { flex:1; }
-  #rules .rule { background:none; }
+  #rules .rule, #pushlist .rule { background:none; } #push p { margin:8px 0; } #pushlist .port { flex:0 1 130px; min-width:100px; }
   fieldset > .ph { border-left:4px solid var(--acc); }
   .chk { display:flex; align-items:center; gap:6px; margin:8px 0 2px; } .chk input { width:auto; }
   .kinds { display:flex; flex-wrap:wrap; gap:0 18px; } .kinds label { margin:0; }
@@ -48,10 +48,10 @@
   .inl { display:flex; gap:8px; } .inl input { flex:1; min-width:0; }
   .dbtop { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:6px 0 0; }
   #dbjob { display:inline-flex; align-items:center; gap:6px; font-size:13px; } #dbjob[hidden] { display:none; }
-  #dbjob .spin, #ownjob .spin { width:12px; height:12px; box-sizing:border-box; border:2px solid var(--mut); border-top-color:transparent; border-radius:50%; animation:spin 1.6s linear infinite; flex:none; }
+  #dbjob .spin, #ownjob .spin, #upsteps .spin { width:12px; height:12px; box-sizing:border-box; border:2px solid var(--mut); border-top-color:transparent; border-radius:50%; animation:spin 1.6s linear infinite; flex:none; }
   #dbjob.bad .spin, #dbjob.warn .spin, #dbjob.ok .spin { display:none; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { #dbjob .spin, #ownjob .spin { animation:none; } }
+  @media (prefers-reduced-motion: reduce) { #dbjob .spin, #ownjob .spin, #upsteps .spin { animation:none; } }
   .dbs { overflow-wrap:anywhere; } .dbs p { margin:6px 0; }
   .dbs .hd { justify-content:flex-start; flex-wrap:wrap; gap:4px 8px; }
   .dbs .hd .dot { margin:0; } .dbs .hd small { margin:0; font-weight:400; } .dbs .hd .size { font-weight:400; }
@@ -60,6 +60,14 @@
   #own pre { margin:6px 0; padding:8px 10px; max-height:260px; overflow:auto; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
   #ownjob { display:flex; align-items:center; gap:6px; } #ownjob[hidden] { display:none; }
   .limit { display:flex; align-items:center; gap:12px; } .limit input { flex:1; min-width:0; max-width:320px; accent-color:var(--acc); } .limit output { min-width:6.5em; font-weight:600; }
+  .uphd { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; margin:6px 0 2px; }
+  #upnew { margin:10px 0; padding:8px 12px; border-left:4px solid var(--bar); overflow-wrap:anywhere; } #upnew h3 { margin:0; font-size:16px; } #upnew ul { margin:8px 0; padding-left:20px; } #upnew p { margin:8px 0; }
+  #upcommand, #uprepair { margin:6px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:6px; font-size:12px; white-space:pre-wrap; user-select:all; -webkit-user-select:all; }
+  #upjob { margin:10px 0; padding:8px 12px; border-left:4px solid var(--bar); overflow-wrap:anywhere; } #upjob h3 { margin:0; font-size:16px; } #upjob p { margin:8px 0; }
+  #upsteps { list-style:none; margin:8px 0; padding:0; } #upsteps li { display:flex; align-items:center; gap:8px; margin:4px 0; color:var(--mut); } #upsteps li.now { color:inherit; font-weight:600; }
+  #upsteps i { flex:none; width:14px; text-align:center; font-style:normal; } #upsteps .ok i { color:var(--ok); }
+  #uppage { white-space:nowrap; margin-left:8px; } #upres { margin:10px 0; overflow-wrap:anywhere; } #upout pre { max-height:260px; overflow:auto; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  #manualhint { margin:12px 0 0; padding-top:10px; border-top:1px solid var(--line); }
   /* settings password: the lock window, the row in "Web interface" and the dialog */
   #lockbox { width:320px; max-width:calc(100% - 28px); margin:15vh auto 0; }
   #lockbox button { margin-top:10px; }
@@ -93,8 +101,34 @@
   </div>
 </div>
 <main class="t12" hidden>
-<div class="panel"><div class="pb" id="manualhint"></div></div>
 <form id="f" autocomplete="off" novalidate>
+<fieldset class="panel" id="update"><div class="ph" data-i18n="settings.update">Version and update</div><div class="pb">
+  <div class="uphd"><b id="upversion"></b><button type="button" id="uplook" data-i18n="settings.update.look" hidden>Search now</button></div>
+  <small id="upfound" role="status"></small>
+  <p id="upres" role="status" hidden></p>
+  <details id="upout" hidden><summary data-i18n="settings.own.output">Details (English)</summary><pre id="upouttext"></pre></details>
+  <div class="rule" id="upjob" hidden>
+    <h3 id="upjobtitle"></h3>
+    <ul id="upsteps"></ul>
+    <p id="uptime"></p>
+    <button type="button" id="upcancel" data-i18n="common.cancel" hidden>Cancel</button>
+    <p id="uphint" role="status"></p>
+    <pre id="uprepair" hidden></pre>
+  </div>
+  <div class="rule" id="upnew" hidden>
+    <h3 id="uptitle"></h3>
+    <small id="upinfo"></small>
+    <ul id="upnews"></ul>
+    <p id="upconverts" class="warn" data-i18n="settings.update.converts" hidden></p>
+    <p><button type="button" id="upstart" class="primary" hidden></button> <a id="uppage" target="_blank" rel="noopener"></a></p>
+    <p id="upwhy" class="warn" hidden></p>
+    <p id="upterminal" data-i18n="settings.update.terminal"></p>
+    <pre id="upcommand"></pre>
+  </div>
+  <div class="chk"><input type="checkbox" id="update.daily" data-t="bool"><label for="update.daily" data-i18n="settings.update.daily">Look for new versions once a day</label></div>
+  <small data-i18n="settings.update.daily_hint"></small>
+  <p id="manualhint"></p>
+</div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.language">Language</div><div class="pb">
   <select id="language" data-t="str" data-i18n-aria="settings.language" aria-label="Language" style="max-width:220px"><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="nl">Nederlands</option><option value="it">Italiano</option><option value="pt">Português</option></select>
   <label for="units" data-i18n="settings.units">Units</label>
@@ -128,6 +162,17 @@
       <small data-i18n="settings.own.gain_hint"></small>
     </div>
     <small id="ownextra" hidden></small>
+  </div>
+</div></fieldset>
+<fieldset class="panel" id="push" hidden><div class="ph" data-i18n="settings.push">Share data</div><div class="pb">
+  <p><small data-i18n="settings.push.intro"></small></p>
+  <p id="pushold" class="warn" hidden></p>
+  <div id="pushbox">
+    <div id="pushlist"></div>
+    <button type="button" id="pushadd" data-i18n="settings.push.add">+ Add target</button>
+    <p><small data-i18n="settings.push.hint_amount"></small></p>
+    <p><small data-i18n="settings.push.hint_plain"></small></p>
+    <p><small data-i18n="settings.push.hint_save"></small></p>
   </div>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.home">Location</div><div class="pb">
@@ -164,6 +209,9 @@
   <button type="button" id="addrule" data-i18n="settings.rules.add">+ Add rule</button>
   <small data-i18n="settings.rules.hint">For each aircraft and rule there is one mail per overflight: another one only after the aircraft has left the zone and the lockout time has passed. Altitude = as sent by the transponder. Everything filled in must match; empty filters apply to all aircraft. Category e.g. A7 = helicopter. Only these aircraft: callsign, type, hex code or registration, separated by commas, with * for any text (DLH*, EC35, D-HDSI); one of them must match.</small>
   <div class="chk"><input type="checkbox" id="alarm.system_alarms"><label for="alarm.system_alarms" style="margin:0" data-i18n="settings.rules.system_alarms">Send system alerts</label></div>
+  <div class="chk"><input type="checkbox" id="alarm.reception"><label for="alarm.reception" style="margin:0" data-i18n="settings.rules.reception">Report when reception is worse than usual</label></div>
+  <div class="chk" style="margin-left:24px"><input type="checkbox" id="alarm.reception_mail"><label for="alarm.reception_mail" style="margin:0" data-i18n="settings.rules.reception_mail">also by mail</label></div>
+  <small data-i18n="settings.rules.reception_hint">Compares the last 24 hours with the two weeks before. Only a clear loss is reported, for example a loose cable or a broken antenna.</small>
 </div></fieldset>
 <fieldset class="panel"><div class="ph" data-i18n="settings.mail">Mail (alert mails)</div><div class="pb">
   <div class="chk"><input type="checkbox" id="mail.send"><label for="mail.send" style="margin:0" data-i18n="settings.mail.send">Send mails</label></div>
@@ -214,6 +262,7 @@
     <div class="hd"><span class="dot" id="rldot"></span><span data-i18n="settings.dbs.list"></span><small id="rlname"></small><span class="sp"></span><span class="size" id="rlsize"></span><button type="button" id="rlclear" disabled data-i18n="settings.dbs.clear">Clear …</button></div>
     <p id="rlstatus" aria-live="polite" data-i18n="common.loading">Loading …</p>
     <p id="rlerr" class="bad" role="alert" hidden></p>
+    <p id="rlwarn" role="status" hidden></p>
     <label for="rlurl" data-i18n="settings.reflist.url">Address of the aircraft list (CSV, may be gzip)</label>
     <div class="rlgrid">
       <input id="rlurl" inputmode="url" autocomplete="off"><button type="button" id="rlload" disabled data-i18n="settings.reflist.load">Load</button>
@@ -427,6 +476,7 @@ var dbBusy = false; // a clear or a restore is running
 // this page shows, null if none: {kind:"download"|"restore"|"other", start:ms of this clock, token}.
 var actionError = { overr:"", acerr:"", meerr:"" }; // why the last "Clear" failed, until the next one
 var bkJob = null, bkTicker = null, bkPoll = null, bkText = function() { return ""; };
+var updateAsking = false; // the same for the question before an update
 var restoreAsking = false; // the question before a restore is open: "Replace" waits for a running download
 function getJSON(url) { return fetch(url).then(function(r) { if (!r.ok) throw 0; return r.json(); }); }
 function setText(id, text) { $(id).textContent = text; $(id).hidden = !text; }
@@ -511,12 +561,12 @@ function loadOverflights() {
 }
 // showHints puts the reasons of the dot at "Settings" (backuphint.js) where they belong: damage and the
 // conversion of old figures to the database, little space above them, replaced values to their fields.
-var dbDots = { ov:"", ac:"", me:"" }; // the state of the databases without the hints
+var dbDots = { ov:"", ac:"", rl:"", me:"" }; // the state of the databases without the hints
 function showHints() {
   var w = window.hints.warnings || {}, c = window.hints.convert || {}, s = w.space;
   function gb(b) { return I18N.num(b / GB, 1) + " GB"; }
   // The tile a file belongs to; the overflight database may have another name.
-  function owner(name) { return name === "aircraft.db" ? "ac" : /^metrics(-values)?\.db$/.test(name) ? "me" : "ov"; }
+  function owner(name) { return name === "aircraft.db" ? "ac" : name === "reference.db" ? "rl" : /^metrics(-values)?\.db$/.test(name) ? "me" : "ov"; }
   function first(list, id) { return (list || []).filter(function(n) { return owner(n) === id; })[0]; }
   function tile(id, missing, note) {
     var damaged = first(w.damaged, id), unusable = first(w.unusable, id), bad = damaged || unusable;
@@ -530,6 +580,7 @@ function showHints() {
   tile("ov", gone.overflights, "");
   setText("ovwork", (c.jobs || []).map(function(j) { return t("work." + j.kind) + ": " + workValue(j); }).join(" · "));
   tile("ac", gone.aircraft, "");
+  tile("rl", 0, "");
   tile("me", gone.metrics, c.converting ? t("hint.converting.title") + ". " + t("hint.converting.why")
     : c.failed ? t("hint.convert.title") + ". " + t("hint.convert.why") + (c.error ? " (" + c.error + ")" : "") : "");
   setText("dbspace", !s ? "" : [t("hint.space.title") + ": " + t("hint.space.value", {free:gb(s.free_bytes), need:gb(s.need_bytes)}) + ".",
@@ -601,13 +652,13 @@ function showList() {
   var error = s && !s.job.running ? s.job.error || rlRequestError : "";
   if (s) $("rlstatus").textContent = listStatus(s);
   setText("rlerr", error ? "✘ " + error : "");
-  if (s) dot("rldot", error ? "bad" : s.loaded ? "ok" : "");
+  if (s) { dbDots.rl = error ? "bad" : s.loaded ? "ok" : ""; showHints(); }
   $("rlload").disabled = $("rlfile").disabled = busy;
   $("rlurl2").disabled = $("rlurl3").disabled = busy;
   $("dbrestore").disabled = busy || !!bkJob;
   $("ovclear").disabled = $("acclear").disabled = $("meclear").disabled = busy || !!bkJob;
   $("dbdownload").disabled = $("dlgbackup").disabled = !!bkJob;
-  $("dlgyes").disabled = restoreAsking && !!bkJob;
+  $("dlgyes").disabled = (restoreAsking || updateAsking) && !!bkJob;
   // With an error there may be a damaged file, which must be removable too.
   $("rlclear").disabled = busy || !(s.loaded || s.job.error);
 }
@@ -619,7 +670,7 @@ function loadList() {
     if (seq !== rlSeq) return; // a newer request is on its way
     rlState = s;
     var running = s.job.running;
-    if (rlWasRunning && !running) loadDBs(); // the stored aircraft have changed
+    if (rlWasRunning && !running) { loadDBs(); window.refreshWarnings(); } // the stored aircraft have changed
     rlWasRunning = running;
     showList();
     if (running || rlSending) rlTimer = setTimeout(loadList, 2000);
@@ -717,12 +768,12 @@ function downloadBackup() { if (!bkJob) window.backupDownload(); }
 $("dbdownload").addEventListener("click", downloadBackup);
 $("dlgbackup").addEventListener("click", downloadBackup); // the question stays open
 // confirmDialog asks twice before data is deleted or replaced, once without finalLabel;
-// resolves true or false. "Cancel" is the highlighted and focused button in both steps.
-function confirmDialog(title, text, yesLabel, finalLabel) {
+// but with backup then also offers one; resolves true or false. "Cancel" is the highlighted and focused button in both steps.
+function confirmDialog(title, text, yesLabel, finalLabel, backup) {
   return new Promise(function(resolve) {
     var p = document.createElement("p"), yes = $("dlgyes"), no = $("dlgno"), asked = false;
     p.textContent = text; $("dlgb").textContent = ""; $("dlgb").appendChild(p);
-    $("dlgt").textContent = title; yes.textContent = yesLabel; $("dlgbackup").hidden = !finalLabel;
+    $("dlgt").textContent = title; yes.textContent = yesLabel; $("dlgbackup").hidden = !finalLabel && !backup;
     function done(v) { $("ov").hidden = true; yes.onclick = no.onclick = $("ov").onkeydown = null; resolve(v); }
     yes.onclick = function(e) {
       if (e.detail > 1) return; // a double click must not answer both questions
@@ -736,6 +787,9 @@ function confirmDialog(title, text, yesLabel, finalLabel) {
 }
 // clearDB empties one of the databases ADSBWatch fills itself; the service restarts for that.
 function clearDB(url, errorID, titleKey, textKey) {
+  actionError[errorID] = upUnsaved() ? t("settings.update.unsaved") : ""; // the page is loaded anew afterwards
+  setText(errorID, actionError[errorID]);
+  if (actionError[errorID]) return;
   confirmDialog(t(titleKey), t(textKey), t("common.delete"), t("settings.dbs.delete_final")).then(function(yes) {
     if (!yes) return;
     function failed(text) { actionError[errorID] = text; restoreFail(""); }
@@ -803,9 +857,8 @@ function restoreUpload(files) {
   };
   x.onerror = function() { restoreFail(t("common.unreachable")); checkLock(); };
   x.onabort = function() { restoreFail(""); };
-  jobCancel(function() { x.abort(); });
   fetch("/api/backup/restore/check" + query).then(unlocked).then(readReply).then(function(j) {
-    if (j.ok) x.send(new Blob(files));
+    if (j.ok) { x.send(new Blob(files)); jobCancel(function() { x.abort(); }); }
     else restoreFail(j.error || t("common.unknown_error"));
   }).catch(function() { restoreFail(t("common.unreachable")); checkLock(); });
 }
@@ -894,6 +947,8 @@ function showOwn() {
   $("owndirect").hidden = !o.direct;
   $("own").hidden = !o.available;
   $("ownlocation").hidden = !(s && s.installed);
+  showPush();
+  if (up) showUpdateJob(); // it names a newer receiver
   if (!o.available) return;
   $("ownver").textContent = s ? s.installed : "";
   setText("ownstate", !s ? "✘ " + (o.error || t("common.unavailable")) : (ownName(s.in_use) ? t(s.running === false ? "settings.own.not_running" : "settings.own.in_use", {receiver:s.in_use}) : t("settings.own.none")) +
@@ -929,6 +984,58 @@ function showOwn() {
   $("owngainbox").hidden = !ours || !s.gain; // unknown while it is being installed
   setText("ownextra", ours && s.extra_options ? t("settings.own.extra", {options:s.extra_options}) : "");
 }
+// ---- targets of the receiver: part of the form, their state comes with that of the receiver ----
+function pushEl(p, saved) {
+  var d = document.createElement("div"); d.className = "rule";
+  function label(key) { return "<label>" + t(key) + "</label>"; }
+  d.innerHTML = '<div class="hd"><b></b><span class="st"></span></div><div class="top"><div>' + label("settings.push.name") + '<input data-f="name" maxlength="60"></div>' +
+    '<div class="chk"><input type="checkbox" data-f="enabled"><label style="margin:0">' + t("settings.push.enabled") + '</label></div>' +
+    '<button type="button" class="del">' + t("common.delete") + '</button></div>' +
+    '<div class="row"><div>' + label("settings.push.host") + '<input data-f="host" inputmode="url" maxlength="300" spellcheck="false" autocapitalize="off" autocorrect="off"><small class="local warn" hidden>' + t("settings.push.local") + '</small></div>' +
+    '<div class="port">' + label("settings.push.port") + '<input data-f="port" inputmode="numeric" maxlength="5"></div></div>' +
+    label("settings.push.amount") + '<select data-f="reduced"><option value="">' + t("settings.push.all") + '</option><option value="1">' + t("settings.push.reduced") + '</option></select><small class="state"></small>';
+  Array.prototype.forEach.call(d.querySelectorAll("[data-f]"), function(e) { e.setAttribute("aria-label", e.type === "checkbox" ? t("settings.push.enabled") : t("settings.push." + (e.dataset.f === "reduced" ? "amount" : e.dataset.f))); });
+  function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
+  q("name").value = p.name || ""; q("enabled").checked = !!p.enabled; q("host").value = p.host || ""; q("port").value = p.port || ""; q("reduced").value = p.reduced ? "1" : "";
+  d._base = saved == null ? null : ruleVal(d); d._saved = saved;
+  d.querySelector(".del").onclick = function() { d.remove(); updateDirty(); };
+  return d;
+}
+function renderPush(list) { $("pushlist").textContent = ""; (list || []).forEach(function(p, i) { $("pushlist").appendChild(pushEl(p, i)); }); }
+function collectPush() {
+  return Array.prototype.map.call($("pushlist").children, function(d) {
+    function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
+    d.querySelectorAll(".err").forEach(function(e) { e.classList.remove("err"); });
+    var port = q("port").value.trim();
+    return { name:q("name").value.trim(), enabled:q("enabled").checked, host:q("host").value.trim().replace(/^\[(.*)\]$/, "$1"),
+      port:/^\d{1,5}$/.test(port) ? Number(port) : 0, reduced:q("reduced").value === "1" };
+  });
+}
+// The heads and states of the targets; the service has an answer only for what is saved.
+function showPush() {
+  var o = own && own.push, cards = $("pushlist").children;
+  $("push").hidden = !o;
+  if (!o) return;
+  setText("pushold", o.possible ? "" : t("settings.push.old", {version:o.needs, installed:own.state.installed}));
+  $("pushbox").hidden = !o.possible;
+  $("pushadd").hidden = cards.length >= 5;
+  Array.prototype.forEach.call(cards, function(d, n) {
+    var st = d.querySelector(".st"), host = d.querySelector('[data-f="host"]').value.trim(), x = d._saved != null && o.targets[d._saved] || { state:"applying" };
+    var dirty = d._base == null || d._base !== ruleVal(d), s = dirty ? "dirty" : x.state;
+    d.querySelector(".hd b").textContent = d.querySelector('[data-f="name"]').value.trim() || t("settings.push.target", {n:n + 1});
+    d.querySelector(".local").hidden = !/\.local\.?$/i.test(host);
+    st.className = "st " + ({ connected:"on", unreachable:"dirty", dirty:"dirty" }[s] || "off");
+    st.textContent = s === "dirty" ? t("settings.rule.dirty") : s === "off" ? t("settings.rule.off") : t("settings.push." + s);
+    d.querySelector(".state").textContent = s === "connected" ? t("settings.push.since", {time:shortTime(x.since_ms), rate:fmtSize(x.rate)}) :
+      s === "unreachable" ? t("settings.push.no_answer", {time:shortTime(x.since_ms)}) : "";
+  });
+}
+function pushApplying() { return !!own.push && own.push.possible && own.push.targets.some(function(x) { return x.state === "applying"; }); }
+$("pushadd").onclick = function() {
+  var d = pushEl({ enabled:true, port:30004 }, null);
+  $("pushlist").appendChild(d); updateDirty();
+  d.querySelector('[data-f="name"]').focus();
+};
 // The steps of the receiver; a value set by hand that is none of them is shown as it is.
 function showGain() {
   var g = own.state.gain, sel = $("owngain"), list = own.gains.slice();
@@ -937,7 +1044,7 @@ function showGain() {
   sel.textContent = "";
   list.forEach(function(x) { sel.add(new Option(x === "" ? "–" : show(x), x, false, same(x))); });
 }
-// loadOwn asks again every 2 s while the receiver is being changed, else every 15 s.
+// loadOwn asks again every 2 s while the receiver is being changed or takes over targets, else every 15 s.
 function loadOwn() {
   var seq = ++ownSeq;
   clearTimeout(ownTimer);
@@ -945,7 +1052,7 @@ function loadOwn() {
     if (seq !== ownSeq) return;
     ownTimer = setTimeout(function next() {
       if (document.hidden) ownTimer = setTimeout(next, 2000); else loadOwn();
-    }, own && own.job && own.job.running ? 2000 : 15000);
+    }, own && (own.job && own.job.running || pushApplying()) ? 2000 : 15000);
   }
   return getJSON("/api/receiver").then(function(o) {
     if (seq !== ownSeq) return;
@@ -1006,9 +1113,13 @@ function load() {
     $("pwhint").textContent = t(c.mail_password_set ? "settings.mail.password_set" : pwMissing ? "settings.mail.password_missing" : "settings.mail.password_unset");
     $("pwhint").className = pwMissing ? "bad" : "";
     applyPreset(false);
-    loadedRules = (c.alarm && c.alarm.rules) || [];
-    renderRules(loadedRules);
+    LISTS.forEach(function(k) { loadedLists[k] = getPath(c, k) || []; });
+    renderRules(loadedLists["alarm.rules"]);
+    renderPush(c.push);
     $("alarm.system_alarms").checked = !!(c.alarm && c.alarm.system_alarms);
+    $("alarm.reception").checked = !!(c.alarm && c.alarm.reception);
+    $("alarm.reception_mail").checked = !!(c.alarm && c.alarm.reception_mail);
+    $("alarm.reception_mail").disabled = !$("alarm.reception").checked;
     $("mail.send").checked = !!(c.mail && c.mail.send);
     $("mail.weekly").checked = !!(c.mail && c.mail.weekly);
     $("display.labels.extra." + c.display.labels.extra).checked = true;
@@ -1016,6 +1127,119 @@ function load() {
     return c;
   }).catch(function() { msg("bad", t("settings.load_failed")); });
 }
+// ---- version and update ----
+// The update itself is another program (adsbwatchd update). The page asks how far it is, waits while the service is
+// exchanged, and loads itself again once the new version answers.
+var up = null, upTimer = null, upSending = false, upError = "", upSeen = 0, upStart = 0, upGone = false;
+var UP_STEPS = ["loading", "verifying", "installing", "restarting"];
+function upRunning() { return !!(up && up.job && up.job.running); }
+function upUnsaved() { return baseline !== null && formState() !== baseline; }
+function showUpdateJob() {
+  var j = up.job, running = upRunning(), step = running ? upGone && j.step === "installing" ? "restarting" : j.step : "";
+  $("upjob").hidden = !running;
+  if (running) {
+    $("upjobtitle").textContent = t("settings.update.running", {version:j.version});
+    var at = UP_STEPS.indexOf(step);
+    $("upsteps").textContent = "";
+    UP_STEPS.forEach(function(s, i) {
+      var li = document.createElement("li"), mark = document.createElement(i === at ? "span" : "i"), text = document.createElement("span");
+      li.className = i < at ? "ok" : i === at ? "now" : "";
+      if (i === at) { mark.className = "spin"; li.setAttribute("aria-current", "step"); } else mark.textContent = i < at ? "✔" : "·";
+      text.textContent = t("settings.update.step." + s) + (s === "loading" && i === at && j.total ? " (" + t("settings.update.loaded", {done:I18N.num(j.done / 1048576, 1), total:I18N.num(j.total / 1048576, 1)}) + ")" : "");
+      li.append(mark, text); $("upsteps").append(li);
+    });
+    var now = Date.now(), silent = now - upSeen > 20 * 60000;
+    $("uptime").textContent = t("settings.update.time", {time:minSec(now - upStart)});
+    $("upcancel").hidden = step !== "loading" || upGone;
+    $("uphint").textContent = t(silent ? "settings.update.hint20" : now - upStart > 5 * 60000 ? "settings.update.hint5" : "settings.update.hint");
+    $("uprepair").hidden = !silent; $("uprepair").textContent = up.repair;
+  }
+  var res = "", good = false;
+  if (upError) res = "✘ " + upError;
+  else if (j && !running) {
+    good = j.result === "done";
+    res = good ? "✔ " + t("settings.update.done", {version:j.version}) : "✘ " + t("settings.update.failed", {version:j.version}) + " " + j.error;
+    if (good && own && own.state && own.state.installed && own.state.update) res += " " + t("settings.update.receiver", {version:own.state.ready});
+  }
+  setText("upres", res); $("upres").className = good ? "ok" : "bad";
+  $("upouttext").textContent = j && j.output || ""; $("upout").hidden = running || !(j && j.output);
+}
+// The button is there where a helper can start the update, else the command for the terminal.
+function showUpdateButton() {
+  var n = up && up.new;
+  if (!n) return;
+  var why = up.blocked || (upUnsaved() ? t("settings.update.unsaved") : ""), j = up.job;
+  $("upnew").hidden = upRunning();
+  $("upstart").hidden = !up.button; $("upterminal").hidden = $("upcommand").hidden = up.button;
+  $("upstart").textContent = t(j && !j.running && j.result !== "done" ? "settings.update.again" : "settings.update.start", {version:n.version});
+  $("upstart").disabled = upSending || !!why;
+  setText("upwhy", up.button ? why : "");
+}
+function showUpdate(u) {
+  var n = u.new;
+  if (up && up.version !== u.version && !upUnsaved()) { baseline = null; location.reload(); return; }
+  if (up && up.version !== u.version) upError = t("settings.update.reload", {version:u.version});
+  up = u; upGone = false; upSeen = Date.now();
+  if (u.job) upStart = upSeen - u.job.elapsed_ms;
+  showUpdateJob();
+  $("upversion").textContent = t("settings.update.installed", {version:u.version, bits:u.bits});
+  $("uplook").hidden = !u.possible;
+  if (!$("uplook").disabled) $("upfound").textContent = u.error || (u.found_ms && !n ? t("settings.update.none", {time:shortTime(u.found_ms)}) : "");
+  $("upfound").className = u.error ? "bad" : "";
+  $("upnew").hidden = !n;
+  if (!n) return;
+  $("uptitle").textContent = t("settings.update.new", {version:n.version});
+  $("upinfo").textContent = I18N.day(n.date) + " · " + fmtSize(n.size_bytes);
+  $("upnews").textContent = "";
+  n.news.forEach(function(x) { var li = document.createElement("li"); li.textContent = x; $("upnews").append(li); });
+  $("upconverts").hidden = !n.converts;
+  $("uppage").href = n.page; $("uppage").textContent = t("settings.update.page") + " ↗";
+  $("upcommand").textContent = n.command;
+  showUpdateButton();
+}
+// loadUpdate asks again every second while an update runs, else every 15 s. A starting service takes the connection
+// long before it answers, so each request has a limit of its own.
+function loadUpdate() {
+  clearTimeout(upTimer);
+  var stop = new AbortController(), limit = setTimeout(function() { stop.abort(); }, 5000);
+  return fetch("/api/update", { signal:stop.signal }).then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(showUpdate).catch(function() {
+    if (upRunning()) { upGone = true; showUpdateJob(); } else if (!up) $("upversion").textContent = t("common.unavailable");
+  }).then(function() {
+    clearTimeout(limit); clearTimeout(upTimer);
+    upTimer = setTimeout(function next() {
+      if (document.hidden && !upRunning()) upTimer = setTimeout(next, 2000); else loadUpdate();
+    }, upRunning() ? 1000 : 15000);
+  });
+}
+function upDo(body) {
+  upSending = true; upError = ""; showUpdateButton();
+  return fetch("/api/update", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) }).then(unlocked).then(readReply)
+    .then(function(u) { upSending = false; if (u.version) showUpdate(u); else upError = u.error || t("common.unknown_error"); })
+    .catch(function() { upError = t("common.unreachable"); checkLock(); })
+    .then(function() { upSending = false; if (up) showUpdateJob(); showUpdateButton(); return loadUpdate(); });
+}
+$("upcancel").onclick = function() { var b = this; b.disabled = true; upDo({ action:"cancel" }).then(function() { b.disabled = false; }); };
+$("upstart").onclick = function() {
+  var n = up.new;
+  getJSON("/api/backup/reminder").catch(function() { return {}; }).then(function(b) {
+    var text = t("settings.update.confirm");
+    if (n.converts) text += "\n\n" + t("settings.update.converts") + "\n" + (b.last_download ? t("settings.update.last_backup", {time:new Date(b.last_download).toLocaleDateString(I18N.locale, { timeZone:I18N.tz }), days:tn("settings.limit.days", b.days)}) : t("settings.update.no_backup"));
+    updateAsking = true; showList();
+    return confirmDialog(t("settings.update.start", {version:n.version}).replace(/ …$/, ""), text, t("settings.update.now"), "", true);
+  }).then(function(yes) {
+    updateAsking = false; showList();
+    if (yes) upDo({ action:"install", version:n.version });
+  });
+};
+$("uplook").onclick = function() {
+  var b = this;
+  b.disabled = true; $("upfound").className = ""; $("upfound").textContent = t("settings.update.looking");
+  fetch("/api/update", { method:"POST", headers:{ "Content-Type":"application/json" }, body:'{"action":"look"}' }).then(unlocked)
+    .then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(u) { b.disabled = false; showUpdate(u); window.refreshWarnings(); })
+    .catch(function() { $("upfound").className = "bad"; $("upfound").textContent = t("common.unreachable"); })
+    .then(function() { b.disabled = false; });
+};
+loadUpdate();
 // ---- time zone: first the system's, then all the browser knows ----
 // The service may use a name the browser lists differently (Asia/Kolkata, Asia/Calcutta),
 // so the stored one is added if it is missing.
@@ -1030,7 +1254,9 @@ $("timezone").add(new Option(t("settings.timezone_system", {name:I18N.tzSystem})
 addZone("UTC");
 $("timezone").addEventListener("change", zoneTitle);
 // ---- unsaved-changes tracking: the Save button is pale until the form differs from the loaded state ----
-var baseline = null, savedGB = 0, saving = false, loadedRules = [];
+var baseline = null, savedGB = 0, saving = false, loadedLists = {};
+// A list is saved as a whole: the service takes it only if it is still the one this page has loaded.
+var LISTS = ["alarm.rules", "push", "mail.recipients", "zone.only", "web.names"];
 addEventListener("beforeunload", function(e) { if (baseline !== null && !saving && formState() !== baseline) e.preventDefault(); });
 function formState() { return JSON.stringify(collect().cfg); }
 function ruleVal(d) { return JSON.stringify(Array.prototype.map.call(d.querySelectorAll("[data-f]"), function(e) { return e.type === "checkbox" ? e.checked : e.value; })); }
@@ -1043,7 +1269,7 @@ function updateRuleHeads() {
     st.textContent = dirty ? t("settings.rule.dirty") : on ? t("settings.rule.on") : t("settings.rule.off");
   });
 }
-function updateDirty() { updateRuleHeads(); var b = document.querySelector("#f button.primary[type=submit]"); if (b && baseline !== null) b.disabled = saving || formState() === baseline && !(window.hints.problems || {}).count; }
+function updateDirty() { updateRuleHeads(); showPush(); showUpdateButton(); var b = document.querySelector("#f button.primary[type=submit]"); if (b && baseline !== null) b.disabled = saving || formState() === baseline && !(window.hints.problems || {}).count; }
 // With invalid values replaced, saving without a change takes over the shown ones. The reasons stand at the
 // fields, those without a field next to "Save".
 function showReplaced() {
@@ -1075,10 +1301,11 @@ function ruleEl(r, saved) {
   h += '<div><label>' + RULE_FIELDS[5][1] + '</label><input data-f="category"></div>';
   h += '<div><label>' + t("settings.rule.einsatz") + '</label><select data-f="einsatz">' +
     [["", "any_aircraft"], ["mil", "mil"], ["gov", "gov"], ["any", "mil_gov"]].map(function(o) { return '<option value="' + o[0] + '">' + t("settings.rule.einsatz." + o[1]) + '</option>'; }).join("");
-  h += '</select></div></div><label>' + RULE_FIELDS[6][1] + '</label><textarea data-f="match" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="chk"><input type="checkbox" data-f="emergency_only"><label style="margin:0">' + t("settings.rule.emergency_only") + '</label></div>';
+  h += '</select></div></div><label>' + RULE_FIELDS[6][1] + '</label><textarea data-f="match" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><div class="chk"><input type="checkbox" data-f="emergency_only"><label style="margin:0">' + t("settings.rule.emergency_only") + '</label></div>' +
+    '<div class="chk"><input type="checkbox" data-f="store"><label style="margin:0">' + t("settings.rule.store") + '</label></div>';
   d.innerHTML = h;
   function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
-  q("name").value = r.name || ""; q("enabled").checked = !!r.enabled; q("emergency_only").checked = !!r.emergency_only;
+  q("name").value = r.name || ""; q("enabled").checked = !!r.enabled; q("emergency_only").checked = !!r.emergency_only; q("store").checked = !!r.store;
   RULE_FIELDS.slice(1, 5).forEach(function(f) { if (f[3]) showUnit(q(f[0]), f[3], r[f[0]]); else showNumber(q(f[0]), r[f[0]]); });
   q("category").value = r.category || ""; q("match").value = (r.match || []).join(", ");
   q("einsatz").value = r.einsatz || "";
@@ -1086,14 +1313,14 @@ function ruleEl(r, saved) {
   d.querySelector(".del").onclick = function() { d.remove(); updateDirty(); };
   return d;
 }
-function newRule() { return { name: "", enabled: true, radius_km: 3, height_from_m: 0, height_to_m: 2000, lockout_min: 30, category: "", match: [], einsatz: "", emergency_only: false }; }
+function newRule() { return { name: "", enabled: true, radius_km: 3, height_from_m: 0, height_to_m: 2000, lockout_min: 30, category: "", match: [], einsatz: "", emergency_only: false, store: true }; }
 $("addrule").onclick = function() { $("rules").appendChild(ruleEl(newRule(), false)); updateDirty(); };
 function renderRules(rules) { $("rules").textContent = ""; (rules || []).forEach(function(r) { $("rules").appendChild(ruleEl(r, true)); }); }
 function collectRules(errors) {
   var out = [];
   Array.prototype.forEach.call($("rules").children, function(d, n) {
     function q(f) { return d.querySelector('[data-f="' + f + '"]'); }
-    var r = { name: q("name").value.trim(), enabled: q("enabled").checked, emergency_only: q("emergency_only").checked, einsatz: q("einsatz").value,
+    var r = { name: q("name").value.trim(), enabled: q("enabled").checked, emergency_only: q("emergency_only").checked, store: q("store").checked, einsatz: q("einsatz").value,
       category: q("category").value.trim().toUpperCase(), match: words(q("match").value) };
     RULE_FIELDS.slice(1, 5).forEach(function(f) {
       var el = q(f[0]), v = f[3] ? readUnit(el, f[3]) : readNumber(el);
@@ -1140,12 +1367,15 @@ function collect() {
     }
     setPath(cfg, i.id, v);
   });
-  cfg.alarm = { rules: collectRules(errors), system_alarms: $("alarm.system_alarms").checked };
+  cfg.alarm = { rules: collectRules(errors), system_alarms: $("alarm.system_alarms").checked,
+    reception: $("alarm.reception").checked, reception_mail: $("alarm.reception_mail").checked };
+  cfg.push = collectPush();
   setPath(cfg, "mail.send", $("mail.send").checked);
   setPath(cfg, "mail.weekly", $("mail.weekly").checked);
   setPath(cfg, "display.labels.extra", document.querySelector('input[name="display.labels.extra"]:checked').value);
   return { cfg: cfg, errors: errors };
 }
+$("alarm.reception").addEventListener("change", function() { $("alarm.reception_mail").disabled = !this.checked; });
 // A size limit below the current size deletes overflights: asked first, with the date before which they go.
 // Without a yes the slider goes back; what else was typed stays.
 function askLimit(quiet, before) {
@@ -1171,8 +1401,8 @@ function changes(now, before) {
 function noReasons() { document.querySelectorAll("#f .why").forEach(function(e) { e.remove(); }); }
 // fieldEl returns the field the service has named (config.Fields), null if the page has none.
 function fieldEl(f) {
-  var m = /^rules\.(\d+)\.(.*)$/.exec(f || ""), rule = m && $("rules").children[Number(m[1])];
-  return m ? rule ? rule.querySelector('[data-f="' + m[2] + '"]') : null : f ? $(f) : null;
+  var m = /^(rules|push)\.(\d+)\.(.*)$/.exec(f || ""), rule = m && $(m[1] === "push" ? "pushlist" : "rules").children[Number(m[2])];
+  return m ? rule ? rule.querySelector('[data-f="' + m[3] + '"]') : null : f ? $(f) : null;
 }
 // addReason writes text below a field and returns the field.
 function addReason(f, text, cls) {
@@ -1200,15 +1430,15 @@ function save(quiet, confirmed) {
   // Only what was changed here: another window may have saved something else meanwhile.
   var send = changes(r.cfg, baseline === null ? {} : JSON.parse(baseline)) || {};
   if (confirmed) send.confirm_delete_before = confirmed;
-  if (send.alarm && send.alarm.rules) send.alarm_rules_before = loadedRules;
-  saving = true; updateDirty();
+  LISTS.forEach(function(k) { if (getPath(send, k) !== undefined) (send.before = send.before || {})[k] = loadedLists[k]; });
+  saving = true; updateDirty(); lockForm(true);
   if (!confirmed && send.database && send.database.max_gb) msg("busy", t("settings.limit.computing")); // seconds with many overflights
   return fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(send) })
     .then(unlocked)
     .then(function(res) { return res.json().then(function(j) { return { ok:res.ok, j:j }; }); })
     .then(function(x) {
       saving = false; updateDirty();
-      if (x.j.delete_before) return askLimit(quiet, x.j.delete_before);
+      if (x.j.delete_before) { lockForm(false); return askLimit(quiet, x.j.delete_before); }
       if (!x.ok) { msg("bad", t("settings.not_saved"), x.j.errors || [t("common.unknown_error")]); toError(x.j.fields || [], x.j.errors); return false; }
       if (!quiet) {
         var warn = x.j.house_set ? "" : " " + t("settings.saved_no_home");
@@ -1219,7 +1449,15 @@ function save(quiet, confirmed) {
         if (!quiet) reloadForLanguage();
         return true;
       });
-    }).catch(function() { saving = false; updateDirty(); msg("bad", t("settings.not_saved_unreachable")); return false; });
+    }).catch(function() { saving = false; updateDirty(); msg("bad", t("settings.not_saved_unreachable")); return false; })
+    .then(function(ok) { lockForm(false); return ok; });
+}
+// While it is saved nothing can be typed: the page is filled anew afterwards.
+var lockedAt = null;
+function lockForm(on) {
+  if (on) lockedAt = document.activeElement;
+  $("f").inert = on;
+  if (!on && lockedAt) { if (document.activeElement === document.body) lockedAt.focus({ preventScroll:true }); lockedAt = null; }
 }
 // A changed language, unit system or time zone applies to the whole page: reload it, keeping the message box.
 function reloadForLanguage() {

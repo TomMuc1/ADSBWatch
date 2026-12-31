@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -323,7 +324,7 @@ func TestReasons(t *testing.T) {
 		p := NewHTTP(url, nil)
 		p.Timeout = 100 * time.Millisecond
 		p.iteration(context.Background())
-		if e := p.Status().LastError; i18n.PackedKey(e) != want || want != "" && i18n.PackedArg(e, "error") == "" {
+		if e := p.Status().LastError; i18n.PackedKey(e) != want || want != "" && i18n.Unpack("en", e) == "" {
 			t.Errorf("%s: %s, want %s", url, e, want)
 		}
 	}
@@ -379,5 +380,94 @@ func TestSameFileIsHandledOnce(t *testing.T) {
 	step(time.Second)
 	if handled != 5 {
 		t.Errorf("handled %d times, want 5", handled)
+	}
+}
+
+// fallbackRig serves one answer per path and has a clock of its own; hf's times are moved by hand.
+func fallbackRig(t *testing.T) (p *Poller, files map[string]string, base string, step func(time.Duration)) {
+	files = map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, ok := files[r.URL.Path]; ok {
+			io.WriteString(w, b)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Now()
+	p = NewHTTP(srv.URL+"/data/aircraft.json", nil)
+	p.Now = func() time.Time { return now }
+	return p, files, srv.URL, func(d time.Duration) {
+		now = now.Add(d)
+		p.http.mu.Lock()
+		p.http.tried = p.http.tried.Add(-d)
+		if !p.http.lost.IsZero() {
+			p.http.lost = p.http.lost.Add(-d)
+		}
+		p.http.mu.Unlock()
+		p.iteration(context.Background())
+	}
+}
+
+const (
+	setPath, skyPath, tarPath = "/data/aircraft.json", "/skyaware/data/aircraft.json", "/tar1090/data/aircraft.json"
+	oldFile                   = `{"now":1000,"messages":1,"aircraft":[{"hex":"aaaaaa"}]}`
+	page                      = "<html>not found</html>"
+)
+
+// An old file that was given up is not taken again before its time changes, nor is the same file at another address.
+func TestStandingFallbackIsNotTakenAgain(t *testing.T) {
+	p, files, base, step := fallbackRig(t)
+	handled := 0
+	p.handler = func(*adsb.Snapshot, time.Time) { handled++ }
+	files[skyPath], files[tarPath] = oldFile, oldFile
+	step(0)
+	first := p.Now()
+	step(StaleAfter)
+	for i := 0; i < 10; i++ {
+		if st := p.Status(); st.Online || !st.OfflineSince.Equal(first) || !st.BackSince.IsZero() {
+			t.Fatalf("poll %d: %+v, want offline since %v", i, st, first)
+		}
+		step(20 * time.Second)
+	}
+	if handled != 1 {
+		t.Errorf("the old file was handled %d times", handled)
+	}
+	files[skyPath] = strings.Replace(oldFile, "1000", "1001", 1)
+	step(searchEvery)
+	if st := p.Status(); !st.Online || st.URL != base+skyPath {
+		t.Errorf("it goes on: %+v", st)
+	}
+}
+
+// A page with "200" is no aircraft.json.
+func TestPageIsNoFallback(t *testing.T) {
+	p, files, base, step := fallbackRig(t)
+	files[skyPath] = page
+	step(0)
+	if st := p.Status(); st.Online || st.URL != base+setPath || i18n.PackedKey(st.LastError) != "err.receiver.not_found" {
+		t.Errorf("only a page: %+v", st)
+	}
+	files[tarPath] = oldFile
+	step(searchEvery)
+	if st := p.Status(); !st.Online || st.URL != base+tarPath {
+		t.Errorf("the next one has data: %+v", st)
+	}
+}
+
+// A fallback that turns into a page is given up like one that does not answer.
+func TestFallbackBecomesPage(t *testing.T) {
+	p, files, base, step := fallbackRig(t)
+	files[skyPath] = oldFile
+	step(0)
+	files[skyPath], files[setPath] = page, strings.Replace(oldFile, "1000", "2000", 1)
+	step(time.Second)
+	if st := p.Status(); st.Online || st.URL != base+skyPath {
+		t.Errorf("at first it is kept: %+v", st)
+	}
+	step(giveUpAfter)
+	step(time.Second)
+	if st := p.Status(); !st.Online || st.URL != base+setPath {
+		t.Errorf("the address of the settings again: %+v", st)
 	}
 }

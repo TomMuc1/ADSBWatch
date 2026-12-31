@@ -106,8 +106,8 @@ func TestMaxAircraftCap(t *testing.T) {
 		as = append(as, ac(fmt.Sprintf("%06x", i), 50, float64(i), float64(i)))
 	}
 	tr.Update(snap(as...), t0)
-	if tr.Len() != 10 {
-		t.Fatalf("len=%d", tr.Len())
+	if len(tr.All()) != 10 {
+		t.Fatalf("len=%d", len(tr.All()))
 	}
 	if _, ok := tr.Get("000000"); !ok { // seen=0 is the freshest
 		t.Error("freshest aircraft must survive the cap")
@@ -302,5 +302,23 @@ func TestSamePositionIsOnePoint(t *testing.T) {
 	tr.Update(snap(ac("aaaaaa", 50.001, 0, 1.3)), t0.Add(4*time.Second))
 	if got, _ = tr.Get("aaaaaa"); len(got.Trail) != 3 {
 		t.Errorf("%d points, want 3", len(got.Trail))
+	}
+}
+
+// After a gap of up to five minutes it is the same flight, and the track goes on; later it is another one.
+func TestHistoryGoesOnAfterGap(t *testing.T) {
+	for gap, want := range map[time.Duration]int{4 * time.Minute: 2, 6 * time.Minute: 1} {
+		tr := New(Config{})
+		tr.Update(snap(ac("aaaaaa", 50, 0, 0)), t0)
+		for d := time.Minute; d < gap; d += time.Minute {
+			tr.Update(snap(), t0.Add(d+time.Second))
+		}
+		if _, ok := tr.History("aaaaaa"); ok {
+			t.Error("still followed")
+		}
+		tr.Update(snap(ac("aaaaaa", 50.1, 0, 0)), t0.Add(gap))
+		if h, _ := tr.History("aaaaaa"); len(h) != want {
+			t.Errorf("after %v: %d points, want %d", gap, len(h), want)
+		}
 	}
 }

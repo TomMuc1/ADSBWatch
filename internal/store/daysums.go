@@ -39,12 +39,12 @@ type daySum struct {
 
 // appendColumn appends a column of numbers: how many, the bytes per number, the numbers.
 func appendColumn(b []byte, v []int64) []byte {
-	max := int64(0)
+	top := int64(0)
 	for _, x := range v {
-		max = max64(max, x)
+		top = max(top, x)
 	}
 	w := 1
-	for ; w < 8 && max>>(8*w) != 0; w++ {
+	for ; w < 8 && top>>(8*w) != 0; w++ {
 	}
 	b = append(binary.AppendUvarint(b, uint64(len(v))), byte(w))
 	for _, x := range v {

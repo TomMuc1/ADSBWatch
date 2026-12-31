@@ -114,6 +114,34 @@ func TestLive(t *testing.T) {
 	}
 }
 
+// The minute is over by the clock, but its stored row still waits for the rest: the one before is the last.
+func TestLiveIncompleteMinute(t *testing.T) {
+	m := base + 86400 + 10*3600
+	r := newRows()
+	r.minute(m, 600, nil, 0, 5)
+	r.minute(m+60, 60, nil, 0, 5) // only its first seconds
+	now, unfinished := m+121, m+60
+	q := &Q{Src: r.source(nil, now), Now: func() time.Time { return utc(now) }, Unfinished: func() int64 { return unfinished }}
+	want := func(at int64, msgs float64) {
+		t.Helper()
+		l, err := q.Live([]metrics.Key{metrics.Msgs})
+		if err != nil || l.LastAt.Unix() != at || l.Last[metrics.Msgs] != msgs {
+			t.Errorf("last %v %v %v, want %v at %v", l.LastAt, l.Last, err, msgs, utc(at))
+		}
+	}
+	want(m, 10)
+	unfinished = m + 120
+	want(m+60, 1)
+	unfinished = m + 180 // the clock of the receiver is ahead
+	want(m+60, 1)
+	unfinished = 0 // not known
+	want(m+60, 1)
+	now, unfinished = m+181, m+180 // back after a gap: what was before is not the last minute
+	if l, err := q.Live([]metrics.Key{metrics.Msgs}); err != nil || !l.LastAt.IsZero() || len(l.Last) != 0 || !l.Recent[metrics.Msgs] {
+		t.Errorf("after a gap: %+v %v", l, err)
+	}
+}
+
 func TestReceptionDays(t *testing.T) {
 	cs := base + 86400 + 6*3600     // counting began Tuesday 06:00
 	now := base + 5*86400 + 12*3600 // Saturday 12:00

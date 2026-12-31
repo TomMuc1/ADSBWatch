@@ -40,13 +40,19 @@ func Full(err error) bool {
 // openRoom is what SQLite needs at least to open a database for writing.
 const openRoom = 8 << 20
 
-// FreeIn reports the space available in a folder (replaceable in tests).
-var FreeIn = func(dir string) (uint64, error) {
+// Space returns the space available in a folder to this user, and the size of its partition.
+func Space(dir string) (free, total uint64, err error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(dir, &fs); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
+	return uint64(fs.Bavail) * uint64(fs.Bsize), uint64(fs.Blocks) * uint64(fs.Bsize), nil
+}
+
+// FreeIn reports the space available in a folder (replaceable in tests).
+var FreeIn = func(dir string) (uint64, error) {
+	free, _, err := Space(dir)
+	return free, err
 }
 
 // CheckRoom returns ErrFull if the database at path cannot be opened for writing for lack of space. SQLite maps
@@ -72,6 +78,17 @@ func Copy(ctx context.Context, path, dst string) error {
 	defer db.Close()
 	_, err = db.ExecContext(ctx, `VACUUM INTO ?`, dst)
 	return err
+}
+
+// UserVersion returns the schema version of the database at path, which is only read.
+func UserVersion(path string) (v int, err error) {
+	db, err := sql.Open("sqlite", "file:"+EscapePath(path)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	err = db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	return v, err
 }
 
 // EscapePath makes a path usable in a "file:" address.

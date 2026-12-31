@@ -1,9 +1,8 @@
 package store
 
 import (
-	"syscall"
-
 	"adsbwatch/internal/figures"
+	"adsbwatch/internal/sqlitedrv"
 )
 
 // freeBytes reports the space available in dir (replaceable in tests).
@@ -11,11 +10,8 @@ var freeBytes = FreeBytes
 
 // FreeBytes returns the space available in dir to this user.
 func FreeBytes(dir string) (uint64, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(dir, &fs); err != nil {
-		return 0, err
-	}
-	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
+	free, _, err := sqlitedrv.Space(dir)
+	return free, err
 }
 
 // Discard drops what waits for the files that the next start replaces (SPEC 8) and lets nothing more be

@@ -52,8 +52,8 @@ func TestMoveFromRelease110(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != SchemaVersion() || d.MoveErr != nil || d.Moved != 7 {
-		t.Fatalf("version %d, move %v, %d moved", v, d.MoveErr, d.Moved)
+	if v, _ := d.Version(); v != SchemaVersion() || d.Moved != 7 {
+		t.Fatalf("version %d, %d moved", v, d.Moved)
 	}
 	if tableExists(t, d, "metrics") || tableExists(t, d, "events") {
 		t.Fatal("tables left in adsbwatch.db")
@@ -81,7 +81,7 @@ func TestMoveRepeatedAfterAbort(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "adsbwatch.db")
 	v7DB(t, p)
 	d := openAt(t, p, 7)
-	if err := d.moveOut(nil); err != nil || d.Moved != 7 {
+	if err := d.moveOut(); err != nil || d.Moved != 7 {
 		t.Fatalf("first copy: %v, %d", err, d.Moved)
 	}
 	d.Close()
@@ -168,8 +168,8 @@ func TestMoveWaitsForMetricsDB(t *testing.T) {
 	if err := w.Flush(t0.Add(RetryEvery)); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := w.db.Version(); v != SchemaVersion() || w.db.MoveErr != nil || count(t, w.db, `SELECT count(*) FROM passes`) != 2 {
-		t.Fatalf("version %d, %v, passes %d", v, w.db.MoveErr, count(t, w.db, `SELECT count(*) FROM passes`))
+	if v, _ := w.db.Version(); v != SchemaVersion() || count(t, w.db, `SELECT count(*) FROM passes`) != 2 {
+		t.Fatalf("version %d, passes %d", v, count(t, w.db, `SELECT count(*) FROM passes`))
 	}
 	if n := count(t, w.mdb, `SELECT count(*) FROM events WHERE (id, ts) IN (VALUES (1, 1000), (2, 2000), (5, 3000))`); n != 3 {
 		t.Errorf("moved events lost their ids: %d", n)

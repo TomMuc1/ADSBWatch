@@ -30,7 +30,7 @@ func fill(t *testing.T) *DB {
 		mk(2, "4d21a2", "RYR9_X", 3600, 500, 300, true),
 		mk(3, "abc123", "dlh200", 7200, 2000, 1200, false),
 	})
-	w.AddAlarm(AlarmRec{Rule: "R", Hex: "4d21a2", TS: t0.Add(3601 * time.Second), Trigger: t0.Add(3601 * time.Second), Status: "gesendet", Attempt: 1})
+	w.AddAlarm(AlarmRec{Rule: "R", Hex: "4d21a2", TS: t0.Add(3601 * time.Second), Trigger: t0.Add(3601 * time.Second), Status: "sent", Attempt: 1})
 	if err := w.Flush(t0.Add(10000 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

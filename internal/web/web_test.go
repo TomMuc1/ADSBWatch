@@ -82,6 +82,15 @@ func TestPrivateOnly(t *testing.T) {
 	}
 }
 
+// The installer looks for exactly this text (pi/install.sh).
+func TestHealthNamesTheVersion(t *testing.T) {
+	s := newServer()
+	s.Version = "2.1.0-test1"
+	if got := get(s.Handler(), "/api/health", "127.0.0.1:1").Body.String(); !strings.Contains(got, `"version":"2.1.0-test1"`) {
+		t.Errorf("health: %s", got)
+	}
+}
+
 func TestIsPrivate(t *testing.T) {
 	for ip, want := range map[string]bool{"fd12:3456::1": true, "fc00::1": true, "fe80::1": true, "2001:db8::1": false, "2a02::1": false, "fbff::1": false} {
 		if IsPrivate(net.ParseIP(ip)) != want {

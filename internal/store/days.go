@@ -267,8 +267,8 @@ func readDays(db querier, from, to int64, need Need) ([]*DayRow, error) {
 		return "NULL"
 	}
 	rows, err := db.Query(`SELECT day, span_s, old, minutes, messages, pos_adsb, pos_mlat, `+col(NeedHist, "hist")+
-		`, range_max_m, range_max_ts, `+col(NeedDir|NeedDirRaw, "dir_hist")+`, `+col(NeedDir|NeedDirRaw, "single_msg")+`, `+
-		col(NeedDir|NeedDirRaw, "single_pos")+`, `+col(NeedVals, "vals")+
+		`, range_max_m, range_max_ts, `+col(NeedDirRaw, "dir_hist")+`, `+col(NeedDirRaw, "single_msg")+`, `+
+		col(NeedDirRaw, "single_pos")+`, `+col(NeedVals, "vals")+
 		`, msgs_min, msgs_max, pos_adsb_min, pos_adsb_max, pos_mlat_min, pos_mlat_max, per_ac_min, per_ac_max,
 range_max_min, range_max_max, range_med_min, range_med_max,
 msgs_n, pos_adsb_n, pos_mlat_n, per_ac_n, range_max_n, range_med_n, row_count, first_new,
@@ -310,9 +310,6 @@ FROM qd WHERE day >= ? AND day < ? ORDER BY day`, from, to)
 		r.Hist, _ = figures.DecodeHist(hist)
 		if r.Hist == nil {
 			r.Hist = map[int]int64{}
-		}
-		if need&NeedDir != 0 && firstNew.Valid {
-			r.DirHist, _ = figures.DecodeDirHist(dir)
 		}
 		if need&NeedDirRaw != 0 && firstNew.Valid {
 			r.DirRaw = dir

@@ -1,8 +1,6 @@
 package alarm
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,58 +59,50 @@ func TestSystemAlarmNeedsNoOnlineMailWhenNeverAlerted(t *testing.T) {
 	}
 }
 
-func TestProtocolPersistsAndLimits(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "alarmlog.ndjson")
-	p, err := OpenProtocol(path, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestProtocolLimit(t *testing.T) {
+	p := NewProtocol(3)
 	for _, n := range []string{"a", "b", "c", "d"} {
-		p.Add(Entry{Time: time.Unix(1, 0).UTC(), Rule: n, Status: "gesendet", Recipients: []string{"x@y.de"}})
+		p.Add(Entry{Rule: n})
 	}
-	l := p.List()
-	if len(l) != 3 || l[0].Rule != "d" || l[2].Rule != "b" {
+	if l := p.List(); len(l) != 3 || l[0].Rule != "d" || l[2].Rule != "b" {
 		t.Fatalf("list %+v", l)
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v", st.Mode())
-	}
-	// damaged line is skipped, order kept after reload
-	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString("{kaputt\n")
-	f.Close()
-	q, err := OpenProtocol(path, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l := q.List(); len(l) != 3 || l[0].Rule != "d" {
-		t.Errorf("reload %+v", l)
-	}
 }
 
-func TestProtocolShrinksBigFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "alarmlog.ndjson")
-	p, _ := OpenProtocol(path, 100)
-	for i := 0; i < 250; i++ {
-		p.Add(Entry{Rule: "r", Status: "gesendet"})
-	}
-	if _, err := OpenProtocol(path, 100); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(path)
-	if n := strings.Count(string(b), "\n"); n != 100 {
-		t.Errorf("file has %d lines after shrink", n)
-	}
-}
-
-func TestProtocolMemoryOnly(t *testing.T) {
-	p, err := OpenProtocol("", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Add(Entry{Rule: "x"})
-	if len(p.List()) != 1 {
-		t.Error("memory-only protocol lost entry")
+// System alarms or mails that are switched on during an outage: the mail follows, once.
+func TestOfflineMailFollows(t *testing.T) {
+	for _, what := range []string{"system alarms", "mails"} {
+		r := newRig(t)
+		r.e.Event = func(time.Time, string, string) {}
+		set := func(on bool) {
+			c := r.store.Get()
+			if what == "mails" {
+				c.Mail.Send = on
+			} else {
+				c.Alarm.SystemAlarms = on
+			}
+			if err := r.store.Update(c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		since, now := r.now, r.now.Add(time.Hour)
+		tick := func(online bool, want int) {
+			t.Helper()
+			for i := 0; i < 3; i++ {
+				now = now.Add(time.Second)
+				r.e.EventTick(online, since, false, now)
+				r.e.SystemTick(online, since, "", now)
+				r.e.DBTick(!online, since, "", now)
+			}
+			if r.e.wg.Wait(); r.count() != want {
+				t.Errorf("%s, online %v: %d mails, want %d", what, online, r.count(), want)
+			}
+		}
+		set(false)
+		tick(false, 0)
+		set(true)
+		tick(false, 2)
+		tick(true, 4)
 	}
 }
 

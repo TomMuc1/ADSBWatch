@@ -41,14 +41,20 @@ func TestManualCoversSettings(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\["([a-z_]+)", t\(`).FindAllStringSubmatch(list, -1) {
 		want = append(want, "rule."+m[1])
 	}
-	for _, m := range regexp.MustCompile(`data-f="([a-z_]+)"`).FindAllStringSubmatch(page, -1) {
+	// Those of a target of the receiver, too.
+	start, end := strings.Index(page, "function pushEl"), strings.Index(page, "// The steps of the receiver")
+	field := regexp.MustCompile(`data-f="([a-z_]+)"`)
+	for _, m := range field.FindAllStringSubmatch(page[start:end], -1) {
+		want = append(want, "push."+m[1])
+	}
+	for _, m := range field.FindAllStringSubmatch(page[:start]+page[end:], -1) {
 		want = append(want, "rule."+m[1])
 	}
 
 	if len(want) < 40 {
 		t.Fatalf("only %d fields found on the settings page", len(want))
 	}
-	real := map[string]bool{"rule.delete": true} // a button the script builds without a name
+	real := map[string]bool{"rule.delete": true, "push.delete": true} // buttons the script builds without a name
 	for _, f := range want {
 		if !documented[f] {
 			t.Errorf("manual.html does not explain %q", f)

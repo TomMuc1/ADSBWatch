@@ -399,15 +399,23 @@ func (d search) list(f PassFilter, pg PassPaging) (PassList, error) {
 	}
 	where, args := f.where(nil)
 	var ids string
-	var hits []PassKey
+	var hits, all []PassKey // the first matches in the order of time; all in any order
 	if where == "" {
 		if err := d.queryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM passes LIMIT ?)`, MaxExactMatches+1).Scan(&out.Total); err != nil {
 			return out, err
 		}
 	} else {
 		var err error
-		if ids, out.Total, err = d.matches(f, pg.Desc, &hits); err != nil {
-			return out, err
+		if pg.Sort == "min_dist_m" && f == (PassFilter{Type: f.Type}) {
+			if all, err = d.allOfType(f); err != nil {
+				return out, err
+			}
+		}
+		if out.Total = len(all); out.Total <= MaxExactMatches {
+			all = nil // not so many after all, or no lists
+			if ids, out.Total, err = d.matches(f, pg.Desc, &hits); err != nil {
+				return out, err
+			}
 		}
 		if out.Total == 0 {
 			out.Passes = []Pass{}
@@ -464,6 +472,11 @@ func (d search) list(f PassFilter, pg PassPaging) (PassList, error) {
 				`) ORDER BY +` + col + order
 		}
 	}
+	if out.More && all != nil {
+		// Only the overflights of the page are read, the way there is in the index alone.
+		args, q = []any{"[" + joinIDs(all) + "]"}, `SELECT `+passCols+` FROM passes WHERE id IN (SELECT id FROM passes WHERE +id IN (SELECT value FROM json_each(?)) ORDER BY `+
+			col+order+limit+`) ORDER BY +`+col+order
+	}
 	rows, err := d.query(q, append(args[:len(args):len(args)], pg.PerPage, pg.Page*pg.PerPage)...)
 	if err != nil {
 		return out, err
@@ -471,6 +484,57 @@ func (d search) list(f PassFilter, pg PassPaging) (PassList, error) {
 	defer rows.Close()
 	out.Passes, err = scanPasses(rows)
 	return out, err
+}
+
+// allOfType returns all matches of a filter for nothing but a type, in any order, from the lists of the days. It is
+// nil if they cannot be used, or if as many aircraft have the type as let expect few matches or more than manyIDs:
+// matches has the few sooner, and among very many a sorted page is soon full. In between, every overflight on the way
+// to that page would be read, each at another place of the memory card, to see whether it matches.
+func (d search) allOfType(f PassFilter) ([]PassKey, error) {
+	if !d.filled(fillTypes) {
+		return nil, nil
+	}
+	var having, aircraft, passes, first, last int64
+	if err := d.queryRow(`SELECT (SELECT COUNT(DISTINCT hex) FROM type_hexes WHERE type IN (SELECT id FROM types WHERE lower(value) LIKE ? ESCAPE '\')),
+		(SELECT COALESCE(MAX(id), 0) FROM hexes), (SELECT COALESCE(MAX(id), 0) FROM passes), (SELECT COALESCE(MIN(first_ts), 0) FROM passes),
+		(SELECT COALESCE(MAX(first_ts), 0) FROM passes)`, like(f.Type)).Scan(&having, &aircraft, &passes, &first, &last); err != nil {
+		return nil, err
+	}
+	if n := passes * having / max(aircraft, 1); n <= MaxExactMatches || n > manyIDs {
+		return nil, nil
+	}
+	// Several parts of the time at once: a memory card gives more then.
+	var parts [3]struct {
+		hits []PassKey
+		ok   bool
+		err  error
+	}
+	at := func(i int) time.Time { return time.UnixMilli(first + (last-first)*int64(i)/int64(len(parts))) }
+	var wg sync.WaitGroup
+	for i := range parts {
+		p, f := &parts[i], f
+		if i > 0 {
+			f.From = at(i)
+		}
+		if i < len(parts)-1 {
+			f.To = at(i + 1)
+		}
+		p.err = errors.New("search broken off") // stays if listHits panics
+		wg.Add(1)
+		safe.Go("search", func() { defer wg.Done(); p.hits, p.ok, p.err = d.listHits(f, nil, false, manyIDs+1) })
+	}
+	wg.Wait()
+	var all []PassKey
+	for _, p := range parts {
+		if p.err != nil || !p.ok {
+			return nil, p.err
+		}
+		all = append(all, p.hits...)
+	}
+	if len(all) > manyIDs {
+		return nil, nil
+	}
+	return all, nil
 }
 
 const (

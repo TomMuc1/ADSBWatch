@@ -3,6 +3,7 @@ package query
 import (
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/store"
 )
@@ -99,13 +100,11 @@ type dayCover struct {
 }
 
 func dayStartAt(t int64, loc *time.Location) int64 {
-	l := time.Unix(t, 0).In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc).Unix()
+	return clock.DayOf(time.Unix(t, 0), loc).Unix()
 }
 
 func nextDayAt(day int64, loc *time.Location) int64 {
-	l := time.Unix(day, 0).In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc).Unix()
+	return clock.AddDays(time.Unix(day, 0), 1, loc).Unix()
 }
 
 // readDays reads the rows of qd for the parts and works out which days of them count. nil

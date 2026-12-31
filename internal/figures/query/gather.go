@@ -26,11 +26,13 @@ type acc struct {
 	singlePos int64
 	vals      [metrics.NumKeys]figures.Val
 	ac        map[uint32]*figures.Ac
-	old       bool      // holds rows converted from version 1.x
-	firstNew  int64     // start of the first row of version 2 in the part, 0 = none
-	acRead    bool      // the aircraft were read
-	acN       *[3]int64 // distinct aircraft by group of a whole day taken from its row of qd, in place of ac
-	ext       extremes  // of the units (minutes or hours) of the part, for the curves
+	old       bool           // holds rows converted from version 1.x
+	firstNew  int64          // start of the first row of version 2 in the part, 0 = none
+	acRead    bool           // the aircraft were read
+	acN       *[3]int64      // distinct aircraft by group of a whole day taken from its row of qd, in place of ac
+	ext       extremes       // of the units (minutes or hours) of the part, for the curves
+	hold      *figures.Block // the hour of version 1.x a part shorter than an hour lies in (held)
+	holdVals  bool           // also its stored values: there are none by minute
 }
 
 // dirSums adds up dir_hist: an array for all real distances instead of a map, which a range of
@@ -293,6 +295,11 @@ func (q *Q) gather(bounds []int64, now int64, need store.Need, minutes, units bo
 		case b.Old || b.Span != figures.Hour:
 			i := index(bounds, b.TS)
 			ms := oldMinutes(mins[b.TS])
+			if minutes && b.Span == figures.Hour {
+				for j := sort.Search(len(g.parts), func(j int) bool { return g.parts[j].to > b.TS }); j < len(g.parts) && g.parts[j].from < b.TS+figures.Hour; j++ {
+					g.parts[j].hold, g.parts[j].holdVals = b, len(ms) == 0
+				}
+			}
 			if b.Span == figures.Hour && split(b.TS) && len(ms) > 0 {
 				// The values minute by minute, the rest where the hour starts.
 				for _, m := range ms {

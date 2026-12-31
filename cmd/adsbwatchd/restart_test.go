@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -12,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/store"
 )
 
@@ -283,6 +286,51 @@ func TestRestoreRestartsService(t *testing.T) {
 	}
 }
 
+// A damaged aircraft list gives the red dot and a system event until another one is loaded (SPEC 8).
+func TestDamagedListIsReported(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, reflist.FileName), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := startDaemon(t, dir)
+	unusable := func() string {
+		t.Helper()
+		var w struct{ Unusable []string }
+		if err := s.get("/api/warnings", &w); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(w.Unusable, ",")
+	}
+	if got := unusable(); got != reflist.FileName {
+		t.Errorf("unusable: %q", got)
+	}
+	var sys struct {
+		Events []struct{ Level, Message string }
+	}
+	if err := s.get("/api/system", &sys); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range sys.Events {
+		if e.Level == "error" && strings.Contains(e.Message, reflist.FileName) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("events: %+v", sys.Events)
+	}
+	list, err := os.ReadFile("../../testdata/reflist/tar1090.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.post("/api/reflist/upload?name=list.csv", "application/octet-stream", list)
+	for end := time.Now().Add(20 * time.Second); unusable() != ""; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still unusable after a new list")
+		}
+	}
+}
+
 // A second service on the same folder ends at once and leaves the files alone.
 func TestSecondServiceRefused(t *testing.T) {
 	s := newDaemon(t)
@@ -340,4 +388,68 @@ func TestHouseRemovedEndsOverflights(t *testing.T) {
 	if n, _ := s.stop(); n != 2 {
 		t.Errorf("%d overflights, want 2", n)
 	}
+}
+
+// Our receiver gets the location of restored settings, and only then: one set by hand in its settings file must
+// survive every other start (SPEC 8).
+func TestRestorePassesLocationOn(t *testing.T) {
+	run, err := os.MkdirTemp("/tmp", "own") // the path of a socket must be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(run)
+	l, err := net.Listen("unix", filepath.Join(run, "adsbwatch_receiver.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := make(chan string, 100)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadString('\n')
+			if strings.HasPrefix(line, "location ") {
+				got <- strings.TrimSpace(line)
+			}
+			io.WriteString(c, `{"ok":true}`+"\n")
+			c.Close()
+		}
+	}()
+	none := func(when string) {
+		t.Helper()
+		select {
+		case line := <-got:
+			t.Errorf("%s: %q", when, line)
+		case <-time.After(5 * time.Second): // it looks every 2 s
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"links_version":2,"language":"en","timezone":"","house":{"lat":50,"lon":8},"zone":{"radius_km":50,"height_to_m":12000}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := startDaemon(t, dir, "--url", receiver(t), "--run_dir", run)
+	none("start")
+	b := s.backup()
+	other := regexp.MustCompile(`("lat": *)50\b`).ReplaceAll(b["config.json"], []byte("${1}51"))
+	if bytes.Equal(other, b["config.json"]) {
+		t.Fatalf("no location in the backup: %s", other)
+	}
+	delete(b, "config.json")
+	s.restore(b)
+	none("only databases restored")
+	s.restore(map[string][]byte{"config.json": other})
+	select {
+	case line := <-got:
+		if line != "location 51.000000 8.000000" {
+			t.Errorf("%q", line)
+		}
+	case <-time.After(10 * time.Second):
+		t.Errorf("the location was not passed on\n%s", s.out)
+	}
+	s.stop()
+	s.start()
+	none("start after the restore")
 }

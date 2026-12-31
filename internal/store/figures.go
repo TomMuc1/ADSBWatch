@@ -135,22 +135,6 @@ func writeAcTx(tx *sql.Tx, table, key string, ts int64, data []byte) error {
 	return err
 }
 
-// LoadOpen returns the stored blocks of the hour and of the minute that contain t: the open
-// periods a restart continues counting (figures/count Resume). Missing ones are left out.
-func (d *DB) LoadOpen(t time.Time) ([]*figures.Block, error) {
-	s := t.Unix()
-	var out []*figures.Block
-	for _, span := range []int64{figures.Hour, figures.Minute} {
-		ts := figures.Start(s, span)
-		bs, err := d.ReadBlocks(ts, ts+1, span)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, bs...)
-	}
-	return out, nil
-}
-
 // Need says which of the large parts of a block a reader wants; the columns and rows of the
 // others are not read or decoded. Counts, minutes, the largest range and the span are always read.
 type Need uint8
@@ -160,7 +144,7 @@ const (
 	NeedDir                     // dir_hist, single_msg, single_pos (q60 only)
 	NeedVals                    // vals
 	NeedAc                      // the aircraft of q60_ac (q60 only)
-	NeedDirRaw                  // ReadDays only: dir_hist as it is stored (DayRow.DirRaw), instead of NeedDir
+	NeedDirRaw                  // ReadDays only: dir_hist as it is stored (DayRow.DirRaw), single_msg, single_pos; it takes no NeedDir
 
 	NeedAll = NeedHist | NeedDir | NeedVals | NeedAc
 )
@@ -170,12 +154,6 @@ const (
 // seconds, ordered by start.
 func (d *DB) ReadBlocks(from, to, res int64) ([]*figures.Block, error) {
 	return readBlocks(d.SQL, from, to, res, NeedAll)
-}
-
-// ReadHours is ReadBlocks of q60 without reading q60_ac when ac is false: the rows of every
-// aircraft are by far the largest part, and many figures do not need them.
-func (d *DB) ReadHours(from, to int64, ac bool) ([]*figures.Block, error) {
-	return readBlocks(d.SQL, from, to, figures.Hour, needAc(ac))
 }
 
 // ReadNeeded is ReadBlocks that reads only the parts named by need.
@@ -462,7 +440,8 @@ func (w *Writer) ReadNeeded(from, to, res int64, need Need) (bs []*figures.Block
 	return bs, dbOK, nil
 }
 
-// LoadOpen is DB.LoadOpen with the blocks not written yet (see ReadBlocks).
+// LoadOpen returns the blocks of the hour and of the minute that contain t, also those not written yet (see
+// ReadBlocks): the open periods a restart continues counting (figures/count Resume). Missing ones are left out.
 func (w *Writer) LoadOpen(t time.Time) ([]*figures.Block, error) {
 	s := t.Unix()
 	var out []*figures.Block

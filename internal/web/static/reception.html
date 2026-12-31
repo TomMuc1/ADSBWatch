@@ -68,7 +68,18 @@
   .panel > h2 .now { font-weight:400; color:var(--mut); }
   .sub { color:var(--mut); margin:8px 0 2px; }
   .grid2 > h2 { font-size:14px; margin:4px 0 8px; }
+  #p-worse p { margin:0 0 4px; } #p-worse p:empty { display:none; }
   #cpuHint { margin:6px 0 0; }
+  #marks { list-style:none; margin:0; padding:0; }
+  #marks li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding:5px 0; border-bottom:1px solid var(--line); }
+  #marks .when { color:var(--mut); white-space:nowrap; }
+  #marks .text { flex:1 1 140px; min-width:0; overflow-wrap:anywhere; }
+  @media (max-width:600px) { #marks .text { order:1; flex-basis:100%; } #marks .when { margin-right:auto; } }
+  #marksEdit p, #marksNone, #marksLocked { margin:6px 0 0; }
+  #m-form { display:flex; flex-wrap:wrap; gap:6px; }
+  #m-form input { width:auto; }
+  #m-form #m-text { flex:1 1 200px; min-width:0; }
+  #marks { margin-top:8px; } #m-msg { margin:6px 0 0; } #m-msg:empty { display:none; }
   #c-dirs circle.ring { fill:none; stroke:var(--line); }
   #c-dirs line.axis { stroke:var(--line); }
   #c-dirs path.area { fill-opacity:.2; stroke-width:1.5; stroke-linejoin:round; }
@@ -93,6 +104,7 @@
 <div class="panel" id="p-totals"><h2><span id="totalsTitle"></span></h2><div class="pb"><div id="tiles"></div><p class="mut" id="totalsSince"></p><div id="bandsbox"><h3 data-i18n="reception.bands">ADS-B positions by distance</h3><div id="bands"></div></div></div></div>
 <p id="err" role="alert"></p>
 <p id="dbdown" data-i18n="reception.db_down" hidden>Database unreachable: only values still in memory are shown.</p>
+<div class="panel" id="p-worse" hidden><div class="pb"><p id="worse" class="warn"></p><p id="worseMark"></p><p class="mut" data-i18n="reception.worse_hint"></p></div></div>
 <p class="mut" id="hourlyNote" data-i18n="reception.hourly" hidden></p>
 <p class="mut" id="partialNote" hidden></p>
 <div class="grid2" id="panels">
@@ -117,6 +129,23 @@
     <p class="mut" id="cpuHint" data-i18n="reception.cpu_hint">Computing load of the decoder program on the device that receives the aircraft data. 100 % = one processor core fully used.</p></div></div>
 </div>
 <p class="mut" id="hint" data-i18n="reception.spread_hint" hidden>The shaded area shows minimum and maximum.</p>
+<div class="panel" id="p-marks"><h2><span data-i18n="reception.marks">Marks</span></h2><div class="pb">
+  <p class="mut" id="marksLocked" data-i18n="reception.marks_locked" hidden></p>
+  <div id="marksEdit" hidden>
+    <button type="button" id="m-add" data-i18n="reception.mark_add">Add mark</button>
+    <form id="m-form" hidden>
+      <input type="date" id="m-date" required data-i18n-aria="reception.mark_date">
+      <input type="time" id="m-time" required data-i18n-aria="reception.mark_time">
+      <input type="text" id="m-text" required maxlength="60" autocomplete="off" data-i18n-aria="reception.mark_text" data-i18n-placeholder="reception.mark_text">
+      <button class="primary" data-i18n="common.save">Save</button>
+      <button type="button" id="m-cancel" data-i18n="common.cancel">Cancel</button>
+    </form>
+    <p class="mut" data-i18n="reception.marks_hint"></p>
+  </div>
+  <p id="m-msg" role="status"></p>
+  <ul id="marks"></ul>
+  <p class="mut" id="marksNone" data-i18n="reception.marks_none" hidden>No marks in this period.</p>
+</div></div>
 <div class="panel" id="p-days" hidden><h2><span data-i18n="reception.days">Day by day</span><span class="now" id="totalsNote"></span></h2><div class="pb"><div id="dayswrap"><table id="days"></table></div></div></div>
 </main>
 <script>
@@ -389,6 +418,7 @@ function legendOf(data) {
   });
   return items;
 }
+var NOW = ["msgs", "aircraft", "new", "signal", "strong", "perac", "temp", "devcpu", "cpu"]; // the graphs with a current value
 function now(id, text) { $("p-" + id).querySelector(".now").textContent = text; }
 function nowValue(id, value, format) { now(id, value == null ? "" : t("reception.now", { value: format(value) })); }
 
@@ -426,7 +456,7 @@ function render(data, around, name, rec) {
 
   Object.keys(charts).forEach(function(id) {
     var c = charts[id];
-    c.chart.set({ t: data.t, step_s: data.step_s, series: c.keys.map(function(k, i) {
+    c.chart.set({ t: data.t, step_s: data.step_s, marks: marks, series: c.keys.map(function(k, i) {
       if (k) return data.series[k];
       if (!ref) return null;
       return i === 0 ? ref : { avg: ref.avg };
@@ -461,6 +491,12 @@ function render(data, around, name, rec) {
 
   $("dbdown").hidden = data.db_ok;
   $("hourlyNote").hidden = !data.hourly;
+  var worse = rec.worse;
+  $("p-worse").hidden = !worse;
+  if (worse) {
+    $("worse").textContent = t("reception.worse", { range: worse.range, per_ac: worse.per_ac, time: I18N.date(worse.since) + " " + I18N.hourMinute(worse.since) });
+    $("worseMark").textContent = worse.mark ? t("reception.worse_mark", { mark: worse.mark }) : "";
+  }
   var since = data.partial_since || around.partial_since || rec.partial_since;
   $("partialNote").hidden = !since;
   $("partialNote").textContent = since ? t("reception.partial_since", { date: stamp(since) }) : "";
@@ -516,13 +552,15 @@ function load() {
   Promise.all([
     get("/api/metrics?" + sel + "&keys=" + KEYS + (ref ? "&ref7=msgs" : "")),
     get("/api/metrics/directions?" + sel),
-    get("/api/reception?" + sel)
+    get("/api/reception?" + sel),
+    get("/api/marks?" + sel).catch(function() { return null; }) // the curves are there without them, too
   ]).then(function(got) {
     clearTimeout(slow);
     if (id !== request) return; // another range has been chosen meanwhile
     $("err").textContent = "";
     without(false); // before drawing, which needs the widths
     shown = sel;
+    showMarks(got[3]);
     render(got[0], got[1], name, got[2]);
     totals(got[2], name);
   }).catch(function(e) {
@@ -533,6 +571,84 @@ function load() {
   });
   status();
 }
+// Marks of the period: lines in all graphs and this list. Those of the service can only be deleted.
+var marks = [], editing = 0, outside = null; // outside: the mark just saved, if the period does not show it
+function showMarks(list) {
+  $("p-marks").hidden = !list;
+  marks = list || [];
+  if (outside && shows(outside)) { outside = null; $("m-msg").textContent = ""; }
+  $("marksNone").hidden = !!marks.length;
+  $("marks").textContent = "";
+  marks.slice().reverse().forEach(function(m) {
+    var li = document.createElement("li");
+    function add(tag, cls, text) { var e = document.createElement(tag); e.className = cls; e.textContent = text; li.appendChild(e); return e; }
+    add("span", "when", I18N.date(m.t) + " " + I18N.hourMinute(m.t));
+    add("span", "text", m.text);
+    if (m.own) add("button", "edit", t("reception.mark_edit")).onclick = function() { editMark(m); };
+    add("button", "edit", t("common.delete")).onclick = function() {
+      if (confirm(t("reception.mark_delete_confirm", { text: m.text }))) sendMark({ id: m.id, "delete": true });
+    };
+    $("marks").appendChild(li);
+  });
+  marksLock();
+}
+function shows(body) { return marks.some(function(m) { return m.own && m.date === body.date && m.time === body.time; }); }
+function marksLock() {
+  return fetch("/api/auth").then(function(r) { return r.json(); }).then(function(a) {
+    var locked = !!(a.required && !a.unlocked);
+    $("marksLocked").hidden = !locked;
+    $("marksEdit").hidden = locked;
+    document.querySelectorAll("#marks .edit").forEach(function(b) { b.hidden = locked; });
+  }).catch(function() {});
+}
+function editMark(m) { // without a mark: a new one, now
+  editing = m ? m.id : 0;
+  $("m-date").max = today();
+  $("m-date").value = m ? m.date : today();
+  $("m-time").value = m ? m.time : new Intl.DateTimeFormat("en-GB", { timeZone: I18N.tz, hour: "2-digit", minute: "2-digit" }).format(new Date());
+  $("m-text").value = m ? m.text : "";
+  $("m-msg").textContent = "";
+  outside = null;
+  $("m-form").hidden = false;
+  $("m-add").hidden = true;
+  $("m-text").focus();
+}
+function closeMark() { $("m-form").hidden = true; $("m-add").hidden = false; }
+function sendMark(body) {
+  $("m-msg").textContent = "";
+  $("m-msg").className = "";
+  outside = null;
+  return fetch(I18N.url("/api/marks"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function(r) {
+    if (r.ok) return;
+    return r.text().then(function(text) {
+      try { text = JSON.parse(text).error; } catch (e) {}
+      throw new Error(text.trim() || t("common.error_code", { code: r.status }));
+    });
+  }, function() { throw new Error(t("common.unreachable")); }).then(function() {
+    if (!body["delete"] || body.id === editing) closeMark();
+    return get("/api/marks?" + shown);
+  }).then(function(list) {
+    showMarks(list);
+    Object.keys(charts).forEach(function(id) {
+      var d = charts[id].chart.data;
+      if (d) { d.marks = marks; charts[id].chart.set(d); }
+    });
+    if (!body["delete"] && !shows(body)) {
+      outside = body;
+      $("m-msg").textContent = t("reception.mark_outside");
+    }
+  }).catch(function(e) {
+    $("m-msg").className = "bad";
+    $("m-msg").textContent = e.message;
+    marksLock();
+  });
+}
+$("m-add").onclick = function() { editMark(null); };
+$("m-cancel").onclick = closeMark;
+$("m-form").onsubmit = function(e) {
+  e.preventDefault();
+  sendMark({ id: editing, date: $("m-date").value, time: $("m-time").value, text: $("m-text").value });
+};
 // Block "Totals": five tiles of the figures of exactly the time the graphs show.
 function big(v) { return I18N.abbr(v); }
 function exact(v) { return whole(Math.round(v)); }
@@ -677,6 +793,7 @@ function receiverState(kind, text) {
 function status() {
   fetch(I18N.url("/api/status")).then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(st) {
     receiverState(st.online ? "ok" : "bad", t(st.online ? "map.receiver_online" : "map.receiver_offline"));
+    if (!st.online) NOW.forEach(function(id) { now(id, ""); });
   }).catch(function() { receiverState("bad", t("reception.no_connection")); });
 }
 

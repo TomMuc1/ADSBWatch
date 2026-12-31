@@ -166,7 +166,7 @@ func TestFlushIsOneTransaction(t *testing.T) {
 		w.AddBlocks(rec(i, 1))
 	}
 	addPass(w, 1, "abc123")
-	w.AddAlarm(AlarmRec{Rule: "R", Hex: "abc123", TS: t0, Trigger: t0, Status: "gesendet"})
+	w.AddAlarm(AlarmRec{Rule: "R", Hex: "abc123", TS: t0, Trigger: t0, Status: "sent"})
 	if err := w.Flush(t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}

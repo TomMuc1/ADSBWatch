@@ -67,8 +67,8 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request) (end func(restart
 
 // restart ends the service, whose next start exchanges the files. The page asks /api/backup/job until another
 // process answers.
-func (s *Server) restart(w http.ResponseWriter, kinds []backup.Kind) {
-	s.Restart(kinds)
+func (s *Server) restart(w http.ResponseWriter, kinds []backup.Kind, cleared bool) {
+	s.Restart(kinds, cleared)
 	writeJSON(w, map[string]interface{}{"ok": true, "boot_ms": s.Started.UnixMilli()})
 }
 
@@ -91,7 +91,7 @@ func (s *Server) clearOne(kind backup.Kind) http.HandlerFunc {
 			return
 		}
 		restarting = true
-		s.restart(w, []backup.Kind{kind})
+		s.restart(w, []backup.Kind{kind}, true)
 	}
 }
 
@@ -417,7 +417,7 @@ func (s *Server) restoreApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	restarting = true
-	s.restart(w, kinds)
+	s.restart(w, kinds, false)
 }
 
 // restoreCancel serves POST /api/backup/restore/cancel {"id"}: forget the upload, also while it is checked.

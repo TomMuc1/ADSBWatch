@@ -8,10 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
+	"adsbwatch/internal/figures/count"
 	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/poller"
 )
 
 const (
@@ -58,6 +61,15 @@ func stepSecs(s query.Step) int64 {
 // badQuery is about a request that our pages never make.
 func badQuery(what string) error { return i18n.E("err.web.bad_input_detail", "error", what) }
 
+// parseDay returns the start of the day s (YYYY-MM-DD) in loc.
+func parseDay(s string, loc *time.Location) (time.Time, error) {
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return t, err
+	}
+	return clock.DayStart(t.Year(), t.Month(), t.Day(), loc), nil
+}
+
 // parseMetricsQuery reads range or from/to (YYYY-MM-DD) of q. cs is the start of counting
 // (zero = unknown), used by "max". The error is for the user (i18n.E).
 func parseMetricsQuery(q url.Values, now time.Time, loc *time.Location, cs time.Time) (m metricsQuery, err error) {
@@ -66,15 +78,15 @@ func parseMetricsQuery(q url.Values, now time.Time, loc *time.Location, cs time.
 		if q.Get("range") != "" || q.Get("ref7") != "" {
 			return m, badQuery("from and to do not go with range or ref7")
 		}
-		from, err1 := time.ParseInLocation("2006-01-02", q.Get("from"), loc)
-		to, err2 := time.ParseInLocation("2006-01-02", q.Get("to"), loc)
+		from, err1 := parseDay(q.Get("from"), loc)
+		to, err2 := parseDay(q.Get("to"), loc)
 		if err1 != nil || err2 != nil || to.Before(from) {
 			return m, i18n.E("err.metrics.dates")
 		}
-		if to.AddDate(0, 0, -(maxWindowDays - 1)).After(from) {
+		if clock.AddDays(to, -(maxWindowDays - 1), loc).After(from) {
 			return m, i18n.E("err.metrics.too_long", "n", maxWindowDays)
 		}
-		end := to.AddDate(0, 0, 1)
+		end := clock.AddDays(to, 1, loc)
 		if end.After(now) {
 			end = now
 		}
@@ -108,8 +120,7 @@ func parseMetricsQuery(q url.Values, now time.Time, loc *time.Location, cs time.
 	} else {
 		m.r.From = now.AddDate(-1, 0, 0) // without a start of counting: a year
 		if !cs.IsZero() {                // from midnight on: the row of a day converted from 1.x begins there
-			l := cs.In(loc)
-			m.r.From = time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+			m.r.From = clock.DayOf(cs, loc)
 		}
 		if now.Sub(m.r.From) >= weeksFrom*365*24*time.Hour {
 			m.step = query.StepWeek
@@ -221,7 +232,21 @@ func (s *Server) metricsAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// minuteTime returns st.BackSince by the clock that gives the times of the minutes: that of the receiver, or that of
+// this computer if the two are too far apart. The time since then is measured, so that setting the clock does not matter.
+func minuteTime(st poller.Status, now time.Time) time.Time {
+	back := now.Add(-now.Sub(st.BackSince))
+	if st.ClockSkew.Abs().Seconds() <= count.TrustWithin {
+		back = back.Add(st.ClockSkew)
+	}
+	return back
+}
+
 func (s *Server) readSeries(m metricsQuery, keys []metrics.Key, ref metrics.Key, hasRef bool) (*metricsDTO, error) {
+	// Without the running minute: it would let the curves fall at their end. A step that has just begun has no point yet.
+	if to := m.r.To.Truncate(time.Minute); to.After(m.r.From) && !m.r.To.Before(s.now().Add(-time.Minute)) {
+		m.r.To = to
+	}
 	ser, err := s.Query.Series(m.r, m.step, query.Want{Keys: keys})
 	if err != nil {
 		return nil, err
@@ -245,8 +270,8 @@ func (s *Server) readSeries(m metricsQuery, keys []metrics.Key, ref metrics.Key,
 	for i, p := range ser.Points {
 		out.T[i] = p.From.UnixMilli()
 		for _, k := range keys {
+			out.Series[k.String()].set(i, p.Shown(k))
 			v := p.Vals[k]
-			out.Series[k.String()].set(i, v)
 			if v.N == 0 {
 				continue
 			}
@@ -270,6 +295,11 @@ func (s *Server) readSeries(m metricsQuery, keys []metrics.Key, ref metrics.Key,
 	live, err := s.Query.Live(keys)
 	if err != nil {
 		return nil, err
+	}
+	if s.Poller != nil { // nothing old as current (SPEC 3): not while offline, and afterwards no minute from before
+		if st := s.Poller.Status(); !st.Online || !st.BackSince.IsZero() && live.LastAt.Before(minuteTime(st, s.now())) {
+			live.Last = nil
+		}
 	}
 	out.Recent = map[string]bool{}
 	for _, k := range keys {

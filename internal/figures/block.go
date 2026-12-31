@@ -68,17 +68,6 @@ func HexID(hex string) (uint32, bool) {
 	return uint32(v) | flag, true
 }
 
-// HexString is the inverse of HexID: six lower-case hex digits, "~" in front without an ICAO
-// address.
-func HexString(id uint32) string {
-	s := strconv.FormatUint(uint64(id&0xffffff), 16)
-	s = strings.Repeat("0", 6-len(s)) + s
-	if id&(1<<24) != 0 {
-		return "~" + s
-	}
-	return s
-}
-
 // Val is one measured value over a period: sum and number of the samples, smallest and
 // largest. N == 0 means no value.
 type Val struct {

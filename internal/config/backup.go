@@ -35,7 +35,8 @@ func JSONError(err error) error {
 // Import checks the config.json of a backup and returns the file that puts its settings into effect. Missing
 // fields get their default. The path and the size limit of the database, the port, the own names, the mail password and the
 // settings password stay as they are on this device, the mail password only for the same account: a limit from the backup could delete overflights, its port
-// may be taken here, and the service would not start any more.
+// may be taken here, and the service would not start any more. The targets of the receiver are switched off:
+// two devices would send to them otherwise. Switches that are newer than the backup stay as they are, too.
 func (s *Store) Import(b []byte) ([]byte, error) {
 	b = TrimBOM(b)
 	fd := fileData{Config: Default()}
@@ -52,6 +53,27 @@ func (s *Store) Import(b []byte) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	c.Database, c.Web = s.cur.Database, s.cur.Web
+	if !hasField(b, "update", "daily") {
+		c.Update.Daily = s.cur.Update.Daily
+	}
+	if !hasField(b, "alarm", "reception") {
+		c.Alarm.Reception = s.cur.Alarm.Reception
+	}
+	if !hasField(b, "alarm", "reception_mail") {
+		c.Alarm.ReceptionMail = s.cur.Alarm.ReceptionMail
+	}
+	switch {
+	case !hasField(b, "push"): // a backup from before the setting
+		c.Push = s.cur.Push
+	case len(c.Push) == 0 && s.cur.Push == nil: // none there, never used here: targets entered by hand stay
+		c.Push = nil
+	case c.Push == nil:
+		c.Push = []PushTarget{} // so that the receiver of this device hears of it
+	default:
+		for i := range c.Push {
+			c.Push[i].Enabled = false
+		}
+	}
 	if p := c.Validate(); len(p) > 0 {
 		return nil, p[0]
 	}

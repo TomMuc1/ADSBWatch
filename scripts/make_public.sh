@@ -27,7 +27,7 @@ fi
 if [ -n "$(ls -A "$TARGET")" ] && [ ! -d "$TARGET/.git" ]; then
 	echo "error: $TARGET is not empty and has no .git – refusing to replace its contents" >&2; exit 2
 fi
-if [ -e "$TARGET/SPEC.md" ] || [ -e "$TARGET/FORTSCHRITT.md" ]; then
+if [ -e "$TARGET/SPEC.md" ] || [ -e "$TARGET/STATUS.md" ]; then
 	echo "error: $TARGET looks like the private repository" >&2; exit 2
 fi
 

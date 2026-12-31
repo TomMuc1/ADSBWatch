@@ -131,3 +131,21 @@ func TestLook(t *testing.T) {
 	os.Remove(p.File(KindAircraft))
 	look("aircraft", "aircraft.db", nil)
 }
+
+// Another version than the last one is a change, a new installation is none.
+func TestStateRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateName)
+	for i, c := range []struct {
+		version         string
+		before, changed bool
+	}{{"2.1.0", false, false}, {"2.1.0", true, false}, {"2.2.0", true, true}, {"2.2.0", true, false}, {"2.1.0", true, true}} {
+		f := &StateFile{Path: path} // as after a restart
+		if changed, err := f.Runs(c.version, c.before); err != nil || changed != c.changed {
+			t.Errorf("%d: %v %v", i, changed, err)
+		}
+	}
+	old := &StateFile{Path: filepath.Join(t.TempDir(), StateName)}
+	if changed, _ := old.Runs("2.1.0", true); !changed {
+		t.Error("2.0 noted no version: with data of it, 2.1 is a change")
+	}
+}

@@ -51,6 +51,9 @@ type Q struct {
 	Src    Source
 	Passes Passes
 	Now    func() time.Time
+	// Unfinished returns the start of the first minute whose stored row is not complete yet (0 = not known); nil =
+	// the running one. The receiver ends the minutes, so a row can lag behind the clock.
+	Unfinished func() int64
 
 	long     sync.Mutex // one long query at a time (cache.go)
 	cacheMu  sync.Mutex // guards cache and cacheGen
@@ -113,22 +116,27 @@ type Figures struct {
 	New        int  // Reception.Days only: aircraft heard for the first time in the range on this day
 	Cut        bool // Reception.Days only: the first day of the range, which starts after midnight
 
-	// Complete: the span holds no converted rows of version 1.x. Only then are the figures
-	// below set (SPEC 8); otherwise see PartialSince of the result.
-	Complete  bool
-	RangeMedM float64                  // median of the checked distances, 0 = none
-	DirMaxM   [figures.Sectors]float64 // farthest 10 km bin with positions per direction (upper edge), 0 = none
-	DirMedM   [figures.Sectors]float64 // median distance of the positions per direction, 0 = none
-	SingleMsg int64                    // sightings with only one message
-	SinglePos int64                    // sightings with only one position
+	// Farthest and median distance per direction, 0 = none. Rows of version 1.x lack them:
+	// they are those of version 2 in the span, see PartialSince of the result.
+	DirMaxM [figures.Sectors]float64 // farthest 10 km bin with positions per direction (upper edge), 0 = none
+	DirMedM [figures.Sectors]float64 // median distance of the positions per direction, 0 = none
+
+	// RangeMedM is the median of the checked distances, 0 = none, also with converted rows of version 1.x in the span
+	// (SPEC 8); see PartialSince of the result.
+	RangeMedM float64
+
+	// held are, in a step of Series shorter than an hour, the values of the hour of version 1.x
+	// around it. They are for drawing only (Shown) and part of no sum or mean.
+	held map[metrics.Key]Value
 }
 
-// Avail is the share of the counted minutes with messages, 0 to 1.
-func (f Figures) Avail() float64 {
-	if f.Expected <= 0 {
-		return 0
+// Shown is the value a curve draws for k: that of the step, or where version 1.x kept only one
+// for the whole hour, that one in each of its steps. Only Vals may be added up.
+func (f Figures) Shown(k metrics.Key) Value {
+	if v, ok := f.held[k]; ok {
+		return v
 	}
-	return math.Min(1, float64(f.Minutes)/float64(f.Expected))
+	return f.Vals[k]
 }
 
 // AvailPct is the availability in per cent, the one rounding of all pages and mails
@@ -153,21 +161,13 @@ func (f Figures) MsgsPerSec() float64 {
 	return float64(f.Messages) / float64(f.sending*60)
 }
 
-// PosPerSec is the mean rate of new positions (ADS-B and MLAT) over the minutes with messages.
-func (f Figures) PosPerSec() float64 {
-	if f.sending == 0 {
-		return 0
-	}
-	return float64(f.PosADSB+f.PosMLAT) / float64(f.sending*60)
-}
-
 // Head is what every result says about the data behind it.
 type Head struct {
 	CountStart time.Time // start of counting; zero = unknown
 	// Partial: counting began after the start of the range; figures only from CountStart.
 	Partial bool
 	// PartialSince is set when the range holds converted rows of version 1.x: the figures
-	// they lack (see Figures.Complete) are only there from this time on (the first row of
+	// they lack (see Figures.RangeMedM) are only there from this time on (the first row of
 	// version 2); zero with converted rows only.
 	PartialSince time.Time
 	Old          bool // the range holds converted rows
@@ -324,27 +324,25 @@ func figuresOf(a *acc, s started, keys []metrics.Key) Figures {
 		}
 		return false
 	})
-	if !a.old {
-		f.Complete = true
-		f.RangeMedM = median(a.hist)
-		var bySector [figures.Sectors]map[int]int64
-		a.dir.each(func(k uint32, n int64) {
-			s, bin := figures.SplitDirBin(k)
-			if s >= figures.Sectors || n <= 0 {
-				return
-			}
-			if m := float64((bin + 1) * figures.DirBinM); m > f.DirMaxM[s] {
-				f.DirMaxM[s] = m
-			}
-			if bySector[s] == nil {
-				bySector[s] = map[int]int64{}
-			}
-			bySector[s][bin] = n
-		})
-		for s, h := range bySector {
-			f.DirMedM[s] = medianBins(h, figures.DirBinM)
+	var bySector [figures.Sectors]map[int]int64
+	a.dir.each(func(k uint32, n int64) {
+		s, bin := figures.SplitDirBin(k)
+		if s >= figures.Sectors || n <= 0 {
+			return
 		}
-		f.SingleMsg, f.SinglePos = a.singleMsg, a.singlePos
+		if m := float64((bin + 1) * figures.DirBinM); m > f.DirMaxM[s] {
+			f.DirMaxM[s] = m
+		}
+		if bySector[s] == nil {
+			bySector[s] = map[int]int64{}
+		}
+		bySector[s][bin] = n
+	})
+	for s, h := range bySector {
+		f.DirMedM[s] = medianBins(h, figures.DirBinM)
+	}
+	if !a.old {
+		f.RangeMedM = median(a.hist)
 	}
 	return f
 }

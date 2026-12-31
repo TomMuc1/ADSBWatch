@@ -324,6 +324,9 @@ func CleanParts(dir string) error {
 	return nil
 }
 
+// SchemaVersion is the version of reference.db this build creates.
+func SchemaVersion() int { return schemaVersion }
+
 // List is an opened reference.db. It is safe for concurrent use.
 type List struct {
 	db     *sql.DB

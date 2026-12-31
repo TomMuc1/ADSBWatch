@@ -8,9 +8,9 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/sqlitedrv"
 )
 
 // Event is one system event (SPEC 8, table events in metrics.db).
@@ -286,13 +286,11 @@ func Disk(path string) DiskInfo {
 	if dir == "" {
 		dir = "/"
 	}
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(dir, &fs); err != nil {
+	var err error
+	if d.FreeBytes, d.TotalBytes, err = sqlitedrv.Space(dir); err != nil {
 		d.Error = i18n.PackKey("err.db.dir_unreachable")
 		return d
 	}
-	d.FreeBytes = uint64(fs.Bavail) * uint64(fs.Bsize)
-	d.TotalBytes = uint64(fs.Blocks) * uint64(fs.Bsize)
 	metrics, _ := FileSize(MetricsPath(path))
 	size := uint64(d.DBBytes + metrics)
 	d.NeedBytes, d.ReplaceBytes = SpaceNeeded(size), SpaceReplace(size)

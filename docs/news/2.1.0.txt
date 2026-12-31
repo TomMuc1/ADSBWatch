@@ -1,0 +1,13 @@
+# What the settings page says about this version: two to five short lines, at least in English and German.
+[en]
+- Update ADSBWatch in the browser, under Settings
+- Reception: marks in the graphs, and a note when it is clearly worse than usual
+- dump1090-aw can send its data to other receivers by itself
+- Alert rules: a switch for storing flights outside the storage zone
+- Fixed: gaps and missing directions in reception figures from version 1.x
+[de]
+- ADSBWatch im Browser aktualisieren, unter Einstellungen
+- Empfang: Marken in den Kurven, und ein Hinweis, wenn er deutlich schlechter ist als sonst
+- dump1090-aw kann seine Daten von selbst an andere Empfänger schicken
+- Alarmregeln: Häkchen, ob Flüge außerhalb der Speicherzone gespeichert werden
+- Behoben: Lücken und fehlende Richtungen in Empfangswerten aus Version 1.x

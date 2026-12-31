@@ -104,7 +104,7 @@ func TestJobLoadURL(t *testing.T) {
 	f := newFixture(t, Options{maxBytes: 1000, stall: 300 * time.Millisecond})
 	load := func(path string) State {
 		t.Helper()
-		if err := f.LoadURL(srv.URL + path); err != nil {
+		if err := f.LoadURLs([]string{srv.URL + path}); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
 		f.Wait()
@@ -137,7 +137,7 @@ func TestJobLoadURL(t *testing.T) {
 		t.Errorf("Changed(true) called %d times", n)
 	}
 	for _, bad := range []string{"ftp://example.com/a.csv", "file:///etc/hosts", "example.com/a.csv", "", "http://"} {
-		if got := errKey(f.LoadURL(bad)); got != "err.reflist.url" {
+		if got := errKey(f.LoadURLs([]string{bad})); got != "err.reflist.url" {
 			t.Errorf("%q: %q", bad, got)
 		}
 	}
@@ -226,23 +226,30 @@ func TestJobDamagedListCanBeRemoved(t *testing.T) {
 	if s := f.State(); s.Loaded || errKey(s.Job.Err) != "err.reflist.damaged" {
 		t.Fatalf("%+v", s)
 	}
+	if err := f.Upload("bad.csv", strings.NewReader("no list"), 7); err != nil {
+		t.Fatal(err)
+	}
+	f.Wait()
+	if errKey(f.Unusable()) != "err.reflist.damaged" {
+		t.Errorf("after a load that failed: %v", f.Unusable())
+	}
 	if err := f.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	f.Wait()
-	if s := f.State(); s.Job.Err != nil {
-		t.Fatalf("%+v", s)
+	if s := f.State(); s.Job.Err != nil || f.Unusable() != nil {
+		t.Fatalf("%+v, %v", s, f.Unusable())
 	}
 }
 
 func TestJobBusyAndClose(t *testing.T) {
 	srv := listServer(t)
 	f := newFixture(t, Options{})
-	if err := f.LoadURL(srv.URL + "/stall.csv"); err != nil {
+	if err := f.LoadURLs([]string{srv.URL + "/stall.csv"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, err := range map[string]error{
-		"url":    f.LoadURL(srv.URL + "/good.csv"),
+		"url":    f.LoadURLs([]string{srv.URL + "/good.csv"}),
 		"upload": f.Upload("a.csv", strings.NewReader(goodList), -1),
 		"remove": f.Remove(),
 	} {
@@ -258,7 +265,7 @@ func TestJobBusyAndClose(t *testing.T) {
 		t.Fatal("Close does not stop the download")
 	}
 	noParts(t, f.dir)
-	if !errors.Is(f.LoadURL(srv.URL+"/good.csv"), ErrBusy) {
+	if !errors.Is(f.LoadURLs([]string{srv.URL + "/good.csv"}), ErrBusy) {
 		t.Error("job started after Close")
 	}
 }

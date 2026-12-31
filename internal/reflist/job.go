@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/safe"
 )
@@ -103,6 +104,7 @@ type Manager struct {
 	listMu sync.RWMutex // list and path; held only briefly
 	list   *List
 	path   string // file of list
+	bad    error  // why the stored list cannot be opened
 
 	mu  sync.Mutex
 	job Job
@@ -137,15 +139,6 @@ func checkURL(u *url.URL) error {
 	return nil
 }
 
-// CheckAddress says whether a list can be loaded from raw.
-func CheckAddress(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || len(raw) > maxURLLen {
-		return i18n.E("err.reflist.url")
-	}
-	return checkURL(u)
-}
-
 func (m *Manager) logf(f string, a ...interface{}) {
 	if m.opt.Logf != nil {
 		m.opt.Logf(f, a...)
@@ -168,12 +161,22 @@ func (m *Manager) OpenExisting() error {
 		m.mu.Lock()
 		m.job.Err = err // shown in the settings
 		m.mu.Unlock()
+		m.listMu.Lock()
+		m.bad = err
+		m.listMu.Unlock()
 		return err
 	}
 	m.listMu.Lock()
 	m.list, m.path = l, p
 	m.listMu.Unlock()
 	return nil
+}
+
+// Unusable returns why the stored list cannot be used (nil = it can, or there is none), until it is replaced or removed.
+func (m *Manager) Unusable() error {
+	m.listMu.RLock()
+	defer m.listMu.RUnlock()
+	return m.bad
 }
 
 // CopyTo copies the loaded list to a new file at dst. A list never changes after it was
@@ -302,21 +305,15 @@ func (m *Manager) run(what string, fn func() error) {
 	}()
 }
 
-// LoadURL starts loading a list from an http or https address.
-func (m *Manager) LoadURL(address string) error { return m.LoadURLs([]string{address}) }
-
-// MaxAddresses is the number of addresses a list can be built from.
-const MaxAddresses = 3
-
-// LoadURLs starts loading a list from up to MaxAddresses addresses, in order of precedence.
+// LoadURLs starts loading a list from up to config.MaxReflistURLs addresses, in order of precedence.
 // All are downloaded completely before the list is built; if one fails the old list stays.
 func (m *Manager) LoadURLs(addresses []string) error {
-	if len(addresses) == 0 || len(addresses) > MaxAddresses {
-		return i18n.E("err.cfg.reflist_urls", "max", MaxAddresses)
+	if len(addresses) == 0 || len(addresses) > config.MaxReflistURLs {
+		return i18n.E("err.cfg.reflist_urls", "max", config.MaxReflistURLs)
 	}
 	for _, a := range addresses {
-		if err := CheckAddress(a); err != nil {
-			return err
+		if !config.WebAddress(a) {
+			return i18n.E("err.reflist.url")
 		}
 	}
 	if err := m.begin(PhaseDownload); err != nil {
@@ -423,8 +420,13 @@ func (m *Manager) Remove() error {
 			m.listMu.Lock()
 			m.list = old
 			m.listMu.Unlock()
-		} else if old != nil {
-			old.Close()
+		} else {
+			m.listMu.Lock()
+			m.bad = nil
+			m.listMu.Unlock()
+			if old != nil {
+				old.Close()
+			}
 		}
 	}
 	if err != nil {
@@ -615,7 +617,7 @@ func (m *Manager) replace(part, final string) error {
 	}
 	m.listMu.Lock()
 	old := m.list
-	m.list, m.path = l, final
+	m.list, m.path, m.bad = l, final, nil
 	m.listMu.Unlock()
 	if old != nil {
 		old.Close() // frees the space of the old file, which can take seconds

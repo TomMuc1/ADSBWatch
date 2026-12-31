@@ -116,12 +116,18 @@ type Engine struct {
 	sent       []time.Time           // alarm mails counted for the hourly limit
 	suppressed []suppressedAlarm
 
-	offlineAlerted bool // "receiver offline" mail was sent and "online again" is pending
-	dbAlerted      bool // "database unreachable" mail was sent and "reachable again" is pending
+	offline lasting // "receiver offline", until "online again"
+	dbDown  lasting // "database unreachable", until "reachable again"
 
+	warnMu sync.Mutex
+	warns  map[string]warning // by subject, see warn
+
+	outageBefore     bool      // OutageOpen has found an outage from before the start, SystemTick has not seen it yet
 	offlineEvent     bool      // "receiver offline" event recorded, "online" pending
 	outageChecked    bool      // OutageOpen answered (or this process recorded "offline")
 	lastUndervoltage time.Time // last undervoltage event
+
+	healthAt time.Time // hour in which ReceptionTick has looked
 
 	weekMu    sync.Mutex
 	weekDone  time.Time // Monday of the week whose summary is handled
@@ -133,7 +139,7 @@ type Engine struct {
 // NewEngine creates an engine; call Close to stop pending retries.
 func NewEngine(store *config.Store) *Engine {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Engine{Store: store, ctx: ctx, cancel: cancel, state: map[string]*ruleState{}, sending: make(chan struct{}, 1)}
+	return &Engine{Store: store, ctx: ctx, cancel: cancel, state: map[string]*ruleState{}, warns: map[string]warning{}, sending: make(chan struct{}, 1)}
 }
 
 // Close gives up pending retries, waits for running deliveries and logs both.
@@ -178,8 +184,8 @@ func heightKnown(t *tracker.Track) bool {
 }
 
 // Tick evaluates all enabled rules for the given tracks at time now. It returns the aircraft (hex)
-// for which a rule has fired, whether or not a mail goes out.
-func (e *Engine) Tick(tracks []tracker.Track, now time.Time) (fired []string) {
+// whose flight is to be stored because a rule that wants that has fired, whether or not a mail goes out.
+func (e *Engine) Tick(tracks []tracker.Track, now time.Time) (store []string) {
 	cfg := e.Store.Get()
 	if !cfg.HouseSet() {
 		return nil
@@ -214,7 +220,9 @@ func (e *Engine) Tick(tracks []tracker.Track, now time.Time) (fired []string) {
 					if !st.mailed || now.Sub(st.lastMail) >= lockout {
 						st.mailed, st.lastMail = true, now
 						e.trigger(cfg, r, t, now, lat, lon)
-						fired = append(fired, t.Hex)
+						if r.Store {
+							store = append(store, t.Hex)
+						}
 					}
 				}
 			} else if st != nil && t.PosFresh(now) && (heightKnown(t) || geo.Haversine(lat, lon, *t.Lat, *t.Lon)/1000 > r.RadiusKm) {
@@ -226,7 +234,7 @@ func (e *Engine) Tick(tracks []tracker.Track, now time.Time) (fired []string) {
 	}
 	e.prune(active, tracks, cfg, now)
 	e.flushSuppressed(cfg, now)
-	return fired
+	return store
 }
 
 // prune drops state of removed/disabled rules and of aircraft that are gone and whose
@@ -493,31 +501,49 @@ func (e *Engine) sendOnce(to []string, msg mailer.Message) error {
 	}, to, msg)
 }
 
+// lasting is what is known of the system alarm about something that goes on: whether its mail is out and whether it
+// is in the alert log. While no mail can go out it is only listed, once; the mail follows as soon as one can.
+type lasting struct{ mailed, listed bool }
+
+func (l lasting) due(can bool) bool { return !l.mailed && (can || !l.listed) }
+
+func (l *lasting) note(can bool) { l.mailed, l.listed = l.mailed || can, true }
+
+// over ends it and reports whether that is news: not if only the start was missed.
+func (l *lasting) over(can bool) bool {
+	news := l.mailed || l.listed && !can
+	*l = lasting{}
+	return news
+}
+
+// canMail reports whether mails go out and to somebody.
+func canMail(cfg config.Config) bool { return cfg.Mail.Send && len(cfg.Mail.Recipients) > 0 }
+
 // SystemTick sends the system alarms "receiver offline" (after Receiver.OfflineMinutes without
 // data) and "receiver online again". Call about once
 // per second from the same goroutine as Tick.
 func (e *Engine) SystemTick(online bool, offlineSince time.Time, lastErr string, now time.Time) {
 	cfg := e.Store.Get()
 	if !cfg.Alarm.SystemAlarms {
-		e.offlineAlerted = false
+		e.offline, e.outageBefore = lasting{}, false
 		return
 	}
-	lang := cfg.Language
+	lang, can := cfg.Language, canMail(cfg)
 	ent := Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}
-	if e.checkOutage(); e.offlineEvent {
-		e.offlineAlerted = true // reported before a restart, its end may have come meanwhile
+	if e.checkOutage(); e.outageBefore {
+		e.outageBefore = false
+		e.offline.note(can) // reported before a restart, its end may have come meanwhile
 	}
 	switch {
-	case !online && !offlineSince.IsZero() && !e.offlineAlerted &&
+	case !online && !offlineSince.IsZero() && e.offline.due(can) &&
 		now.Sub(offlineSince) >= time.Duration(cfg.Receiver.OfflineMinutes)*time.Minute:
-		e.offlineAlerted = true
+		e.offline.note(can)
 		body := i18n.T(lang, "mail.offline.body", "url", e.receiverURL(cfg), "time", stamp(lang, offlineSince.In(cfg.Location()))) + "\n"
 		if lastErr != "" {
 			body += i18n.T(lang, "mail.offline.last_error", "error", i18n.Unpack(lang, lastErr)) + "\n"
 		}
 		e.systemText(ent, cfg, i18n.T(lang, "mail.offline.subject"), body)
-	case online && e.offlineAlerted:
-		e.offlineAlerted = false
+	case online && e.offline.over(can):
 		e.systemText(ent, cfg, i18n.T(lang, "mail.online.subject"),
 			i18n.T(lang, "mail.online.body", "url", e.receiverURL(cfg), "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}
@@ -567,22 +593,21 @@ const DBGrace = time.Minute
 func (e *Engine) DBTick(failing bool, since time.Time, lastErr string, now time.Time) {
 	cfg := e.Store.Get()
 	if !cfg.Alarm.SystemAlarms {
-		e.dbAlerted = false
+		e.dbDown = lasting{}
 		return
 	}
-	lang := cfg.Language
+	lang, can := cfg.Language, canMail(cfg)
 	ent := Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}
 	switch {
-	case failing && !since.IsZero() && !e.dbAlerted && now.Sub(since) >= DBGrace:
-		e.dbAlerted = true
+	case failing && !since.IsZero() && e.dbDown.due(can) && now.Sub(since) >= DBGrace:
+		e.dbDown.note(can)
 		body := i18n.T(lang, "mail.db_down.body", "time", stamp(lang, since.In(cfg.Location()))) + "\n"
 		if lastErr != "" {
 			body += i18n.T(lang, "mail.db_down.error", "error", i18n.Unpack(lang, lastErr)) + "\n"
 		}
 		body += i18n.T(lang, "mail.db_down.buffer", "max", store.MaxBuffered) + "\n"
 		e.systemText(ent, cfg, i18n.T(lang, "mail.db_down.subject"), body)
-	case !failing && e.dbAlerted:
-		e.dbAlerted = false
+	case !failing && e.dbDown.over(can):
 		e.systemText(ent, cfg, i18n.T(lang, "mail.db_up.subject"),
 			i18n.T(lang, "mail.db_up.body", "time", stamp(lang, now.In(cfg.Location())))+"\n")
 	}

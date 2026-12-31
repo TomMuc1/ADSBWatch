@@ -24,6 +24,7 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
 - **Reception graphs:** messages and positions, aircraft, range, signal and noise, strong signals and more, from the
   last hour to everything recorded. With PiAware also temperature and CPU load of the receiver device and the CPU load
   of its decoder. A circle shows how far you receive in each direction.
+  Marks in the graphs show when you changed something, such as the antenna, and a note tells you when reception is clearly worse than usual.
 - **Status page:** receiver (with the status lights of PiAware and Flightradar24, load and uptimes of the receiver
   device and lost radio data), service, database and database files. On Linux also the Raspberry Pi ADSBWatch runs on:
   CPU, temperature, memory, network and SD card, each with its history.
@@ -31,6 +32,8 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   military or government, emergency squawk), plus system alerts when the receiver or the database is unreachable, free space
   runs short or a database is damaged, and an optional weekly summary. One switch turns all mails off. The alert log is
   sortable, shows 100 entries per page and lists the lowest altitude and closest distance of each overflight.
+- **Updates in the browser:** the settings page shows when there is a new version and installs it with a click. Packages are
+  signed, and a version that does not start is taken back if your databases are unchanged. Nothing is ever installed by itself.
 - **Backup and restore:** download all databases and the settings (without passwords) as one ZIP file, restore
   all of it or only single files from it, or clear the databases one by one. A dot at “Settings” in the menu shows when the
   last download is more than 30 days ago.
@@ -38,7 +41,7 @@ service shows the same manual at `http://<pi-address>:8090/manual.html`.
   short, and a monthly check of the databases for damage.
 - **Brings its own receiver (optional):** [dump1090-aw](https://github.com/TomMuc1/dump1090-aw) for an RTL-SDR stick in the
   same Raspberry Pi (Pi 2 or newer). Install it, switch to it and back, and set its gain on the settings page. Your
-  previous receiver stays installed, and feeders go on.
+  previous receiver stays installed, and feeders go on. It can also send what it receives to other computers, at home or over the internet.
 - **Your own aircraft list (optional):** load a CSV file, from an address or from your computer, to fill in data your
   receiver does not send, such as the registration.
 - **Military and government detection** based on callsigns, hex ranges, helicopter category and receiver data. It is a
@@ -92,7 +95,7 @@ data it added. ADSBWatch does not ship any aircraft data; which list you load is
 
 **Security:** out of the box the web interface has no login. It only answers clients from private network addresses. Do not forward its
 port to the internet. Anyone in your network can open the settings page and there download all databases as a backup,
-replace or delete them, unless you set a settings password there (optional; downloading a backup stays open). The backup
+replace or delete them, or start an update, unless you set a settings password there (optional; downloading a backup stays open). The backup
 contains `config.json` without passwords; restoring one also changes the settings. Forgot the settings password?
 Run `touch ~/ADSBWatch/reset_settings_password && sudo systemctl restart adsbwatchd` on the Pi.
 
@@ -121,14 +124,19 @@ Run `touch ~/ADSBWatch/reset_settings_password && sudo systemctl restart adsbwat
    `http://192.168.1.10:8080/data/aircraft.json` (PiAware) and `http://192.168.1.10/tar1090/data/aircraft.json`
    (tar1090).
 
-**Update:** unpack the new package and run `sudo bash install.sh` again. Settings and data are kept.
+**Update:** from version 2.1 on, click **Update** under **Settings → Version and update**, or run `sudo adsbwatchd update` in a terminal.
+From an older version, unpack the new package and run `sudo bash install.sh` again. Settings and data are kept either way.
+If ADSBWatch does not come back after an update, `sudo adsbwatchd update --repair` installs the newest version again.
+
+**Looking for new versions:** once a day ADSBWatch loads one small file from github.com. GitHub sees your internet address, nothing else is
+sent. You can switch this off in the same place.
 
 **The page does not open?** Unpack the package again and run `sudo bash install.sh`; it repairs wrong permissions and missing folders. The
 [manual](docs/MANUAL.pdf) says what else to check.
 
 **Uninstall:** `sudo bash install.sh --uninstall` keeps settings, database and logs. `sudo bash install.sh --purge`
 also deletes `/var/lib/adsbwatch` (used by versions before 0.9), the logs and the service user, after asking. Your folders
-`~/ADSBWatch` (settings and databases) and `~/.adsbwatch_backups` (backups written by versions before 2.0) are never deleted
+`~/ADSBWatch` (settings and databases) and `~/.adsbwatch-backups` (backups written by versions before 2.0) are never deleted
 automatically. On installations from before 0.9, `--purge` warns if the
 database in use is still in `/var/lib/adsbwatch`. If dump1090-aw is installed, it stays; the installer prints the command to remove it.
 
@@ -167,7 +175,7 @@ This uses your normal settings folder; add `--config_dir <folder>` to keep it se
 `make pi VERSION=x.y.z` builds the Pi package. It needs the package
 `dump1090-aw-pi-<version>.tar.gz` ([releases](https://github.com/TomMuc1/dump1090-aw/releases)) in `../adsb_receiver/dist/` and
 Google Chrome on macOS to create the PDF manuals (set `CHROME`
-to the path of another Chrome or Chromium binary).
+to the path of another Chrome or Chromium binary). Without our signing keys the package comes without `update.json`; install it by hand.
 
 ## Status
 

@@ -16,6 +16,8 @@ var Cells = (function() {
   // type is what is shown as the type of an aircraft everywhere: its code, like A320, else its name; never the ICAO
   // description of the kind of aircraft, like L2J.
   function type(code, desc) { return code || (/^[A-Z][0-9C][A-Z-]$/.test(desc || "") ? "" : desc) || "–"; }
+  // fl is a flight level; there is none below zero.
+  function fl(level) { return "FL" + String(Math.max(0, level)).padStart(3, "0"); }
   // One character each, a flag (two regional indicators) counts as one.
   function chars(s) { return s.match(/[\u{1F1E6}-\u{1F1FF}]{2}|[\s\S]/gu) || []; }
   function short(text, max) {
@@ -69,5 +71,5 @@ var Cells = (function() {
     var cell = e.target.closest("td[data-full]");
     if (cell && !e.target.closest("a")) open(cell);
   }, true);
-  return { type: type, td: td, free: make, MAX: MAX };
+  return { type: type, fl: fl, td: td, free: make, MAX: MAX };
 })();

@@ -167,7 +167,7 @@
 <li><span class="n">1</span><div><a class="t" href="#install">Install</a><ol><li><a href="#install">Requirements</a></li><li><a href="#install-installer">Installer</a></li><li><a href="#install-first-steps">First steps</a></li></ol></div></li>
 <li><span class="n">2</span><div><a class="t" href="#maintain">Update, backup, help</a><ol><li><a href="#maintain">Update and uninstall</a></li><li><a href="#maintain-backup">Backup</a></li><li><a href="#maintain-space">Little space</a></li><li><a href="#maintain-damage">Damaged database</a></li><li><a href="#maintain-page">The page does not open</a></li></ol></div></li>
 <li><span class="n">3</span><div><a class="t" href="#pages">The pages</a><ol><li><a href="#pages-live">Live</a></li><li><a href="#pages-search-and-detail">Search and detail</a></li><li><a href="#pages-statistics">Statistics</a></li><li><a href="#pages-alerts">Alerts</a></li><li><a href="#pages-reception">Reception</a></li><li><a href="#pages-status">Status</a></li></ol></div></li>
-<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-display">Display</a></li><li><a href="#settings-web-interface">Web interface</a></li><li><a href="#settings-password">Settings password</a></li></ol></div></li>
+<li><span class="n">4</span><div><a class="t" href="#settings">Settings</a><ol><li><a href="#settings-version-and-update">Version and update</a></li><li><a href="#settings-language-and-units">Language and units</a></li><li><a href="#settings-receiver">Receiver</a></li><li><a href="#settings-location">Location</a></li><li><a href="#settings-storage-zone">Storage zone</a></li><li><a href="#settings-alert-rules">Alert rules</a></li><li><a href="#settings-mail-alert-mails">Mail</a></li><li><a href="#settings-databases">Databases</a></li><li><a href="#settings-aircraft-list">Aircraft list</a></li><li><a href="#settings-display">Display</a></li><li><a href="#settings-web-interface">Web interface</a></li><li><a href="#settings-password">Settings password</a></li></ol></div></li>
 </ol>
 </nav>
 
@@ -204,7 +204,7 @@ list</a>.</p>
 
 <div class="chapter"><span class="n">2</span><h2 id="maintain">Update, backup, help</h2></div>
 <table class="fields"><tbody>
-<tr><td>Update</td><td>Run the same three commands as for the installation with the new package. Settings and
+<tr><td>Update</td><td>When there is a new version, <a href="#settings-version-and-update">Settings</a> shows it, and a click there installs it. Or run the same three commands as for the installation with the new package. Settings and
 data are kept. The installer also puts this manual into <code>~/ADSBWatch/MANUAL.pdf</code>.</td></tr>
 <tr><td>Uninstall</td><td><code>sudo bash install.sh --uninstall</code> in the installer folder. Settings, databases and
 logs are kept.</td></tr>
@@ -234,7 +234,7 @@ only <a href="#settings-databases">single files</a> out of it. On a new Pi, ente
 the Settings page shows the reason at the field or database concerned.
 <b>Green:</b> you downloaded a backup in the last 30 days. <b>Yellow:</b> the last download is 30 days or more ago, or there has been none in the
 first 30 days; free space is running short; an invalid setting was replaced; or figures of an older version are being
-converted or could not be. <b>Red:</b> a database is damaged or cannot be used. No dot: nothing to report, for example on a new installation.</td></tr>
+converted or could not be. <b>Blue:</b> there is a <a href="#settings-version-and-update">new version</a>. <b>Red:</b> a database is damaged or cannot be used. No dot: nothing to report, for example on a new installation.</td></tr>
 </tbody></table>
 
 <h3 id="maintain-space">Little free space</h3>
@@ -381,6 +381,11 @@ at the end of the page has one row per day (availability below 100 % is shown in
 has sent a newer position since the last poll, and TIS-B does not count. The figures are therefore lower than
 FlightAware’s, but comparable between receivers and over time, for example to compare two antennas or before and after a
 change. “Figures since …” means that counting began later than the start of the period.</p>
+<p><b>Marks</b> are vertical lines in all charts over time, with a short text that appears when you point at or tap the place. Add your own below the charts
+with <b>Add mark</b>, for example “Antenna replaced”, also for a time in the past. ADSBWatch sets marks itself after its own updates and
+when the receiver dump1090-aw is switched, updated, removed or gets another gain; these can only be deleted. Marks are part of the
+backup of the reception values, and clearing those values removes them. With a settings password, unlock the settings first to change marks.</p>
+<p>A box at the top appears while <a href="#settings-alert-rules">reception is worse than usual</a>.</p>
 <figure><img class="part upper" src="manual/reception.png" alt="Reception page, Totals and Messages"></figure>
 <table class="list"><tbody>
 <tr><td>Messages</td><td>Messages per second and the positions counted by ADSBWatch (ADS-B and MLAT) per second. Up to 24 h, a band and a line show minimum,
@@ -474,13 +479,33 @@ you choose. Buttons are shown <span class="btn">like this</span>; a few act at o
 </div>
 
 <section class="keep">
+<h3 id="settings-version-and-update">Version and update</h3>
+<p>Shows the installed version. When there is a newer one, its news appear here and the dot at <b>Settings</b> turns blue, unless
+something more urgent makes it yellow or red. The Status page shows it behind the version, too.</p>
+<p>An update downloads the package from github.com, checks that it is complete and genuine, installs it and starts ADSBWatch again. Settings and
+databases are kept. For some minutes nothing is recorded and there are no alerts, on an older Raspberry Pi or with a large database longer.
+You may close the page meanwhile; the result then stands here and in the system events. If the new version does not start and has not
+converted the databases, the one before comes back by itself. dump1090-aw is not updated with it: it has its own button under
+<a href="#settings-receiver">Receiver</a>.</p>
+<p>If ADSBWatch does not come back, this command in a terminal on the Raspberry Pi installs the newest version again:
+<code>sudo adsbwatchd update --repair</code>. Without <code>--repair</code> it does the same as the button.</p>
+<table class="fields"><tbody>
+<tr data-field="uplook"><td><span class="btn">Search now</span></td><td>Looks for a newer version at once.</td></tr>
+<tr data-field="upstart"><td><span class="btn">Update to …</span></td><td>Asks once, then installs the new version. If the version converts the databases, there is no way back to the one before: the question says so and names the age of your last backup. The button is locked, with the reason below it, while something is not saved, space is short, or other work goes on, such as a backup.</td></tr>
+<tr data-field="upcancel"><td><span class="btn">Cancel</span></td><td>Ends the update while it is still downloading. Nothing is changed then.</td></tr>
+<tr data-field="uppage"><td>All changes</td><td>Opens the page of the new version on github.com.</td></tr>
+<tr data-field="update.daily"><td>Look for new versions once a day</td><td>Loads one small file from github.com a day, at varying times. GitHub sees your internet address; nothing about you, your computer or your data is sent. The file is signed, and one that is not genuine is ignored. Switched off, ADSBWatch only looks when you click <b>Search now</b>. Nothing is ever installed without you. <span class="def">Default: on</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
 <h3 id="settings-language-and-units">Language and units</h3>
 <div class="side">
 <div>
-<p>The first box of the page. Its heading is in the chosen language (“Language” on first start), and each language
+<p>The heading of this box is in the chosen language (“Language” on first start), and each language
 in the list is written in its own language, so you find yours whichever is set. It also holds the time zone.</p>
 </div>
-<figure><img src="manual/settings_general.png" alt="Language box on the Settings page"><figcaption>The first box, here with the zone Europe/Berlin</figcaption></figure>
+<figure><img src="manual/settings_general.png" alt="Language box on the Settings page"><figcaption>The language box, here with the zone Europe/Berlin</figcaption></figure>
 </div>
 <table class="fields"><tbody>
 <tr data-field="language"><td>Language</td><td>English, German, French, Spanish, Dutch, Italian or Portuguese (Brazil), for the web interface and the mails. <span class="def">Default: English</span></td></tr>
@@ -519,6 +544,24 @@ not possible, the reason is shown here, for example another program that uses th
 </section>
 
 <section class="keep">
+<h4 id="settings-share-data">Share data</h4>
+<p>dump1090-aw can send what it receives to other computers all the time, at home or on the internet, in the Beast format that dump1090-fa,
+readsb and dump1090-aw take on port 30004. The box appears while dump1090-aw is in use on this Pi, and needs its version 1.2.0. Only what the own stick receives is sent, no
+MLAT results. A lost connection comes back by itself. The transmission is not encrypted: over the internet, a VPN is the best way. The changes apply with
+<span class="btn">Save</span>; reception stops for a few seconds. They replace what was entered by hand as <code>NET_CONNECTORS</code> in <code>/etc/default/dump1090-aw</code>.</p>
+<table class="fields"><tbody>
+<tr data-field="pushadd"><td><span class="btn">+ Add target</span></td><td>Up to five. Next to its name, each one shows whether it is connected, below it since when and how much is sent.</td></tr>
+<tr data-field="push.name"><td>Name</td><td>Only for you, up to 60 characters.</td></tr>
+<tr data-field="push.enabled"><td>Active</td><td>Nothing is sent to a target that is switched off. After restoring a backup all of them are off, so that two devices do not send without anybody noticing.</td></tr>
+<tr data-field="push.delete"><td><span class="btn">Delete</span></td><td>Removes the target with the next <span class="btn">Save</span>.</td></tr>
+<tr data-field="push.host"><td>Address (name or IP)</td><td>Without <code>http://</code> and without the port. Names ending in <code>.local</code> will probably not work, take the IP address then.</td></tr>
+<tr data-field="push.port"><td>Port</td><td>The Beast input of the target. <span class="def">Default: 30004</span></td></tr>
+<tr data-field="push.reduced"><td>Amount of data</td><td><b>Normal</b> sends every message, about 115 GB a month with busy traffic; also suitable for MLAT at the target. <b>Reduced</b> sends all
+positions but hardly any repetitions, about 25 GB a month. <span class="def">Default: Normal</span></td></tr>
+</tbody></table>
+</section>
+
+<section class="keep">
 <h3 id="settings-location">Location</h3>
 <p>The position of your receiving station: the centre of the storage zone and of all alert zones; distances and directions are measured from it. Without it
 there is no storage zone and no alert for aircraft. If dump1090-aw is installed on this Pi, it gets the location too.</p>
@@ -533,8 +576,8 @@ page and then the map. <span class="def">Default: empty</span></td></tr>
 <h3 id="settings-storage-zone">Storage zone</h3>
 <p>Once an aircraft has been inside the radius <i>and</i> the altitude range, its whole flight is stored, from first to
 last reception (at most 4 hours before it entered). A flight ends after 5 minutes without reception. Aircraft that
-never enter the zone are not stored, with one exception: an aircraft that sets off an <a href="#settings-alert-rules">alert</a> is always
-stored, even outside the zone and the selection below. If it never enters the zone, its closest distance and altitudes are those of
+never enter the zone are not stored, with one exception: an aircraft that sets off an <a href="#settings-alert-rules">alert</a> is
+stored even outside the zone and the selection below, unless this is switched off in the alert rule. If it never enters the zone, its closest distance and altitudes are those of
 the whole flight, and it has no time in the zone.</p>
 <p>To save space, the stored track is thinned out above 3000 m: a position is kept only if the aircraft has turned
 by more than 3°, changed altitude by more than 10 m or 30 seconds have passed since the last one kept; below 3000 m
@@ -568,8 +611,11 @@ active, off or not saved yet.</td></tr>
 <tr data-field="rule.match"><td>Only these aircraft</td><td>Callsigns, types, hex codes and registrations, written as under <a href="#settings-storage-zone">Store only these aircraft</a>, for example <code>DLH*</code>, <code>EC35</code> or <code>D-HDSI</code>. One of the entries must fit; the other filters must match as well. A rule from an older version with a callsign pattern <i>and</i> hex codes keeps only the hex codes. <span class="def">Default: empty</span></td></tr>
 <tr data-field="rule.einsatz"><td>Mission</td><td>Any aircraft, Military, Government, or Military or government. Uncertain results of the mission detection count as well. <span class="def">Default: Any aircraft</span></td></tr>
 <tr data-field="rule.emergency_only"><td>emergency squawk only (7500 / 7600 / 7700)</td><td>Only aircraft that have sent one of these squawks for at least 30 seconds, or for which the receiver reports an emergency. <span class="def">Default: off</span></td></tr>
+<tr data-field="rule.store"><td>always store the flight, even outside the storage zone and the selection</td><td>Off: the alert comes as usual, but the flight is only stored if it fits the <a href="#settings-storage-zone">storage zone</a> and the selection there; otherwise the alert has no overflight. If several rules fire for a flight, one with this switch on is enough. Overflights that are stored already stay. <span class="def">Default: on</span></td></tr>
 <tr data-field="alarm.system_alarms"><td>Send system alerts</td><td>A mail when the receiver goes offline and comes back, and when the database has been unreachable for a
 minute and is reachable again, when <a href="#maintain-space">free space runs short</a> and when a database is <a href="#maintain-damage">damaged</a>. <span class="def">Default: on</span></td></tr>
+<tr data-field="alarm.reception"><td>Report when reception is worse than usual</td><td>Every hour ADSBWatch compares the last 24 hours with the two weeks before: the largest range per hour and the messages per aircraft, which hardly depend on the traffic. If both stay at least 15 % lower for six hours, the <a href="#pages-reception">Reception</a> page and the system events say so, usually 18 to 30 hours after the cause. That takes a strong loss such as a loose cable, a dead amplifier or a broken antenna; a slightly weaker signal is not noticed. It needs at least seven days of figures and five aircraft in the mean. After 14 days the new state counts as usual. <span class="def">Default: on</span></td></tr>
+<tr data-field="alarm.reception_mail"><td>also by mail</td><td>One mail when it begins and one when the reception is good again, also with the system alerts off. They do not count towards the mails per hour. <span class="def">Default: off</span></td></tr>
 </tbody></table>
 
 <h3 id="settings-mail-alert-mails">Mail (alert mails)</h3>
@@ -617,7 +663,7 @@ the <a href="#settings-aircraft-list">aircraft list</a>, is described below.</p>
 <table class="fields"><tbody>
 <tr data-field="dbdownload"><td><span class="btn">Download backup</span></td><td>One ZIP file with all databases and the settings, without passwords. Store it on your computer. It needs free space for a copy of the databases plus 1 GB. Preparing it can take a few minutes on a Pi Zero with a large database: a small spinner with the elapsed time shows that it is running. Only one backup download or restore runs at a time, also across tabs and devices; until it is finished, both buttons are locked.</td></tr>
 <tr data-field="dbrestore dbfile dbcancel"><td><span class="btn">Restore from backup …</span></td><td>Choose such a ZIP file, or up to five single files out of one (<code>.db</code>, <code>.json</code>), for example only <code>reference.db</code> to take over the aircraft list of another Pi. A ZIP file only on its own. There is no fixed size limit, only the free space counts: twice the size of a ZIP file, or the size of the single files, plus 1 GB. Each file is recognised by its content, not by its name. After uploading, every database is read completely to find damage. On a slow Pi with a large database this takes many minutes; ADSBWatch goes on meanwhile, and <span class="btn">Cancel</span> ends it. Then the page lists what would be replaced and asks twice (the checked files are kept for 15 minutes). To replace them the service restarts. Only the listed parts are replaced, their current data is lost; everything else stays. A file that does not fit changes nothing.</td></tr>
-<tr data-field="dbrestore dbfile"><td>What stays</td><td>The path of the database, the maximum size, the port, the own names and the settings password are never replaced. The mail password stays if server, port, security and user in the backup are the same; otherwise enter it again. If the restored database is larger than the maximum size, that limit is turned off and nothing is deleted. Backups from before version 1.7.0 hold no settings, so yours stay. An overflights file from before version 1.11.0 without <code>metrics.db</code> also replaces the measurements and system events with the ones it contains.</td></tr>
+<tr data-field="dbrestore dbfile"><td>What stays</td><td>The path of the database, the maximum size, the port, the own names and the settings password are never replaced. Targets under <a href="#settings-share-data">Share data</a> come back switched off. The mail password stays if server, port, security and user in the backup are the same; otherwise enter it again. If the restored database is larger than the maximum size, that limit is turned off and nothing is deleted. Backups from before version 1.7.0 hold no settings, so yours stay. An overflights file from before version 1.11.0 without <code>metrics.db</code> also replaces the measurements and system events with the ones it contains.</td></tr>
 <tr data-field="dbrestore dbfile"><td>Single files</td><td>Take them out of a backup. A <code>.db</code> file copied from a running Pi can lack the newest data.</td></tr>
 <tr data-field="database.max_gb"><td>Overflights: Maximum size</td><td>How large the overflight database may become: 1 to 10 GB, or <b>No limit</b> at the right end. When it is reached, the oldest days are deleted at night with their tracks and alerts; the last 7 days and the reception figures always stay. With <b>No limit</b>, overflights are only deleted when <a href="#maintain-space">free space runs short</a>. Below the slider you see how long the space lasts with your traffic and whether it is too much for the card. If the database is larger already, the page asks first and names the date before which everything will be deleted. Applies after <b>Save</b>. <span class="def">Default: No limit</span></td></tr>
 <tr data-field="ovclear"><td>Overflights: <span class="btn">Clear …</span></td><td>Deletes all overflights, tracks and alert log entries. Measurements and system events are kept.</td></tr>

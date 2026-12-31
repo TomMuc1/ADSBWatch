@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,7 +46,7 @@ func cmdFigures(args []string) error {
 func runFigures(out io.Writer, files []string, house string, minutes bool, dbPath string, switched bool) error {
 	c := count.New()
 	if house != "" {
-		lat, lon, err := parsePlace(house)
+		lat, lon, err := parseCenter(house)
 		if err != nil {
 			return err
 		}
@@ -198,19 +197,6 @@ func (f *figuresDB) close(out io.Writer, last time.Time, closed []*figures.Block
 		fmt.Fprintf(out, "  %-20s %10d rows\n", t, n)
 	}
 	return nil
-}
-
-func parsePlace(s string) (lat, lon float64, err error) {
-	parts := strings.Split(s, ",")
-	if len(parts) == 2 {
-		if lat, err = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); err == nil {
-			lon, err = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		}
-	}
-	if len(parts) != 2 || err != nil {
-		return 0, 0, fmt.Errorf("place %q: expected lat,lon", s)
-	}
-	return lat, lon, nil
 }
 
 // playFile feeds one recording to c and calls after with the time of every line fed.

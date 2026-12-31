@@ -382,7 +382,7 @@ func TestStepStartHalfHourZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	from, step, _ := window(time.Date(2026, 11, 18, 14, 10, 5, 7, time.UTC), time.Time{}, loc, Range24h)
-	for i, x := 0, from; i < 24; i, x = i+1, nextStep(x, step, 1) {
+	for i, x := 0, from; i < 24; i, x = i+1, nextStep(x, loc, step, 1) {
 		if l := x.In(loc); l.Minute() != 0 || l.Second() != 0 || l.Nanosecond() != 0 {
 			t.Fatalf("hour %d starts at %v", i, l)
 		}

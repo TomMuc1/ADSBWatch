@@ -27,7 +27,7 @@ install -m 0755 pi/install.sh "$STAGE/install.sh"
 install -m 0644 pi/adsbwatchd.service "$STAGE/adsbwatchd.service"
 install -m 0644 pi/README.txt "$STAGE/README.txt"
 install -m 0755 pi/receiver_helper.sh pi/open_page.sh "$STAGE"
-install -m 0644 pi/adsbwatch_receiver.socket pi/adsbwatch_receiver@.service "$STAGE"
+install -m 0644 pi/adsbwatch_receiver.socket pi/adsbwatch_receiver@.service pi/adsbwatch_update@.service "$STAGE"
 tar -xzf "$RECEIVER_FILE" -C "$STAGE" # the folder dump1090-aw-installer
 [ -f "$STAGE/dump1090-aw-installer/install.sh" ] || { echo "error: no installer in $RECEIVER" >&2; exit 1; }
 # Manual: PDF created at build time from the page the service serves at /manual.html.
@@ -43,4 +43,12 @@ install -m 0644 "$STAGE/MANUAL.pdf" docs/MANUAL.pdf
 # COPYFILE_DISABLE: no macOS "._" files in the archive.
 # --no-xattrs (bsdtar): no LIBARCHIVE.xattr.* warnings on the Pi.
 COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -czf "dist/$NAME.tar.gz" -C "dist/$NAME" adsbwatch_installer
+# update.json: ADSBWatch finds the version with it and checks the package. It is uploaded with the package.
+SCHEMAS="$(mktemp)"
+trap 'rm -f "$SCHEMAS"' EXIT
+go run ./cmd/adsbwatchd schema > "$SCHEMAS"
+go run ./cmd/updatekey make "$VERSION" "dist/$NAME.tar.gz" "$SCHEMAS" "dist/update_$VERSION/update.json"
+if [ -f "dist/update_$VERSION/update.json" ]; then
+	go run ./cmd/updatekey verify "dist/update_$VERSION/update.json" "dist/$NAME.tar.gz"
+fi
 echo "OK: dist/$NAME.tar.gz ($(du -h "dist/$NAME.tar.gz" | cut -f1))"

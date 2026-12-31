@@ -186,6 +186,51 @@ func TestWriterRecoversWhenConnectionBreaksMidRun(t *testing.T) {
 	}
 }
 
+// After a failure the database may be another one by the time writing works again: the row ids of the old
+// file must not hit an overflight of the new one.
+func TestWriterPathChangeAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.db"), filepath.Join(dir, "b.db")
+	cur := b
+	path := func() string { return cur }
+	o := NewWriter(path)
+	o.Add([]zone.Event{{Kind: zone.Closed, Pass: pass(1, "old", 1), Samples: []zone.Sample{sample(0, 1)}}})
+	if err := o.Flush(t0); err != nil {
+		t.Fatal(err)
+	}
+	o.recalcWG.Wait()
+	o.Close(t0)
+
+	cur = a
+	w := NewWriter(path)
+	t.Cleanup(func() { w.recalcWG.Wait(); w.Close(t0.Add(2 * time.Minute)) })
+	w.Add([]zone.Event{{Kind: zone.Started, Pass: pass(1, "new", 1), Samples: []zone.Sample{sample(10, 1)}}})
+	if err := w.Flush(t0); err != nil {
+		t.Fatal(err)
+	}
+	w.db.SQL.Close() // the database fails
+	w.Add([]zone.Event{{Kind: zone.Closed, Pass: pass(1, "new", 2), Samples: []zone.Sample{sample(11, 1)}}})
+	if err := w.Flush(t0.Add(5 * time.Second)); err == nil {
+		t.Fatal("expected failure")
+	}
+	cur = b
+	if err := w.Flush(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, w.db, `SELECT count(*) FROM passes`); n != 2 {
+		t.Errorf("%d overflights, want 2", n)
+	}
+	for hex, want := range map[string]int{"old": 1, "new": 2} {
+		if n := count(t, w.db, `SELECT coalesce(max(position_count), 0) FROM passes WHERE hex = '`+hex+`'`); n != want {
+			t.Errorf("%s: position_count %d, want %d", hex, n, want)
+		}
+	}
+	tr, err := w.db.PassTrack(1)
+	if err != nil || len(tr) != 1 || tr[0].TS != t0.UnixMilli() {
+		t.Errorf("track of the old overflight: %v %v", tr, err)
+	}
+}
+
 // When the buffer is full the oldest positions go; the overflights they belong to stay.
 func TestWriterDropsOldestWhenBufferFull(t *testing.T) {
 	cur := "/dev/null/nope/a.db"

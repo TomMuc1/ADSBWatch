@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"adsbwatch/internal/sqlitedrv"
 )
 
 // Capture records all four receiver files over a long period, as the basis for
@@ -68,21 +69,12 @@ type CaptureOptions struct {
 	ReportEvery time.Duration // log a summary; default 10 min
 
 	Now      func() time.Time                 // default time.Now
-	FreeFunc func(dir string) (uint64, error) // default FreeBytes
+	FreeFunc func(dir string) (uint64, error) // default sqlitedrv.FreeIn
 	Logf     func(format string, args ...interface{})
 }
 
 // ErrLowDisk is returned when the free space fell below MinFree.
 var ErrLowDisk = errors.New("free disk space below limit")
-
-// FreeBytes returns the space available to the user on the volume of dir.
-func FreeBytes(dir string) (uint64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0, err
-	}
-	return uint64(st.Bavail) * uint64(st.Bsize), nil
-}
 
 // Capture polls until ctx is cancelled (nil error) or the disk gets full (ErrLowDisk).
 func Capture(ctx context.Context, o CaptureOptions) error {
@@ -99,7 +91,7 @@ func Capture(ctx context.Context, o CaptureOptions) error {
 		o.Now = time.Now
 	}
 	if o.FreeFunc == nil {
-		o.FreeFunc = FreeBytes
+		o.FreeFunc = sqlitedrv.FreeIn
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...interface{}) {}

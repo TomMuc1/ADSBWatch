@@ -124,16 +124,10 @@ func TestAlarmAndMailDefaults(t *testing.T) {
 	if p := c.Validate(); len(p) != 0 {
 		t.Errorf("defaults invalid: %v", p)
 	}
-	if srv, port, sec, ok := MailPresets("gmx"); !ok || srv != "mail.gmx.net" || port != 587 || sec != "starttls" {
-		t.Errorf("gmx preset: %v %v %v %v", srv, port, sec, ok)
-	}
-	if _, _, _, ok := MailPresets("custom"); ok {
-		t.Error("custom must have no preset")
-	}
 }
 
 func validRule() AlarmRule {
-	return AlarmRule{Name: "Nah", Enabled: true, RadiusKm: 2, HeightFromM: 0, HeightToM: 1000, LockoutMin: 30}
+	return AlarmRule{Name: "Nah", Enabled: true, Store: true, RadiusKm: 2, HeightFromM: 0, HeightToM: 1000, LockoutMin: 30}
 }
 
 func TestAlarmRuleValidation(t *testing.T) {
@@ -202,7 +196,10 @@ func TestPasswordInConfigFile(t *testing.T) {
 	if s.MailPasswordSet() {
 		t.Fatal("password must start unset")
 	}
-	if err := s.SetMailPassword("geheim-123"); err != nil {
+	setPassword := func(s *Store, p string) error {
+		return s.Change(func(_ *Config, pw *string) error { *pw = p; return nil })
+	}
+	if err := setPassword(s, "geheim-123"); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, FileName)
@@ -236,8 +233,8 @@ func TestPasswordInConfigFile(t *testing.T) {
 	if err != nil || s2.MailPassword() != "geheim-123" || s2.Get().Zone.HeightToM != 1500 {
 		t.Fatalf("reload: %v", err)
 	}
-	// SetMailPassword keeps the other settings and "" removes the field.
-	if err := s2.SetMailPassword(""); err != nil || s2.MailPasswordSet() {
+	// A new password keeps the other settings and "" removes the field.
+	if err := setPassword(s2, ""); err != nil || s2.MailPasswordSet() {
 		t.Fatal("clearing password failed")
 	}
 	b, _ = os.ReadFile(cfgPath)
@@ -830,6 +827,55 @@ func importInto(t *testing.T, s *Store, backup []byte) *Store {
 	return n
 }
 
+// A backup from before a switch says nothing about it: the one of this device stays.
+func TestImportKeepsNewSwitches(t *testing.T) {
+	type switches struct{ daily, reception, mail bool }
+	for _, x := range []struct {
+		backup     string
+		here, want switches
+	}{
+		{`{}`, switches{false, false, true}, switches{false, false, true}},
+		{`{"alarm":{"rules":[],"system_alarms":true}}`, switches{false, false, true}, switches{false, false, true}},
+		{`{"alarm":{"reception":false},"update":{}}`, switches{true, true, true}, switches{true, false, true}},
+		{`{"alarm":{"reception":true,"reception_mail":false},"update":{"daily":true}}`, switches{false, false, true}, switches{true, true, false}},
+		{`{"Alarm":{"Reception":false,"RECEPTION_MAIL":true},"Update":{"Daily":false}}`, switches{true, true, false}, switches{false, false, true}},
+	} {
+		s := openJSON(t, `{}`)
+		c := s.Get()
+		c.Update.Daily, c.Alarm.Reception, c.Alarm.ReceptionMail = x.here.daily, x.here.reception, x.here.mail
+		if err := s.Update(c); err != nil {
+			t.Fatal(err)
+		}
+		c = importInto(t, s, []byte(x.backup)).Get()
+		if got := (switches{c.Update.Daily, c.Alarm.Reception, c.Alarm.ReceptionMail}); got != x.want {
+			t.Errorf("%s into %v: %v, want %v", x.backup, x.here, got, x.want)
+		}
+	}
+}
+
+// Rules and backups from before the switch store the flight of every alert, as they did then.
+func TestRuleStoreDefault(t *testing.T) {
+	const rules = `{"alarm":{"rules":[{"name":"old","radius_km":1,"height_to_m":9},{"name":"off","radius_km":1,"height_to_m":9,"store":false},{"name":"on","radius_km":1,"height_to_m":9,"store":true}]}}`
+	check := func(what string, s *Store) {
+		t.Helper()
+		r := s.Get().Alarm.Rules
+		if len(r) != 3 || !r[0].Store || r[1].Store || !r[2].Store {
+			t.Errorf("%s: %+v", what, r)
+		}
+	}
+	s := openJSON(t, rules)
+	check("settings", s)
+	if err := s.Update(s.Get()); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(filepath.Dir(s.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("saved", again)
+	check("backup", importInto(t, openJSON(t, `{}`), []byte(rules)))
+}
+
 // The page is told which field is wrong.
 func TestFieldsOfProblems(t *testing.T) {
 	c := Default()
@@ -860,7 +906,11 @@ func TestFieldsOfProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, f := range fieldOf {
-		if strings.HasPrefix(key, "err.rule.") {
+		if strings.HasPrefix(key, "err.push.") && key != "err.push.max" {
+			if !strings.Contains(string(html), `data-f="`+f+`"`) {
+				t.Errorf("%s: no field %s in a target", key, f)
+			}
+		} else if strings.HasPrefix(key, "err.rule.") {
 			if f != "einsatz" && !strings.Contains(string(html), `["`+f+`"`) {
 				t.Errorf("%s: no field %s in a rule", key, f)
 			}

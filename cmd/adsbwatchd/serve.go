@@ -37,6 +37,7 @@ import (
 	"adsbwatch/internal/store"
 	"adsbwatch/internal/sysinfo"
 	"adsbwatch/internal/tracker"
+	"adsbwatch/internal/update"
 	"adsbwatch/internal/web"
 	"adsbwatch/internal/zone"
 )
@@ -59,6 +60,29 @@ func lockFolder(dir string) (release func(), err error) {
 		return nil, fmt.Errorf("%s is in use by another adsbwatchd", dir)
 	}
 	return func() { f.Close() }, nil
+}
+
+// receiverMark is the mark in the reception curves for a finished job of our receiver; kind is "" where the job has
+// not changed the reception. st is the state after it, err why there is none.
+func receiverMark(action string, st ownreceiver.State, err error) (kind, text string) {
+	const ours = "dump1090-aw"
+	switch {
+	case action == "remove":
+		return store.MarkReceiver, i18n.PackKey("event.own_removed")
+	case action == "enable" && err != nil:
+		return store.MarkReceiver, i18n.PackKey("event.own_enabled")
+	case action == "disable" && (err != nil || st.InUse == "none"):
+		return store.MarkReceiver, i18n.PackKey("event.own_disabled")
+	case action == "disable":
+		return store.MarkReceiver, i18n.PackKey("mark.receiver", "receiver", st.InUse)
+	case err != nil || st.InUse != ours:
+		return "", ""
+	case action == "enable" || action == "update":
+		return store.MarkReceiver, i18n.PackKey("mark.receiver", "receiver", ours+" "+st.Installed)
+	case action == "gain":
+		return store.MarkGain, i18n.PackKey("mark.gain", "gain", st.Gain)
+	}
+	return "", ""
 }
 
 // cmdServe runs poller, tracker and the web server.
@@ -211,8 +235,8 @@ func cmdServe(args []string) (err error) {
 	}
 
 	// In-memory copy of the newest alarms, used while the database is unreachable. The durable
-	// log is the `alarms` table; the old alarmlog.ndjson is imported once by the writer.
-	proto, _ := alarm.OpenProtocol("", 1000)
+	// log is the `alarms` table.
+	proto := alarm.NewProtocol(1000)
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
 	if err != nil {
 		return fmt.Errorf("port %d not available: %w", *port, err)
@@ -231,6 +255,11 @@ func cmdServe(args []string) (err error) {
 	// What is known about downloads, free space and damage; needed before the databases are opened, which creates
 	// those that are not there.
 	bstate := &backup.StateFile{Path: filepath.Join(dir, backup.StateName)}
+	_, dbErr := os.Stat(cs.DBPath())
+	newVersion, err := bstate.Runs(version, dbErr == nil || bstate.Load().FirstStart != 0)
+	if err != nil {
+		log.Printf("version: %v", err)
+	}
 	if err := bstate.Started(time.Now()); err != nil {
 		log.Printf("backup: %v", err)
 	}
@@ -284,7 +313,6 @@ func cmdServe(args []string) (err error) {
 	wr.House = fc.House
 	wr.FormDay = query.FormDay
 	wr.FormHour = query.FormHour
-	wr.Legacy = filepath.Join(dir, "alarmlog.ndjson")
 	wr.Enrich = func(hex string) (string, string, string, string, string) {
 		in := ac.Get(hex)
 		d := in.TypeDesc
@@ -307,6 +335,10 @@ func cmdServe(args []string) (err error) {
 		fc.Resume(bs)
 	}
 	wr.StartCounting(time.Now())
+	if newVersion {
+		// Not waited for: the conversion after an update from 1.x can keep the file busy.
+		safe.Go("mark", func() { wr.AutoMark(time.Now(), store.MarkVersion, i18n.PackKey("mark.version", "version", version)) })
+	}
 	if restored != nil {
 		reportRestore(wr, bstate, restored)
 		// Only new aircraft data changes what is known about the overflights: those of another Pi would lose
@@ -325,6 +357,8 @@ func cmdServe(args []string) (err error) {
 	}
 	acEvent := unusableEvent(acdb.FileName, wr.SystemEvent)
 	acEvent(ac.Unusable())
+	listEvent := unusableEvent(reflist.FileName, wr.SystemEvent)
+	listEvent(refs.Unusable())
 	if pwReset {
 		log.Printf("settings password removed (%s)", config.ResetPasswordFile)
 		wr.SystemEvent(time.Now(), "info", i18n.PackKey("event.settings_password_reset"))
@@ -348,6 +382,12 @@ func cmdServe(args []string) (err error) {
 	sys := sysinfo.NewSystem() // load, temperature, ... of this computer (Linux only)
 	own := ownreceiver.NewControl(*runDir)
 	own.House = fc.House
+	own.Targets = func() (string, bool) { c := cs.Get(); return c.PushLine(), c.Push != nil }
+	own.Push() // a backup may have been restored
+	// Not at every start: a location set by hand in the receiver stays.
+	if restored.Has(backup.KindSettings) {
+		own.Locate()
+	}
 	own.Finished = func(j ownreceiver.Job) {
 		log.Printf("receiver: %s has ended, worked: %v", j.Action, j.OK())
 		if source != nil {
@@ -359,24 +399,47 @@ func cmdServe(args []string) (err error) {
 		} else if ok {
 			wr.SystemEvent(time.Now(), "info", i18n.PackKey(key))
 		}
+		if j.OK() {
+			st, err := own.State()
+			if kind, text := receiverMark(j.Action, st, err); kind != "" {
+				wr.AutoMark(time.Now(), kind, text)
+			}
+		}
 	}
 	cs.Subscribe(func(old, n config.Config) {
 		same := func(a, b *float64) bool { return a == b || a != nil && b != nil && *a == *b }
 		if !same(old.House.Lat, n.House.Lat) || !same(old.House.Lon, n.House.Lon) {
 			own.Locate()
 		}
+		if old.PushLine() != n.PushLine() || old.Push == nil && n.Push != nil {
+			own.Push()
+		}
 	})
 	machine := zone.New()
-	var inZone atomic.Int32 // aircraft in the zone, written by the tick loop, read by /api/status
+	var unfinished atomic.Int64 // first minute not stored completely, written by the tick loop
+	var inZone atomic.Int32     // aircraft in the zone, written by the tick loop, read by /api/status
 	sigs, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, end := context.WithCancel(sigs)
 	defer end()
 	var restarting atomic.Bool
-	pages := &web.Server{Ctx: ctx, Restored: restored, Paths: func() backup.Paths { return backup.Paths{Settings: dir, DB: cs.DBPath()} },
-		Restart: func(kinds []backup.Kind) {
+	updates := &update.Checker{Version: version, Schemas: schemas(), Enabled: func() bool { return cs.Get().Update.Daily },
+		Load: func() update.Memory { return bstate.Load().Update },
+		Save: func(m update.Memory) {
+			if err := bstate.Update(func(s *backup.State) { s.Update = m }); err != nil {
+				log.Printf("update: %v", err)
+			}
+		}}
+	updateDir := filepath.Join(*runDir, filepath.Base(update.DefaultRunDir))
+	pages := &web.Server{Ctx: ctx, Update: updates, UpdateDir: updateDir, UpdateFree: func() (uint64, error) { return store.FreeBytes("/var") }, Restored: restored, Paths: func() backup.Paths { return backup.Paths{Settings: dir, DB: cs.DBPath()} },
+		Restart: func(kinds []backup.Kind, cleared bool) {
 			var gone backup.Result // what waits for these files belongs to the previous ones
 			gone.Kinds = kinds
+			if !cleared { // if the new files turn out to be unusable, the previous ones come back
+				if err := wr.OpenFiles(time.Now()); err != nil {
+					log.Printf("write before a restore: %v", err)
+				}
+			}
 			wr.Discard(gone.Has(backup.KindOverflights), gone.Has(backup.KindMetrics))
 			if gone.Has(backup.KindAircraft) {
 				ac.Discard()
@@ -396,17 +459,17 @@ func cmdServe(args []string) (err error) {
 			for _, f := range []struct {
 				name string
 				err  error
-			}{{filepath.Base(cs.DBPath()), main}, {filepath.Base(store.MetricsPath(cs.DBPath())), metrics}, {acdb.FileName, ac.Unusable()}} {
+			}{{filepath.Base(cs.DBPath()), main}, {filepath.Base(store.MetricsPath(cs.DBPath())), metrics}, {acdb.FileName, ac.Unusable()}, {reflist.FileName, refs.Unusable()}} {
 				if f.err != nil {
 					names = append(names, f.name)
 				}
 			}
 			return names
 		},
-		Query: &query.Q{Src: wr, Passes: wr},
+		Query: &query.Q{Src: wr, Passes: wr, Unfinished: unfinished.Load}, Marks: wr,
 		DBStatus: func() web.DBStatusDTO {
 			st := wr.Status()
-			return web.DBStatusDTO{OK: st.OK, Full: st.Full, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush), Writing: st.Writing}
+			return web.DBStatusDTO{OK: st.OK, Full: st.Full, Error: st.Error, Buffered: st.Buffered, Dropped: st.Dropped, Path: st.Path, NextFlushMS: nextMS(st.NextFlush), Writing: st.Writing, Writes: st.Writes}
 		}}
 	// The requests end with the service: the live stream at once, a backup being made, too.
 	srv := &http.Server{Handler: pages.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -414,6 +477,18 @@ func cmdServe(args []string) (err error) {
 		safe.Go("receiver source", func() { source.Run(ctx) })
 	}
 	safe.Go("receiver jobs", func() { own.Run(ctx) })
+	safe.Go("update result", func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			reportUpdate(updateDir, bstate, wr.SystemEvent)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
 	safe.Go("poller", func() { p.Run(ctx) })
 	safe.Go("receiver statistics", func() { recvStats.Run(ctx) })
 	eng := alarm.NewEngine(cs)
@@ -480,13 +555,14 @@ func cmdServe(args []string) (err error) {
 					// Ended periods every second, the open ones once a minute: what a power
 					// failure costs is the same as with the old figures.
 					wr.AddBlocks(fc.Closed(now))
+					unfinished.Store(fc.Unfinished())
 					if d := now.Sub(openWritten); d >= time.Minute || d < 0 {
 						openWritten = now
 						wr.AddBlocks(fc.Open())
 					}
 					gate.Hold()
 					defer gate.Release() // after the overflights below
-					fired := eng.Tick(all, now)
+					alerted := eng.Tick(all, now)
 					for _, a := range all { // fills aircraft.db from aircraft.json or in the background
 						if in, ok := acdb.InfoFromAircraft(a.Aircraft); ok {
 							ac.Offer(a.Hex, in)
@@ -496,7 +572,7 @@ func cmdServe(args []string) (err error) {
 					}
 					if zp, ok := zone.ParamsFrom(cs.Get()); ok {
 						zp.Aircraft = func(t *tracker.Track) selection.Aircraft { return ac.Peek(t.Hex).Aircraft(t) }
-						wr.Add(machine.Tick(all, now, zp, fired...))
+						wr.Add(machine.Tick(all, now, zp, alerted...))
 						inZone.Store(int32(machine.InZone()))
 					} else {
 						wr.Add(machine.CloseAll(now)) // the house was removed: nothing would end them
@@ -530,6 +606,12 @@ func cmdServe(args []string) (err error) {
 			log.Printf("weekly summary: %v", err)
 		}
 	})
+	healthDone := everyMinute(ctx, "reception check", func(now time.Time) {
+		if err := eng.ReceptionTick(&query.Q{Src: wr, Passes: wr}, wr, bstate, now); err != nil && err != store.ErrNoDB {
+			log.Printf("reception check: %v", err)
+		}
+	})
+	updateDone := everyMinute(ctx, "new version", func(now time.Time) { updates.Tick(ctx, now) })
 	up := &upkeep{started: time.Now(), wr: wr, cs: cs, state: bstate, eng: eng, files: checked, changed: pages.OverflightsChanged}
 	maintDone := everyMinute(ctx, "maintenance", func(now time.Time) { up.tick(ctx, now) })
 	flushDone := make(chan struct{})
@@ -551,6 +633,7 @@ func cmdServe(args []string) (err error) {
 						log.Printf("aircraft database: %v", err)
 					}
 					acEvent(ac.Unusable())
+					listEvent(refs.Unusable())
 					logx.Debugf("write tick: %d positions buffered", wr.Status().Buffered)
 				})
 			}
@@ -574,6 +657,8 @@ func cmdServe(args []string) (err error) {
 	<-spaceDone
 	<-damageDone
 	<-weekDone
+	<-healthDone
+	<-updateDone
 	<-maintDone
 	<-tickDone   // the zone machine is single-goroutine: wait before touching it
 	refs.Close() // stops a running import; before the databases it works on are closed
@@ -638,6 +723,29 @@ func reportRestore(wr *store.Writer, st *backup.StateFile, r *backup.Result) {
 		wr.SystemEvent(now, "warn", i18n.PackKey("event.limit_off", "gb", r.LimitGB))
 	}
 	replaced = r.Kinds
+}
+
+// reportUpdate records the result of an update as a system event, once.
+func reportUpdate(dir string, st *backup.StateFile, event func(time.Time, string, string)) {
+	p, ok := update.ReadProgress(dir)
+	if !ok || p.Running() || p.StartedMS == st.Load().UpdateReported {
+		return
+	}
+	if err := st.Update(func(s *backup.State) { s.UpdateReported = p.StartedMS }); err != nil {
+		log.Printf("update: %v", err) // the next look would repeat it
+		return
+	}
+	switch p.Outcome(version) {
+	case update.ResultDone:
+		event(time.Now(), "info", i18n.PackKey("event.update_done", "version", p.Version))
+	case update.ResultCancelled:
+	default:
+		if p.Version == "" { // "adsbwatchd update" in the terminal did not get to know it
+			event(time.Now(), "warn", i18n.PackKey("event.update_failed_early", "error", p.Error))
+			return
+		}
+		event(time.Now(), "warn", i18n.PackKey("event.update_failed", "version", p.Version, "error", p.Error))
+	}
 }
 
 // systemValues picks the values of this computer that are kept over time.

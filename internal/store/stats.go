@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/units"
 )
 
@@ -158,11 +159,6 @@ type Stats struct {
 	Lists    StatLists   `json:"lists"`
 }
 
-func startOfDay(t time.Time, loc *time.Location) time.Time {
-	y, m, d := t.In(loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, loc)
-}
-
 // stepStart returns the start of the step that contains t.
 func stepStart(t time.Time, loc *time.Location, step string) time.Time {
 	switch step {
@@ -171,25 +167,26 @@ func stepStart(t time.Time, loc *time.Location, step string) time.Time {
 		l := t.In(loc)
 		return l.Add(-time.Duration(l.Minute())*time.Minute - time.Duration(l.Second())*time.Second - time.Duration(l.Nanosecond()))
 	case StepWeek:
-		d := startOfDay(t, loc)
-		return d.AddDate(0, 0, -mondayFirst(d.Weekday()))
+		return clock.AddDays(t, -mondayFirst(t.In(loc).Weekday()), loc)
 	case StepMonth:
 		y, m, _ := t.In(loc).Date()
-		return time.Date(y, m, 1, 0, 0, 0, 0, loc)
+		return clock.DayStart(y, m, 1, loc)
 	}
-	return startOfDay(t, loc)
+	return clock.DayOf(t, loc)
 }
 
-func nextStep(t time.Time, step string, n int) time.Time {
+// nextStep returns the start of the step n steps after the one starting at t.
+func nextStep(t time.Time, loc *time.Location, step string, n int) time.Time {
 	switch step {
 	case StepHour:
 		return t.Add(time.Duration(n) * time.Hour)
 	case StepWeek:
-		return t.AddDate(0, 0, 7*n)
+		return clock.AddDays(t, 7*n, loc)
 	case StepMonth:
-		return t.AddDate(0, n, 0)
+		y, m, _ := t.In(loc).Date()
+		return clock.DayStart(y, m+time.Month(n), 1, loc)
 	}
-	return t.AddDate(0, 0, n)
+	return clock.AddDays(t, n, loc)
 }
 
 func mondayFirst(w time.Weekday) int { return (int(w) + 6) % 7 }
@@ -197,30 +194,30 @@ func mondayFirst(w time.Weekday) int { return (int(w) + 6) % 7 }
 // window returns the start of a range, its step and the length of the comparison window
 // in days (0 = no comparison). first is the first stored pass, zero without one.
 func window(now, first time.Time, loc *time.Location, rng string) (from time.Time, step string, back int) {
-	today := startOfDay(now, loc)
+	today := clock.DayOf(now, loc)
 	switch rng {
 	case Range24h:
 		return stepStart(now, loc, StepHour).Add(-23 * time.Hour), StepHour, 1
 	case Range7d:
-		return today.AddDate(0, 0, -6), StepDay, 7
+		return clock.AddDays(now, -6, loc), StepDay, 7
 	case Range90d:
-		return today.AddDate(0, 0, -89), StepDay, 90
+		return clock.AddDays(now, -89, loc), StepDay, 90
 	case Range1y:
-		return stepStart(now, loc, StepWeek).AddDate(0, 0, -51*7), StepWeek, 52 * 7
+		return nextStep(stepStart(now, loc, StepWeek), loc, StepWeek, -51), StepWeek, 52 * 7
 	case RangeMax:
 		// From the oldest pass on, with steps that make a readable number of columns.
 		if first.IsZero() || first.After(now) {
 			first = now
 		}
 		step = StepDay
-		if day := startOfDay(first, loc); day.Before(today.AddDate(-2, 0, 0)) {
+		if day := clock.DayOf(first, loc); day.Before(today.AddDate(-2, 0, 0)) {
 			step = StepMonth
-		} else if day.Before(today.AddDate(0, 0, -89)) {
+		} else if day.Before(clock.AddDays(now, -89, loc)) {
 			step = StepWeek
 		}
 		return stepStart(first, loc, step), step, 0
 	}
-	return today.AddDate(0, 0, -29), StepDay, 30
+	return clock.AddDays(now, -29, loc), StepDay, 30
 }
 
 // topList keeps the listLen passes with the smallest values; of equal ones the earlier added.
@@ -496,7 +493,7 @@ func (d *DB) stats(ctx context.Context, now time.Time, loc *time.Location, rng, 
 		lead = avgDays - 1
 	}
 	var bounds []int64
-	for t := nextStep(from, step, -lead); !t.After(now); t = nextStep(t, step, 1) {
+	for t := nextStep(from, loc, step, -lead); !t.After(now); t = nextStep(t, loc, step, 1) {
 		bounds = append(bounds, t.UnixMilli())
 	}
 	n := len(bounds) - lead
@@ -505,11 +502,12 @@ func (d *DB) stats(ctx context.Context, now time.Time, loc *time.Location, rng, 
 
 	var prevFrom, prevTo int64
 	if back > 0 && !first.IsZero() {
-		shift := func(t time.Time) time.Time { return t.In(loc).AddDate(0, 0, -back) }
+		shift, pf := func(t time.Time) time.Time { return t.In(loc).AddDate(0, 0, -back) }, clock.AddDays(from, -back, loc)
 		if rng == Range24h { // hours, so that the windows never overlap when the clocks change
 			shift = func(t time.Time) time.Time { return t.Add(-24 * time.Hour) }
+			pf = shift(from)
 		}
-		if pf := shift(from); !first.After(pf) {
+		if !first.After(pf) {
 			s.Prev = &StatTotals{}
 			prevFrom, prevTo = pf.UnixMilli(), shift(now).UnixMilli()
 		}
@@ -780,7 +778,7 @@ func (d *DB) stats(ctx context.Context, now time.Time, loc *time.Location, rng, 
 
 	var firstDay time.Time
 	if !first.IsZero() && !first.After(now) {
-		firstDay = startOfDay(first, loc)
+		firstDay = clock.DayOf(first, loc)
 	}
 	if lead > 0 {
 		mean := func(v []int) []*float64 {
@@ -809,8 +807,8 @@ func (d *DB) stats(ctx context.Context, now time.Time, loc *time.Location, rng, 
 		}
 		var weekdays [7]int
 		days := 0
-		for t := startOfDay(start, loc); !t.After(now); t = t.AddDate(0, 0, 1) {
-			weekdays[mondayFirst(t.Weekday())]++
+		for t := clock.DayOf(start, loc); !t.After(now); t = clock.AddDays(t, 1, loc) {
+			weekdays[mondayFirst(t.In(loc).Weekday())]++
 			days++
 		}
 		s.Days = days

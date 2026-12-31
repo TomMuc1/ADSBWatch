@@ -59,7 +59,7 @@ func packList(tx *sql.Tx, day int64) error {
 		} else if ts[i] < ts[i-1] || ts[i] == ts[i-1] && id <= ids[i-1] {
 			return fmt.Errorf("overflights out of order at id %d", id)
 		}
-		minID = min64(minID, id)
+		minID = min(minID, id)
 	}
 	for i := range ids {
 		ids[i] -= minID

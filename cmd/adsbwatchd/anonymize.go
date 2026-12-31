@@ -12,6 +12,7 @@ import (
 	"adsbwatch/internal/record"
 )
 
+// parseCenter reads a place given as "lat,lon".
 func parseCenter(s string) (lat, lon float64, err error) {
 	parts := strings.Split(s, ",")
 	if len(parts) == 2 {
@@ -22,7 +23,7 @@ func parseCenter(s string) (lat, lon float64, err error) {
 			return lat, lon, nil
 		}
 	}
-	return 0, 0, fmt.Errorf("invalid --center %q, expected lat,lon in degrees", s)
+	return 0, 0, fmt.Errorf("invalid place %q, expected lat,lon in degrees", s)
 }
 
 func cmdAnonymize(args []string) error {

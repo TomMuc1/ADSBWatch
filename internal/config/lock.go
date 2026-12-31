@@ -103,7 +103,7 @@ func (s *Store) SetSettingsPassword(p string) error {
 	defer s.mu.Unlock()
 	fd := s.data(s.cur)
 	fd.SettingsPassword, fd.SettingsSecret = hash, secret
-	if err := s.writeSecrets(fd, "settings_password", "settings_secret"); err != nil {
+	if err := s.writeFields(fd, "settings_password", "settings_secret"); err != nil {
 		return err
 	}
 	s.lockHash, s.lockSecret = hash, secret

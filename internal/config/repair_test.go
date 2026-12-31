@@ -205,19 +205,16 @@ func TestInvalidAndOldLinks(t *testing.T) {
 		t.Errorf("links: %+v", s.Get().Display.Links)
 	}
 	// Password changes touch only their own fields.
-	if err := s.SetMailPassword("test-secret"); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.SetSettingsPassword(""); err != nil {
 		t.Fatal(err)
 	}
 	f := readConfig(t, filepath.Dir(s.path))
-	for _, want := range []string{`"port": 80`, "example.com", "test-secret"} {
+	for _, want := range []string{`"port": 80`, "example.com", "old-secret"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("lacks %q:\n%s", want, f)
 		}
 	}
-	for _, gone := range []string{"old-secret", "settings_password", "links_version"} {
+	for _, gone := range []string{"settings_password", "links_version"} {
 		if strings.Contains(f, gone) {
 			t.Errorf("holds %q:\n%s", gone, f)
 		}
@@ -280,9 +277,61 @@ func TestByteOrderMark(t *testing.T) {
 
 func TestWebAddress(t *testing.T) {
 	for a, want := range map[string]bool{"http://localhost:8080/data/aircraft.json": true, "https://[::1]:65535/a": true, "http://pi/a": true,
-		"http://localhost:99999/a": false, "http://localhost:0/a": false, "http://:8080/a": false, "ftp://pi/a": false, "http://pi:x/a": false, "": false} {
-		if webAddress(a) != want {
+		"http://localhost:99999/a": false, "http://localhost:0/a": false, "http://:8080/a": false, "ftp://pi/a": false, "http://pi:x/a": false, "http://user:secret@pi/a": false, "http://user@pi/a": false, "": false} {
+		if WebAddress(a) != want {
 			t.Errorf("%q: %v", a, !want)
 		}
+	}
+}
+
+// The message says that the login is the reason, in every language, and does not repeat it.
+func TestReceiverLoginRefused(t *testing.T) {
+	for a, key := range map[string]string{"http://user:secret@192.168.1.10/data/aircraft.json": "err.cfg.receiver_login",
+		"http://user:sec%ret@192.168.1.10/a": "err.cfg.receiver_login", "http://user:sec/ret@192.168.1.10/a": "err.cfg.receiver_login",
+		"user:secret@192.168.1.10/a": "err.cfg.receiver_login", "ftp://192.168.1.10/a": "err.cfg.receiver_url"} {
+		s := openJSON(t, `{"receiver":{"url":"`+a+`"}}`)
+		p := s.Problems()
+		if len(p) != 1 || p[0].(*i18n.Error).Key != key || s.Get().Receiver.URL != Default().Receiver.URL {
+			t.Errorf("%s: %v, %s", a, p, s.Get().Receiver.URL)
+			continue
+		}
+		if f := (&ValidationError{Problems: p}).Fields(); f[0] != "receiver.url" {
+			t.Errorf("%s: field %q", a, f)
+		}
+		texts := map[string]bool{}
+		for _, l := range i18n.Langs {
+			text := i18n.Unpack(l, i18n.Pack(p[0]))
+			if texts[text] = true; strings.Contains(text, "sec") {
+				t.Errorf("%s: %s", l, text)
+			}
+		}
+		if len(texts) != len(i18n.Langs) {
+			t.Errorf("%s: %d texts for %d languages", a, len(texts), len(i18n.Langs))
+		}
+	}
+}
+
+// Loading an aircraft list saves its addresses, nothing else: what the file holds otherwise is still there to be
+// repaired, and the page goes on naming it.
+func TestChangeFieldKeepsInvalidValues(t *testing.T) {
+	s := openJSON(t, `{"web":{"port":80},"database":{"max_gb":99},"reflist":{"urls":["ftp://example.com/a"]}}`)
+	if n := len(s.Problems()); n != 3 {
+		t.Fatalf("%d problems", n)
+	}
+	if err := s.ChangeField("reflist.urls", func(c *Config) { c.Reflist.URLs = []string{"http://example.com/new.csv"} }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangeField("reflist.urls", func(c *Config) { c.Reflist.URLs = []string{"file:///x"} }); err == nil {
+		t.Error("invalid address saved")
+	}
+	f := readConfig(t, filepath.Dir(s.path))
+	if !strings.Contains(f, `"port": 80`) || !strings.Contains(f, `"max_gb": 99`) || !strings.Contains(f, "new.csv") || strings.Contains(f, "ftp:") {
+		t.Errorf("file:\n%s", f)
+	}
+	if n := len(s.Problems()); n != 2 || s.Get().Web.Port != 8090 {
+		t.Errorf("%d problems left, port %d", n, s.Get().Web.Port)
+	}
+	if err := s.Update(s.Get()); err != nil || len(s.Problems()) != 0 {
+		t.Errorf("saved: %v, %v", err, s.Problems())
 	}
 }

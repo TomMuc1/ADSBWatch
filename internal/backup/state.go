@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/update"
 )
 
 // StateName is the file in the data folder.
@@ -49,6 +50,14 @@ type State struct {
 	DamageListed bool   `json:"damage_listed,omitempty"`
 	// WeekDone is the Monday (2006-01-02) of the week whose weekly mail has gone out, "" = not known.
 	WeekDone string `json:"week_done,omitempty"`
+	// Version is the version of ADSBWatch that ran last, "" = not known (2.0 and before).
+	Version string `json:"version,omitempty"`
+	// Worse is the reported time of a reception worse than usual, empty = none.
+	Worse Worse `json:"worse"`
+	// Update is the last search for a new version of ADSBWatch.
+	Update update.Memory `json:"update"`
+	// UpdateReported is the start (Unix ms) of the last update whose result is in the system events.
+	UpdateReported int64 `json:"update_reported,omitempty"`
 	// Known is the folder in which the databases were seen, and Seen which. Missing are those that had gone at a start
 	// and were created anew, with the time (Unix ms), until they are restored or cleared or a backup is downloaded.
 	Known   string  `json:"known,omitempty"`
@@ -56,6 +65,19 @@ type State struct {
 	Missing PerFile `json:"missing"`
 	// Exchange is what the last restore or "Clear" has done, until the service has reported it.
 	Exchange *exchange `json:"exchange,omitempty"`
+}
+
+// Worse says since when the reception is worse than usual (roughly) and when that was noticed (Unix ms), what was
+// usual, by how many per cent both values were lower then, and the last mark before (text of store.Mark).
+type Worse struct {
+	Since      int64   `json:"since,omitempty"`
+	At         int64   `json:"at,omitempty"`
+	UsualRange float64 `json:"usual_range,omitempty"`
+	UsualPerAc float64 `json:"usual_per_ac,omitempty"`
+	RangeLess  int     `json:"range_less,omitempty"`
+	PerAcLess  int     `json:"per_ac_less,omitempty"`
+	Mark       string  `json:"mark,omitempty"`
+	Mailed     bool    `json:"mailed,omitempty"` // the mail about it is out
 }
 
 // exchange is the stored form of a Result.
@@ -196,6 +218,9 @@ func (f *StateFile) Reported(kinds ...Kind) error {
 			if m := s.Missing.of(k); m != nil {
 				*m = 0
 			}
+			if k == KindMetrics {
+				s.Worse = Worse{}
+			}
 			if k == KindOverflights {
 				s.KeepSize, s.LimitBefore, s.Deleting = 0, "", false
 			}
@@ -236,6 +261,16 @@ func (f *StateFile) Started(now time.Time) error {
 			s.FirstStart = now.UnixMilli()
 		}
 	})
+}
+
+// Runs notes the version that runs now. changed reports whether another one ran before: a new installation is no
+// change; before says whether there were data already when no version is known.
+func (f *StateFile) Runs(version string, before bool) (changed bool, err error) {
+	err = f.Update(func(s *State) {
+		changed = s.Version != version && (s.Version != "" || before)
+		s.Version = version
+	})
+	return changed, err
 }
 
 // StateFile reads the state once and then keeps it in memory, so that a warning is not repeated when the

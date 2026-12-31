@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/units"
 )
 
@@ -159,7 +160,7 @@ func eachByItself(t *testing.T, d *DB, s *Stats, now time.Time, loc *time.Locati
 		lead = avgDays - 1
 	}
 	var bounds []int64
-	for t := nextStep(from, step, -lead); !t.After(now); t = nextStep(t, step, 1) {
+	for t := nextStep(from, loc, step, -lead); !t.After(now); t = nextStep(t, loc, step, 1) {
 		bounds = append(bounds, t.UnixMilli())
 	}
 	at := func(ts int64) int { return sort.Search(len(bounds), func(i int) bool { return bounds[i] > ts }) - 1 }
@@ -208,12 +209,12 @@ func eachByItself(t *testing.T, d *DB, s *Stats, now time.Time, loc *time.Locati
 	}
 	// The divisors do not depend on either: the days from the start on, the weekdays among them.
 	start := from
-	if f := startOfDay(time.UnixMilli(s.First), loc); f.After(start) {
+	if f := clock.DayOf(time.UnixMilli(s.First), loc); f.After(start) {
 		start = f
 	}
 	var weekdays [7]int
 	days := 0
-	for t := startOfDay(start, loc); !t.After(now); t = t.AddDate(0, 0, 1) {
+	for t := clock.DayOf(start, loc); !t.After(now); t = t.AddDate(0, 0, 1) {
 		weekdays[mondayFirst(t.Weekday())]++
 		days++
 	}
@@ -233,4 +234,29 @@ func eachByItself(t *testing.T, d *DB, s *Stats, now time.Time, loc *time.Locati
 		}
 	}
 	s.summarize()
+}
+
+// Where a day has no 00:00 because the clocks go forward then, every step still begins with a day of its own.
+func TestStepsWithoutMidnight(t *testing.T) {
+	for name, change := range map[string]string{"America/Santiago": "2026-09-06", "America/Havana": "2026-03-08", "Atlantic/Azores": "2026-03-29"} {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		day, _ := time.Parse("2006-01-02", change)
+		for _, after := range []int{0, 1, 5, 40} { // days from the change on
+			now := day.AddDate(0, 0, after).Add(18 * time.Hour)
+			for _, rng := range []string{Range7d, "30d", Range90d, Range1y, RangeMax} {
+				from, step, _ := window(now, now.AddDate(0, 0, -60), loc, rng)
+				last := ""
+				for n, at := 0, from; !at.After(now); n, at = n+1, nextStep(at, loc, step, 1) {
+					date := at.In(loc).Format("2006-01-02")
+					if date <= last || at.Add(-time.Second).In(loc).Format("2006-01-02") == date || n > 100 {
+						t.Fatalf("%s, %s, %d days after: step %v after %s", name, rng, after, at.In(loc), last)
+					}
+					last = date
+				}
+			}
+		}
+	}
 }

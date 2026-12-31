@@ -40,7 +40,7 @@ func randomFilter(r *rand.Rand, lo, hi int64) PassFilter {
 				f.OnlyAlarm = true
 			} else {
 				a, b := lo+r.Int63n(hi-lo), lo+r.Int63n(hi-lo)
-				f.From, f.To = time.UnixMilli(min64(a, b)), time.UnixMilli(a+b-min64(a, b))
+				f.From, f.To = time.UnixMilli(min(a, b)), time.UnixMilli(a+b-min(a, b))
 			}
 		}
 	}

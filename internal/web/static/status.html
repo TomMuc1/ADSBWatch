@@ -164,10 +164,19 @@ function hostRows(h) {
   if (h.decoder_uptime_s != null) r.push([t("status.host.decoder_uptime"), dur(h.decoder_uptime_s)]);
   rows($("rcv-dev"), r);
 }
+// A link behind the version when there is a newer one.
+function showNewVersion() {
+  var v = (window.hints.warnings || {}).new_version, row = $("svc").rows[0];
+  if (!v || !row || row.querySelector("a")) return;
+  var a = document.createElement("a"); a.href = I18N.url("settings.html") + "#update"; a.textContent = t("settings.update.new", {version:v});
+  row.cells[1].append(" · ", a);
+}
+document.addEventListener("hintschanged", showNewVersion);
 function refresh() {
   Promise.all([fetch("/api/status").then(function(r) { return r.json(); }), fetch("/api/system").then(function(r) { return r.json(); })]).then(function(x) {
     var st = x[0], sy = x[1]; $("err").textContent = "";
     rows($("svc"), [[t("status.version"), st.version ? t("status.version_bits", {version:st.version, bits:st.bits}) : "–"], [t("status.built_with"), String(sy.go_version).replace(/^go/, "Go ")], [t("status.uptime"), dur(sy.uptime_s)], [t("status.memory"), bytes(sy.mem_sys_bytes)]]);
+    showNewVersion();
     var rcv = [
       [t("status.state"), st.online ? t("status.online") : t("status.offline"), st.online ? "ok" : "bad"],
       [t("status.address"), st.url || "–"], [t("status.decoder"), decoder(st.source, st.receiver_host)], [t("status.msg_rate"), st.online ? I18N.num(st.msg_per_sec) : "–"], [t("status.aircraft"), !st.online ? "–" : t("status.aircraft_value", {total:st.aircraft, pos:st.with_position})],
@@ -201,7 +210,11 @@ function refresh() {
     rows($("db"), r);
     fileRows(sy.files, sy.acdb);
     events = sy; showEvents();
-  }).catch(function() { $("err").textContent = t("common.unreachable"); });
+  }).catch(function() { // without the service nothing here is current (SPEC 3)
+    $("err").textContent = t("common.unreachable");
+    ["svc", "rcv", "db"].forEach(function(id) { $(id).querySelectorAll("tr > :last-child").forEach(function(td) { td.textContent = "–"; td.className = ""; }); });
+    $("rcv-host").hidden = true;
+  });
 }
 // ---- system events: summary of 7 days, filter (kept in the browser), scrolling box ----
 var FILTER_KEY = "adsbwatch.status.events_filter", filter = "all", events = null, shown = null;

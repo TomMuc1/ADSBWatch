@@ -134,3 +134,26 @@ func fillDerived(f *Figures, a *acc, want func(metrics.Key) bool) {
 		f.Vals[k] = x
 	}
 }
+
+// held returns the values for keys of the hour of version 1.x the part lies in (Figures.Shown),
+// nil without one. Stored values that are there by minute are not held: a gap in them is one.
+func held(a *acc, keys []metrics.Key) map[metrics.Key]Value {
+	if a.hold == nil {
+		return nil
+	}
+	h := newAcc(a.hold.TS, a.hold.TS+a.hold.Span)
+	h.whole(a.hold, true)
+	h.unit(unitOf(a.hold))
+	f := figuresOf(h, started{}, keys)
+	out := map[metrics.Key]Value{}
+	for _, k := range keys {
+		derived := false
+		for _, d := range derivedKeys {
+			derived = derived || d == k
+		}
+		if v := f.Vals[k]; v.N > 0 && (derived || a.holdVals) {
+			out[k] = v
+		}
+	}
+	return out
+}

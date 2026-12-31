@@ -50,7 +50,7 @@ func TestInspect(t *testing.T) {
 	d, _ := Open(good)
 	d.SQL.Exec(`INSERT INTO passes(hex) VALUES ('a'),('b')`)
 	d.Close()
-	if fi := Inspect(good); !fi.Exists || !fi.Valid || fi.Passes != 2 || fi.Size == 0 {
+	if fi := Inspect(good); !fi.Exists || !fi.Valid || fi.Size == 0 {
 		t.Errorf("good: %+v", fi)
 	}
 	empty := filepath.Join(dir, "empty.db")

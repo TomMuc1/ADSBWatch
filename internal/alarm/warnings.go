@@ -12,8 +12,12 @@ import (
 	"adsbwatch/internal/backup"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
+	"adsbwatch/internal/mailer"
 	"adsbwatch/internal/store"
 )
+
+// warnPause is the time until a warning that could not be sent is tried again.
+const warnPause = 3 * time.Hour
 
 // SpaceTick warns once when the free space for the databases runs short (SPEC 8): a system event and, with
 // system alarms, a mail; again only after there was enough in between. With still less space it notes the size of
@@ -25,7 +29,7 @@ func (e *Engine) SpaceTick(d store.DiskInfo, used func() (int64, error), st *bac
 	}
 	s, cfg := st.Load(), e.Store.Get()
 	low := d.Low(s.LowSpace)
-	due, mailed, listed := warnState(cfg, low, s.SpaceMailed, s.SpaceListed)
+	due, on := e.warnDue(cfg, "mail.space_low.subject", low, lasting{s.SpaceMailed, s.SpaceListed}, now)
 	keep, deleted := s.KeepSize, s.DeletedBefore // of this moment; the maintenance and the checks may change them meanwhile
 	if !d.Replacing(keep > 0) {
 		keep = 0
@@ -53,10 +57,12 @@ func (e *Engine) SpaceTick(d store.DiskInfo, used func() (int64, error), st *bac
 			body += i18n.T(lang, "hint.space.deleted", "date", localDay(lang, deleted)) + "\n"
 		}
 		body += i18n.T(lang, "hint.space.why", "limit", strings.Replace(strconv.FormatFloat(float64(d.ReplaceBytes)/(1<<30), 'f', 1, 64), ".", i18n.T(lang, "fmt.decimal"), 1)) + "\n"
-		e.warn(cfg, now, "mail.space_low.subject", body)
+		e.warn(cfg, now, "mail.space_low.subject", body, func() error {
+			return st.Update(func(s *backup.State) { s.SpaceMailed = true })
+		})
 	}
 	if err := st.Update(func(now *backup.State) {
-		now.LowSpace, now.SpaceMailed, now.SpaceListed = low, mailed, listed
+		now.LowSpace, now.SpaceMailed, now.SpaceListed = low, now.SpaceMailed && on, on
 		if now.KeepSize == s.KeepSize {
 			now.KeepSize = keep
 		}
@@ -68,15 +74,22 @@ func (e *Engine) SpaceTick(d store.DiskInfo, used func() (int64, error), st *bac
 	}
 }
 
-// warnState says whether the warning about something that lasts (on) is due now, and what to remember: whether its
-// mail is out and whether it is in the alert log. While no mail can go out it is only listed, once; the mail
-// follows as soon as mails are on and there is a recipient.
-func warnState(cfg config.Config, on, mailed, listed bool) (due, nowMailed, nowListed bool) {
-	if !on || !cfg.Alarm.SystemAlarms {
-		return false, false, false
+// warning is the mail of a warning that is on its way (out), or when to try again after it could not be sent.
+type warning struct {
+	out   bool
+	again time.Time
+}
+
+// warnDue says whether the warning about something that lasts is due now, and whether it is on: it lasts and system
+// alarms are on. While no mail can go out it is only listed, once; the mail follows as soon as one can.
+func (e *Engine) warnDue(cfg config.Config, subject string, lasts bool, known lasting, now time.Time) (due, on bool) {
+	if !lasts || !cfg.Alarm.SystemAlarms {
+		return false, false
 	}
-	can := cfg.Mail.Send && len(cfg.Mail.Recipients) > 0
-	return !mailed && (can || !listed), mailed || can, true
+	e.warnMu.Lock()
+	defer e.warnMu.Unlock()
+	w := e.warns[subject]
+	return known.due(canMail(cfg)) && !w.out && !now.Before(w.again), true
 }
 
 // localDay formats a day given as 2006-01-02 for people.
@@ -140,7 +153,7 @@ func (e *Engine) CheckFiles(ctx context.Context, files []CheckedFile, st *backup
 // DamageTick sends one mail, with system alarms, while there is a damaged database. Call about once per minute.
 func (e *Engine) DamageTick(files []CheckedFile, st *backup.StateFile, now time.Time) {
 	s, cfg := st.Load(), e.Store.Get()
-	due, mailed, listed := warnState(cfg, s.Damage.Any(), s.DamageMailed, s.DamageListed)
+	due, on := e.warnDue(cfg, "mail.damage.subject", s.Damage.Any(), lasting{s.DamageMailed, s.DamageListed}, now)
 	if due {
 		lang, body := cfg.Language, ""
 		for _, f := range files {
@@ -148,23 +161,50 @@ func (e *Engine) DamageTick(files []CheckedFile, st *backup.StateFile, now time.
 				body += i18n.T(lang, "hint.damage.title", "name", filepath.Base(f.Path)) + ".\n"
 			}
 		}
-		e.warn(cfg, now, "mail.damage.subject", body+"\n"+i18n.T(lang, "hint.damage.what")+"\n"+i18n.T(lang, "hint.damage.until")+"\n")
+		e.warn(cfg, now, "mail.damage.subject", body+"\n"+i18n.T(lang, "hint.damage.what")+"\n"+i18n.T(lang, "hint.damage.until")+"\n", func() error {
+			return st.Update(func(now *backup.State) {
+				if now.Damage == s.Damage { // else there is news, which gets a mail of its own
+					now.DamageMailed = now.Damage.Any()
+				}
+			})
+		})
 	}
 	if err := st.Update(func(now *backup.State) {
-		if now.Damage == s.Damage { // else there is news, which gets a mail of its own
-			now.DamageMailed, now.DamageListed = mailed, listed
+		if now.Damage == s.Damage {
+			now.DamageMailed, now.DamageListed = now.DamageMailed && on, on
 		}
 	}); err != nil {
 		log.Printf("backup state: %v", err)
 	}
 }
 
-// warn sends a system mail with the address of the pages.
-func (e *Engine) warn(cfg config.Config, now time.Time, subject, body string) {
+// warn sends a system mail with the address of the pages. Once it is out sent notes that; until then, also after a
+// restart, the warning stays due. One that could not be sent is tried again after warnPause.
+func (e *Engine) warn(cfg config.Config, now time.Time, subject, body string, sent func() error) {
 	if e.BaseURL != nil {
 		if base := e.BaseURL(); base != "" {
 			body += "\n" + base + "/settings.html\n"
 		}
 	}
-	e.systemText(Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}, cfg, i18n.T(cfg.Language, subject), body)
+	set := func(w warning) {
+		e.warnMu.Lock()
+		e.warns[subject] = w
+		e.warnMu.Unlock()
+	}
+	can := canMail(cfg)
+	set(warning{out: can})
+	e.systemThen(Entry{Time: now, Rule: RuleSystem, Aircraft: "-", Recipients: cfg.Mail.Recipients}, cfg,
+		mailer.Message{Subject: i18n.T(cfg.Language, subject), Text: body}, func(done bool) {
+			switch {
+			case !can || done && !e.Store.Get().Mail.Send: // only listed, or mails were switched off meanwhile
+				set(warning{})
+			case !done:
+				set(warning{again: now.Add(warnPause)})
+			default:
+				if err := sent(); err != nil {
+					log.Printf("backup state: %v", err)
+				}
+				set(warning{})
+			}
+		})
 }

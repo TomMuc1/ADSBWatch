@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/i18n"
 )
@@ -59,7 +60,7 @@ func MaintDue(now, last, started time.Time, loc *time.Location) bool {
 	if last.After(now) {
 		last = time.Unix(0, 0)
 	}
-	if night := nightOf(now, loc); !now.Before(night) && started.Before(night) && last.Before(startOfDay(now, loc)) {
+	if night := nightOf(now, loc); !now.Before(night) && started.Before(night) && last.Before(clock.DayOf(now, loc)) {
 		return true
 	}
 	return now.Sub(started) >= catchUpAfter && now.Sub(last) > catchUpAge
@@ -142,7 +143,7 @@ func (w *Writer) tidy(d *DB, now time.Time, key string) (freePercent float64, va
 	} else if err != sql.ErrNoRows {
 		return freePercent, false, err
 	}
-	if now.Sub(time.UnixMilli(lastVac)) < vacuumEvery {
+	if age := now.Sub(time.UnixMilli(lastVac)); age >= 0 && age < vacuumEvery { // below 0: the clock was wrong
 		return freePercent, false, nil
 	}
 	if done, err := d.vacuum(); err != nil || !done {

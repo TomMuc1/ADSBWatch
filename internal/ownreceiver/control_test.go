@@ -129,6 +129,8 @@ func TestControlJobs(t *testing.T) {
 		done = append(done, j.Action+word)
 	}
 	lat, set := 50.25, false
+	targets, entered := "", false
+	c.Targets = func() (string, bool) { return targets, entered }
 	c.House = func() (float64, float64, bool) { return lat, -8.5, set }
 	expect := func(what, jobs, lines string) {
 		t.Helper()
@@ -168,8 +170,29 @@ func TestControlJobs(t *testing.T) {
 	set = true
 	c.watch(last)
 	expect("nor later", "", "")
+	c.Push()
+	last = c.watch(last)
+	expect("nobody has entered a target", "", "")
+	entered, targets = true, "a,1,beast_out [::1],2,beast_reduce_out"
+	c.Push()
+	h.set(`{"error":"busy"}`)
+	last = c.watch(last)
+	expect("targets", "", "push "+targets)
+	targets = ""
+	h.set(`{"ok":true}`)
+	last = c.watch(last)
+	expect("the newest ones after busy", "", "push")
+	h.job(t, `{"action":"update","started_ms":3,"running":false,"code":0}`)
+	last = c.watch(last)
+	expect("after an update", "update ok", "push")
+	h.job(t, `{"action":"enable","started_ms":4,"running":false,"code":0}`)
+	last = c.watch(last)
+	expect("both after switching on", "enable ok", "location 50.250000 -8.500000|push")
+	h.job(t, `{"action":"push","started_ms":5,"running":false,"code":0}`)
+	c.watch(last)
+	expect("its own job", "push ok", "")
 
-	if j, ok := c.Job(); !ok || j.Action != "disable" {
+	if j, ok := c.Job(); !ok || j.Action != "push" {
 		t.Errorf("last job: %+v %v", j, ok)
 	}
 	old := time.Now().Add(-2 * keepJob)
@@ -231,6 +254,7 @@ func TestControlAnswerBeforeTheEnd(t *testing.T) {
 // A helper that was killed leaves its job noted as running, but not its lock.
 func TestControlKilledJob(t *testing.T) {
 	h, c := newHelper(t)
+	c.Targets = func() (string, bool) { return "", false }
 	var done []Job
 	c.Finished = func(j Job) { done = append(done, j) }
 	c.House = func() (float64, float64, bool) { return 0, 0, false }
@@ -269,6 +293,7 @@ func TestLocationAgain(t *testing.T) {
 	h, c := newHelper(t)
 	c.House = func() (float64, float64, bool) { return 50, 8, true }
 	c.Finished = func(Job) {}
+	c.Targets = func() (string, bool) { return "", false }
 	const line = "location 50.000000 8.000000"
 	h.set("x")
 	c.Locate()
@@ -278,10 +303,50 @@ func TestLocationAgain(t *testing.T) {
 		t.Errorf("asked %q, want once until the pause is over", got)
 	}
 	h.set(`{"ok":true}`)
-	c.locateAt = time.Now()
+	c.location.at = time.Now()
 	c.watch(Job{})
 	c.watch(Job{})
 	if got := h.asked(); got != line {
 		t.Errorf("after the pause: %q", got)
 	}
+}
+
+// Our receiver gets the targets again if it has others than the settings, but not all the time.
+func TestControlLooksAtTargets(t *testing.T) {
+	h, c := newHelper(t)
+	c.House = func() (float64, float64, bool) { return 0, 0, false }
+	c.Finished = func(Job) {}
+	line, entered := "a,1,beast_out", true
+	c.Targets = func() (string, bool) { return line, entered }
+	state := func(version, connectors string) {
+		h.set(`{"ok":true,"installed":"` + version + `","connectors":"` + connectors + `"}`)
+	}
+	look := func(what, want string) {
+		t.Helper()
+		c.forget()
+		c.watch(Job{})
+		if got := h.asked(); got != want {
+			t.Errorf("%s: asked %q, want %q", what, got, want)
+		}
+	}
+	later := func() { c.looked = c.looked.Add(-lookEvery) }
+	state("1.2.0", "")
+	c.Push()
+	look("passed on", "push "+line)
+	look("no look right after it", "")
+	later()
+	look("the receiver has none", "status|push "+line)
+	later()
+	state("1.2.0", line)
+	look("it has them", "status")
+	look("no look again", "")
+	later()
+	state("1.1.7", "")
+	look("too old", "status")
+	later()
+	state("", "")
+	look("not installed", "status")
+	later()
+	entered = false
+	look("nobody has entered a target", "")
 }

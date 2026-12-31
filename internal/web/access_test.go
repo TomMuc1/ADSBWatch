@@ -73,6 +73,47 @@ func TestForeignHost(t *testing.T) {
 	}
 }
 
+// Under http://<address> browsers send no Sec-Fetch-Site: the page is known from Origin or Referer.
+func TestForeignPage(t *testing.T) {
+	const host = "192.168.1.10:8090"
+	for _, x := range []struct {
+		site, origin, referer string
+		want                  bool
+	}{
+		{"", "", "", false}, // curl, or a page that keeps its name back
+		{"", "http://192.168.1.10:8090", "", false},
+		{"", "", "http://192.168.1.10:8090/settings.html", false},
+		{"", "http://raspberrypi.local", "", false}, // a proxy in the home network
+		{"", "http://192.168.1.11", "", false},
+		{"", "http://adsb.example.org", "", false},
+		{"", "https://evil.example", "", true},
+		{"", "https://evil.example", "http://192.168.1.10:8090/", true},
+		{"", "", "https://evil.example/192.168.1.10:8090", true},
+		{"", "http://203.0.113.5", "", true},
+		{"", "null", "", true},
+		{"same-origin", "https://evil.example", "", false}, // the browser knows better
+		{"cross-site", "", "", true},
+	} {
+		r := httptest.NewRequest("GET", "/api/backup", nil)
+		r.Host = host
+		for k, v := range map[string]string{"Sec-Fetch-Site": x.site, "Origin": x.origin, "Referer": x.referer} {
+			if v != "" {
+				r.Header.Set(k, v)
+			}
+		}
+		if got := foreignPage(r, []string{"adsb.example.org"}); got != x.want {
+			t.Errorf("%+v: %v", x, got)
+		}
+	}
+	r := httptest.NewRequest("GET", "/api/config", nil)
+	r.RemoteAddr, r.Host = "192.168.1.20:1", host
+	r.Header.Set("Referer", "https://evil.example/")
+	w := httptest.NewRecorder()
+	if cfgServer(t).Handler().ServeHTTP(w, r); w.Code != 403 {
+		t.Errorf("request of a foreign page: %d", w.Code)
+	}
+}
+
 func TestOwnIPv6Network(t *testing.T) {
 	defer func(f func() ([]net.Addr, error)) { interfaces = f }(interfaces)
 	interfaces = func() ([]net.Addr, error) {

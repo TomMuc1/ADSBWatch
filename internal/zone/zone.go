@@ -499,9 +499,10 @@ func (m *Machine) Tick(tracks []tracker.Track, now time.Time, p Params, alerted 
 // their positions so far and by what is known about the aircraft now.
 func (m *Machine) rejudge(p Params) {
 	if area := p.area(); area != m.area {
+		moved := area[0] != m.area[0] || area[1] != m.area[1]
 		m.area = area
 		for _, pf := range m.pending {
-			pf.rezone(p)
+			pf.rezone(p, moved)
 		}
 	}
 	if !reflect.DeepEqual(p.Selection, m.selection) {
@@ -512,17 +513,26 @@ func (m *Machine) rejudge(p Params) {
 	}
 }
 
-// rezone forms again what depends on the zone.
-func (pf *pendingFlight) rezone(p Params) {
+// rezone forms again what depends on the zone, and if the house has moved, all distances.
+func (pf *pendingFlight) rezone(p Params, moved bool) {
 	a := &pf.agg
 	a.ph, a.in, a.inDone = outside, figures{}, 0
 	a.pass.ZoneEnterTS, a.pass.ZoneLeaveTS = time.Time{}, time.Time{}
+	if moved {
+		a.all, a.pass.Levels = figures{}, LevelHeights{}
+	}
 	for i := range pf.samples {
 		s := &pf.samples[i]
 		s.DistM = geo.Haversine(p.HouseLat, p.HouseLon, s.Lat, s.Lon)
 		s.InZone = p.contains(*s)
 		if s.InZone {
 			a.in.add(*s)
+		}
+		if moved {
+			a.all.add(*s)
+			if s.HeightM != nil {
+				a.pass.Levels.Add(s.DistM, *s.HeightM)
+			}
 		}
 		a.move(s.InZone, s.TS)
 	}

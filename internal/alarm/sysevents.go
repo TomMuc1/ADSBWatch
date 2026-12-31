@@ -47,6 +47,6 @@ func (e *Engine) checkOutage() {
 		return
 	}
 	if open, err := e.OutageOpen(); err == nil {
-		e.outageChecked, e.offlineEvent = true, open
+		e.outageChecked, e.offlineEvent, e.outageBefore = true, open, open
 	}
 }

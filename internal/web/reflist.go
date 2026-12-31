@@ -35,7 +35,12 @@ func (s *Server) reflistState(r *http.Request) reflistDTO {
 	d := reflistDTO{Loaded: st.Loaded, Job: reflistJobDTO{Running: st.Job.Running, Phase: st.Job.Phase,
 		Done: st.Job.Done, Total: st.Job.Total, Part: st.Job.Part, Parts: st.Job.Parts}}
 	if st.Loaded {
-		d.Origins, d.Entries = st.Origin.Sources, st.Origin.Entries
+		d.Origins, d.Entries = append([]reflist.SourceInfo(nil), st.Origin.Sources...), st.Origin.Entries
+		if s.locked(r) { // like the addresses in the settings (lockedConfig)
+			for i := range d.Origins {
+				d.Origins[i].Source = ""
+			}
+		}
 	}
 	if st.Job.Err != nil {
 		d.Job.Error = s.msg(r, st.Job.Err)
@@ -92,13 +97,13 @@ func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 		s.reflistReply(w, r, i18n.E("err.reflist.no_address"))
 		return
 	}
-	if len(urls) > reflist.MaxAddresses {
-		s.reflistReply(w, r, i18n.E("err.cfg.reflist_urls", "max", reflist.MaxAddresses))
+	if len(urls) > config.MaxReflistURLs {
+		s.reflistReply(w, r, i18n.E("err.cfg.reflist_urls", "max", config.MaxReflistURLs))
 		return
 	}
 	for _, u := range urls {
-		if err := reflist.CheckAddress(u); err != nil {
-			s.reflistReply(w, r, err)
+		if !config.WebAddress(u) {
+			s.reflistReply(w, r, i18n.E("err.reflist.url"))
 			return
 		}
 	}
@@ -106,7 +111,7 @@ func (s *Server) reflistLoad(w http.ResponseWriter, r *http.Request) {
 		s.reflistReply(w, r, reflist.ErrBusy)
 		return
 	}
-	if err := s.Config.Change(func(c *config.Config, _ *string) error { c.Reflist.URLs = urls; return nil }); err != nil {
+	if err := s.Config.ChangeField("reflist.urls", func(c *config.Config) { c.Reflist.URLs = urls }); err != nil {
 		s.httpError(w, r, http.StatusInternalServerError, "err.web.save_failed", "error", err)
 		return
 	}

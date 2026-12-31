@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"adsbwatch/internal/figures"
 	"adsbwatch/internal/store"
 )
 
@@ -39,7 +40,7 @@ func TestFiguresDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	bs, err := d.ReadHours(0, 1<<40, false)
+	bs, err := d.ReadNeeded(0, 1<<40, figures.Hour, store.NeedAll&^store.NeedAc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestFiguresDBRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer d.Close()
-		bs, err := d.ReadHours(0, 1<<40, false)
+		bs, err := d.ReadNeeded(0, 1<<40, figures.Hour, store.NeedAll&^store.NeedAc)
 		if err != nil {
 			t.Fatal(err)
 		}

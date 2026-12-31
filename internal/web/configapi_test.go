@@ -247,19 +247,43 @@ func TestConfigPutFromTwoWindows(t *testing.T) {
 	rule := func(name string) string {
 		return `{"name":"` + name + `","enabled":true,"radius_km":3,"height_from_m":0,"height_to_m":2000,"category":"","match":[],"emergency_only":false,"einsatz":"","lockout_min":30}`
 	}
-	if w := put(s, `{"alarm":{"rules":[`+rule("a")+`]},"alarm_rules_before":[]}`, "application/json"); w.Code != 200 {
+	if w := put(s, `{"alarm":{"rules":[`+rule("a")+`]},"before":{"alarm.rules":[]}}`, "application/json"); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if w := put(s, `{"zone":{"radius_km":9}}`, "application/json"); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	w := put(s, `{"language":"de","alarm":{"rules":[`+rule("b")+`]},"alarm_rules_before":[]}`, "application/json")
-	if c := s.Config.Get(); w.Code != 409 || !strings.Contains(w.Body.String(), "alert rules") || c.Alarm.Rules[0].Name != "a" || c.Language != "en" {
+	w := put(s, `{"language":"de","alarm":{"rules":[`+rule("b")+`]},"before":{"alarm.rules":[]}}`, "application/json")
+	if c := s.Config.Get(); w.Code != 409 || !strings.Contains(w.Body.String(), "another window") || c.Alarm.Rules[0].Name != "a" || c.Language != "en" {
 		t.Errorf("%d %s %+v", w.Code, w.Body, c.Alarm)
 	}
-	w = put(s, `{"alarm":{"rules":[`+rule("b")+`]},"alarm_rules_before":[`+rule("a")+`]}`, "application/json")
+	w = put(s, `{"alarm":{"rules":[`+rule("b")+`]},"before":{"alarm.rules":[`+rule("a")+`]}}`, "application/json")
 	if c := s.Config.Get(); w.Code != 200 || len(c.Alarm.Rules) != 1 || c.Alarm.Rules[0].Name != "b" || c.Zone.RadiusKm != 9 {
 		t.Errorf("%d %s %+v", w.Code, w.Body, c)
+	}
+}
+
+// The same for the other lists: targets, recipients, selection, names.
+func TestConfigPutListsFromTwoWindows(t *testing.T) {
+	s := cfgServer(t)
+	target := func(host string) string {
+		return `{"name":"x","enabled":true,"host":"` + host + `","port":30004,"reduced":false}`
+	}
+	for _, c := range []struct{ name, first, second, loaded string }{
+		{"push", `"push":[` + target("a.example.com") + `]`, `"push":[` + target("b.example.com") + `]`, `[` + target("a.example.com") + `]`},
+		{"mail.recipients", `"mail":{"recipients":["a@example.com"]}`, `"mail":{"recipients":["b@example.com"]}`, `["a@example.com"]`},
+		{"zone.only", `"zone":{"only":["DLH*"]}`, `"zone":{"only":["AUA*"]}`, `["DLH*"]`},
+		{"web.names", `"web":{"names":["a.example.com"]}`, `"web":{"names":["b.example.com"]}`, `["a.example.com"]`},
+	} {
+		send := func(change, before string, want int) {
+			t.Helper()
+			if w := put(s, `{`+change+`,"before":{"`+c.name+`":`+before+`}}`, "application/json"); w.Code != want {
+				t.Errorf("%s: %d %s", c.name, w.Code, w.Body)
+			}
+		}
+		send(c.first, `[]`, 200)
+		send(c.second, `[]`, 409) // loaded before the other window has saved
+		send(c.second, c.loaded, 200)
 	}
 }
 

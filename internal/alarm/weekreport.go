@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/backup"
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/metrics"
@@ -101,8 +102,7 @@ func backupWeek(f *backup.StateFile, now time.Time) BackupWeek {
 func BuildWeekReport(src ReportSource, q WeekQuery, monday time.Time) (WeekReport, error) {
 	loc := monday.Location()
 	day := func(i int) time.Time {
-		y, m, d := monday.Date()
-		return time.Date(y, m, d+i, 0, 0, 0, 0, loc)
+		return clock.AddDays(monday, i, loc)
 	}
 	r := WeekReport{From: monday, To: day(7)}
 	prev := day(-7)

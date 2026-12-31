@@ -116,7 +116,7 @@ func TestRecalcEinsatz(t *testing.T) {
 	}
 	blocks := 0
 	guard := func(fn func() error) error { blocks++; return fn() }
-	got, _, err := RecalcEinsatz(d, peek, guard)
+	got, _, err := recalcPasses(d, false, peek, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +142,12 @@ func TestRecalcEinsatz(t *testing.T) {
 		t.Fatalf("meta %q", v)
 	}
 	// same version: nothing to do
-	if got, _, err := RecalcEinsatz(d, peek, nil); err != nil || got != 0 {
+	if got, _, err := recalcPasses(d, false, peek, nil); err != nil || got != 0 {
 		t.Fatalf("second run: %d %v", got, err)
 	}
 	// rule version changed: runs again
 	d.SQL.Exec(`UPDATE meta SET value = '0'`)
-	if got, _, _ := RecalcEinsatz(d, peek, nil); got != n+2 {
+	if got, _, _ := recalcPasses(d, false, peek, nil); got != n+2 {
 		t.Fatalf("after version change: %d", got)
 	}
 }
@@ -155,7 +155,7 @@ func TestRecalcEinsatz(t *testing.T) {
 func TestRecalcEinsatzEmptyDBSetsVersionWithoutEvent(t *testing.T) {
 	d, _ := Open(filepath.Join(t.TempDir(), "e.db"))
 	defer d.Close()
-	if got, _, err := RecalcEinsatz(d, nil, nil); err != nil || got != 0 {
+	if got, _, err := recalcPasses(d, false, nil, nil); err != nil || got != 0 {
 		t.Fatalf("%d %v", got, err)
 	}
 	if metaVersion(d) != strconv.Itoa(einsatz.Version) {

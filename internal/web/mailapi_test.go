@@ -113,7 +113,7 @@ func TestAlarmsAPI(t *testing.T) {
 	if w := get(s.Handler(), "/api/alarms", "127.0.0.1:1"); w.Code != 404 {
 		t.Errorf("without protocol: %d", w.Code)
 	}
-	p, _ := alarm.OpenProtocol("", 10)
+	p := alarm.NewProtocol(10)
 	p.Add(alarm.Entry{Rule: "Alt", Status: "gesendet"})
 	p.Add(alarm.Entry{Rule: "Neu", Status: "Fehler", Error: "boom", Attempt: 1})
 	s.Alarms = p
@@ -150,7 +150,7 @@ func TestAlarmsAPIFromDatabaseWithFallback(t *testing.T) {
 	if w := get(s.Handler(), "/api/alarms", "127.0.0.1:1"); w.Code != 503 {
 		t.Errorf("no fallback: %d", w.Code)
 	}
-	p, _ := alarm.OpenProtocol("", 10)
+	p := alarm.NewProtocol(10)
 	p.Add(alarm.Entry{Rule: "Mem", Status: "gesendet"})
 	s.Alarms = p
 	w = get(s.Handler(), "/api/alarms", "127.0.0.1:1")

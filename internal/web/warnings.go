@@ -35,6 +35,13 @@ func (s *Server) warnings(w http.ResponseWriter, r *http.Request) {
 		Unusable []string `json:"unusable,omitempty"`
 		// Missing are the times (UTC ms) at which a database had gone and was created anew.
 		Missing backup.PerFile `json:"missing"`
+		// NewVersion is a version newer than the running one, for the dot.
+		NewVersion string `json:"new_version,omitempty"`
+	}
+	if s.Update != nil {
+		if i, ok := s.Update.Newer(); ok {
+			out.NewVersion = i.Version
+		}
 	}
 	if c := s.checkResult(); c != nil {
 		for _, d := range c.Damage {

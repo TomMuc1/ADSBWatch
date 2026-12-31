@@ -52,8 +52,8 @@ type Live struct {
 	// Recent holds the keys with a value in the last five minutes (RecentAge, the running
 	// minute included), whatever range is shown.
 	Recent map[metrics.Key]bool
-	// Last holds the values of the newest finished minute if it ended at most LastAge ago;
-	// LastAt is its start (zero = none).
+	// Last holds the values of the last finished minute (Q.Unfinished; without it the newest one that ended at most
+	// LastAge ago); LastAt is its start (zero = none).
 	Last   map[metrics.Key]float64
 	LastAt time.Time
 }
@@ -64,6 +64,13 @@ func (q *Q) Live(keys []metrics.Key) (Live, error) {
 	now := q.now().Unix()
 	cur := figures.Start(now, figures.Minute)
 	from := cur - int64(RecentAge/time.Second) + figures.Minute
+	unfinished, oldest := cur, now-int64(LastAge/time.Second)-figures.Minute
+	if q.Unfinished != nil { // asked before reading: a row completed meanwhile does no harm
+		if ts := q.Unfinished(); ts != 0 {
+			unfinished = min(cur, ts)
+			oldest = unfinished - figures.Minute // after a gap in the reception the minute before it is not the last one
+		}
+	}
 	keys = allKeys(keys)
 	need := store.NeedVals
 	if hasKey(keys, metrics.RangeMed) {
@@ -83,8 +90,7 @@ func (q *Q) Live(keys []metrics.Key) (Live, error) {
 				out.Recent[k] = true
 			}
 		}
-		// A finished minute ended at most LastAge ago; the running one is not finished.
-		if b.TS < cur && b.TS+figures.Minute >= now-int64(LastAge/time.Second) && (newest == nil || b.TS > newest.TS) {
+		if b.TS < unfinished && b.TS >= oldest && (newest == nil || b.TS > newest.TS) {
 			newest = b
 		}
 	}
@@ -173,7 +179,7 @@ func (q *Q) Reference(r Range, step Step, key metrics.Key) ([]Value, error) {
 		}
 		for _, p := range s.Points {
 			i, ok := pos[p.From.Add(shift).Unix()]
-			v := p.Vals[key]
+			v := p.Shown(key)
 			if ok && v.N != 0 {
 				add(i, v)
 			}
@@ -239,8 +245,8 @@ type Dirs struct {
 	MaxM, MedM [figures.Sectors]float64
 }
 
-// Directions returns the farthest and the median distance per direction over r. Spans with
-// converted rows of version 1.x lack them (Head.PartialSince says from when they are there).
+// Directions returns the farthest and the median distance per direction over r. Converted
+// rows of version 1.x lack them (Head.PartialSince says from when they are there).
 // For a long range the result may be up to CacheAge old (see LongSpan).
 func (q *Q) Directions(r Range) (Dirs, error) {
 	now := q.now()

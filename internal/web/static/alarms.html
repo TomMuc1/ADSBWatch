@@ -45,14 +45,13 @@
 "use strict";
 I18N.ready.then(function() {
 function cell(tr, field, content, cls) { tr.appendChild(Cells.td(field, content, cls)); }
-function txt(v) { return v ? String(v) : null; }
 // Sort key of the API, header text, numeric.
 var COLS = [
   ["time", t("alarms.col.time")], ["rule", t("alarms.col.rule")], ["callsign", t("alarms.col.callsign")], ["registration", t("alarms.col.registration")], ["mission", t("alarms.col.mission")],
   ["alt", t("search.col.min_alt", {unit:U.sym("alt")}), true], ["dist", t("search.col.min_dist", {unit:U.sym("dist")}), true],
   ["recipients", t("alarms.col.recipients")], ["status", t("alarms.col.status")], ["attempt", t("alarms.col.attempt")], ["error", t("alarms.col.error")], ["pass", t("detail.overflight")]
 ];
-var state = { sort:"time", order:"desc", page:1 }, loads = 0;
+var state = { sort:"time", order:"desc", page:1 }, loads = 0, shown = 1;
 try { var sv = JSON.parse(localStorage.getItem("adsbw.alarmsort")); if (sv && COLS.some(function(c) { return c[0] === sv.k; })) { state.sort = sv.k; state.order = sv.d === "asc" ? "asc" : "desc"; } } catch (e) {}
 function buildHead() {
   var hr = document.getElementById("hr"); hr.textContent = "";
@@ -69,6 +68,7 @@ function buildHead() {
   });
 }
 function render(d) {
+  shown = state.page;
   var pages = Math.max(1, Math.ceil(d.total / d.per_page));
   var tb = document.querySelector("#t tbody"); tb.textContent = "";
   d.alarms.forEach(function(e) {
@@ -100,15 +100,22 @@ function render(d) {
   document.getElementById("prev").disabled = state.page <= 1;
   document.getElementById("next").disabled = state.page >= pages;
 }
-function load() {
+// again: the reload after a write, which is not followed by another one.
+function load(again) {
   var mine = ++loads;
+  document.getElementById("prev").disabled = document.getElementById("next").disabled = true; // until there is an answer
   fetch("/api/alarms?sort=" + state.sort + "&order=" + state.order + "&page=" + state.page).then(function(r) { if (!r.ok) throw 0; return r.json(); }).then(function(d) {
     if (mine !== loads) return; // a later click has asked for something else
     render(d);
     document.getElementById("err").textContent = d.error || "";
     if (d.error) document.getElementById("empty").hidden = true;
-    if (state.page === 1) afterWrite(function() { if (mine === loads) load(); });
-  }).catch(function() { if (mine === loads) document.getElementById("err").textContent = t("alarms.unreachable"); });
+    if (state.page === 1 && !again) afterWrite(d.writes, function() { if (mine === loads) load(true); });
+  }).catch(function() {
+    if (mine !== loads) return;
+    document.getElementById("err").textContent = t("alarms.unreachable");
+    state.page = shown;
+    document.getElementById("prev").disabled = shown <= 1; document.getElementById("next").disabled = false;
+  });
 }
 document.getElementById("prev").addEventListener("click", function() { if (state.page > 1) { state.page--; load(); } });
 document.getElementById("next").addEventListener("click", function() { state.page++; load(); });

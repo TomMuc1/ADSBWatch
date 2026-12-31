@@ -50,7 +50,7 @@ const (
 	WLAN    = SysCPU0 + Cores // dBm, signal of the connected WLAN
 
 	// PosADSB and PosMLAT are the new ADS-B and MLAT positions per second counted by
-	// internal/daily, the same positions the day and slot figures count.
+	// figures/count, the same positions the day and slot figures count.
 	PosADSB = WLAN + 1
 	PosMLAT = WLAN + 2
 

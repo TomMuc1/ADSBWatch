@@ -16,6 +16,7 @@ import (
 
 	"adsbwatch/internal/acdb"
 	"adsbwatch/internal/backup"
+	"adsbwatch/internal/config"
 	"adsbwatch/internal/reflist"
 	"adsbwatch/internal/sqlitedrv"
 	"adsbwatch/internal/store"
@@ -134,7 +135,7 @@ func TestBackup(t *testing.T) {
 		noTemp(t, dir)
 	}
 
-	if err := s.Config.SetMailPassword("geheim"); err != nil {
+	if err := s.Config.Change(func(_ *config.Config, pw *string) error { *pw = "geheim"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	check([]string{"adsbwatch.db", "aircraft.db", "config.json", "metrics.db"})

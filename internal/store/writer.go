@@ -39,6 +39,7 @@ type WriterStatus struct {
 	Connected bool      `json:"-"`
 	Full      bool      `json:"-"` // failing because the disk is full: reading works if Connected
 	Writing   bool      `json:"-"` // a page has started a write that is still running
+	Writes    uint64    `json:"-"` // counts the writes that stored overflights or alarms
 }
 
 type idRec struct {
@@ -53,7 +54,6 @@ type fileState struct {
 	err                    string // packed
 	errV                   error
 	full                   bool      // failing because the disk is full
-	moveTry                time.Time // last attempt to finish a pending move (DB.MoveErr)
 	convertTry             time.Time // last attempt to convert the figures of 1.x (convert.go)
 	convertErr             error     // its error, nil after success
 	converting             bool      // the conversion is running, w.io stays taken until it ends
@@ -72,15 +72,13 @@ type Writer struct {
 	Open func(path string) (*DB, error)   // nil = Open (injectable for tests)
 	// OpenMetrics opens metrics.db (nil = OpenMetrics, injectable for tests).
 	OpenMetrics func(path string) (*DB, error)
-	// Legacy is the phase-3 alarm file imported once into the table (empty = none).
-	Legacy string
 	// FlushEvery and FlushOnRead default to the platform values (platform_*.go); tests may set them.
 	// Enrich returns registration, type code, type description, operator and PiAware flags
 	// for a hex address (from the aircraft database); optional. Non-empty values are stored
 	// in the pass; flags only feed the mission detection.
 	Enrich func(hex string) (reg, typ, desc, op, flags string)
 	// Peek is like Enrich but must not trigger lookups; used to re-evaluate old passes
-	// (RecalcEinsatz) after every open. Optional.
+	// (recalcPasses) after every open. Optional.
 	Peek        func(hex string) (reg, op, flags string)
 	FlushEvery  time.Duration
 	FlushOnRead time.Duration // 0 = reading never triggers a write (flushSoon)
@@ -109,7 +107,7 @@ type Writer struct {
 	// io serialises the work on the database files: writing, opening, closing, maintenance and the mission re-evaluation. mu guards the buffers and the state
 	// and is never held while a write goes to disk, so Add, AddBlocks, AddAlarm, SystemEvent
 	// and Status do not wait for the disk. Lock order: io before mu. db and mdb change only
-	// with both held, so either lock is enough to read them; ids and reclassify belong to io,
+	// with both held, so either lock is enough to read them; ids, idsPath and reclassify belong to io,
 	// everything else to mu.
 	io          sync.Mutex
 	mu          sync.Mutex
@@ -124,9 +122,11 @@ type Writer struct {
 	countFrom   int64                       // start of counting for meta of metrics.db, UTC seconds (figures.go)
 	weight      int                         // positions and overflights in queue
 	dropped     int64
-	droppedNew  int64 // dropped since last event entry
-	ids         map[uint64]idRec
+	droppedNew  int64            // dropped since last event entry
+	ids         map[uint64]idRec // row ids in the file idsPath
+	idsPath     string
 	sys         []sysEvent
+	marks       []Mark // of the service, not stored yet (AutoMark)
 	lastTry     time.Time
 	lastAttempt time.Time // last Flush of any kind
 	lastOK      time.Time // last successful Flush
@@ -138,6 +138,7 @@ type Writer struct {
 	pathShown   string
 	bufAtFailed int
 	recalcWG    sync.WaitGroup // running mission re-evaluations (tests wait on it)
+	writes      uint64         // successful ones of writeMain
 	writing     chan struct{}  // the write a page has started (flushSoon), nil = none
 	reclassify  bool           // the next open has to re-evaluate (see Reclassify)
 	plain       atomic.Bool    // ended tracks are written in the quick form too (Close)
@@ -224,7 +225,7 @@ func (w *Writer) startFlush(atOnce bool) <-chan struct{} {
 			w.mu.Unlock()
 			close(done)
 		}()
-		if err := w.Flush(now); err != nil {
+		if err := w.OpenFiles(now); err != nil {
 			w.logf("write for a page: %v", err)
 		}
 	})
@@ -373,7 +374,7 @@ func (w *Writer) Status() WriterStatus {
 		next = w.lastOK.Add(w.FlushEvery)
 	}
 	st := WriterStatus{NextFlush: next, OK: w.db != nil && !w.failing, Error: w.lastErr, Since: w.failSince, Buffered: n,
-		Dropped: w.dropped, Path: path, Failing: w.failing, Connected: w.db != nil, Writing: w.writing != nil}
+		Dropped: w.dropped, Path: path, Failing: w.failing, Connected: w.db != nil, Writing: w.writing != nil, Writes: w.writes}
 	if w.lastErrV != nil && path != "" && !w.full { // the shared state says which of the two files fails
 		st.Error = i18n.Pack(i18n.E("err.db.in_file", "name", filepath.Base(path), "error", w.lastErrV))
 	}
@@ -451,7 +452,7 @@ func (w *Writer) startRecalc(db *DB, force bool) {
 	})
 }
 
-// recalcEinsatz runs RecalcEinsatz on db over the writer's connection, one block per lock
+// recalcEinsatz runs recalcPasses on db over the writer's connection, one block per lock
 // (w.io), and stops as soon as db is no longer the current database.
 func (w *Writer) recalcEinsatz(db *DB, force bool) {
 	n, changed, err := recalcPasses(db, force, w.Peek, func(fn func() error) error {
@@ -489,8 +490,8 @@ func (w *Writer) recalcEinsatz(db *DB, force bool) {
 // overflight database first); the data stays queued.
 func (w *Writer) Flush(now time.Time) error { return w.flush(now, true, true, true) }
 
-// OpenFiles is the first Flush at the start of the service. It leaves the figures of 1.x to the
-// next Tick: converting them can take minutes on a Raspberry Pi 2, and the pages must answer.
+// OpenFiles is Flush without the figures of 1.x, for the start of the service and wherever something waits for it.
+// They are left to the next Tick: converting them can take minutes on a Raspberry Pi 2, and the pages must answer.
 func (w *Writer) OpenFiles(now time.Time) error { return w.flush(now, true, true, false) }
 
 func (w *Writer) flush(now time.Time, main, met, convert bool) error {
@@ -514,7 +515,6 @@ func (w *Writer) flush(now time.Time, main, met, convert bool) error {
 		w.sysEvent(now, "info", i18n.PackKey("event.db_path_changed", "path", path))
 		w.mu.Unlock()
 		old.Close()
-		w.ids = map[uint64]idRec{} // row ids belong to the old database
 		main = true
 	}
 	if mp := MetricsPath(path); w.mdb != nil && w.mdb.Path != mp {
@@ -562,6 +562,9 @@ func (w *Writer) flushMain(now time.Time, path string) error {
 			w.mu.Unlock()
 			return err
 		}
+		if w.idsPath != path { // not at the change of the path: after a failure there is no old database then
+			w.ids, w.idsPath = map[uint64]idRec{}, path
+		}
 		// A previous run may have ended without closing its passes.
 		// Those stored for an alert only were never in the zone and have no times there.
 		db.SQL.Exec(`UPDATE passes SET zone_leave_ts = last_ts WHERE zone_leave_ts IS NULL AND zone_enter_ts IS NOT NULL`)
@@ -572,7 +575,6 @@ func (w *Writer) flushMain(now time.Time, path string) error {
 			w.sysEvent(now, "info", i18n.PackKey("event.db_opened", "path", path))
 		}
 		w.mu.Unlock()
-		w.importLegacy()
 	}
 	w.mu.Lock()
 	buffered := w.buffered()
@@ -628,25 +630,8 @@ func (w *Writer) flushMetrics(now time.Time, path string, convert bool) error {
 		}
 		db.ending = w.ending
 		w.mdb = db
-		w.m.moveTry, w.m.convertTry = time.Time{}, time.Time{}
+		w.m.convertTry = time.Time{}
 		w.mu.Unlock()
-	}
-	// A move that failed when the overflight database was opened comes first, so that the
-	// events written below cannot take the ids of the moved ones.
-	w.mu.Lock()
-	retryMove := w.db != nil && w.db.MoveErr != nil && now.Sub(w.m.moveTry) >= RetryEvery
-	if retryMove {
-		w.m.moveTry = now
-	}
-	w.mu.Unlock()
-	if retryMove {
-		if err := w.db.FinishMove(w.mdb); err != nil {
-			w.logf("moving reception values to metrics.db: %v", err)
-		} else {
-			w.mu.Lock()
-			w.moved(w.db)
-			w.mu.Unlock()
-		}
 	}
 	if err := w.writeMetrics(); err != nil {
 		db := w.mdb
@@ -693,15 +678,12 @@ func (w *Writer) flushMetrics(now time.Time, path string, convert bool) error {
 			w.logf("system event: %v", err)
 		}
 	}
+	w.writeMarks()
 	return nil
 }
 
 // moved reports the outcome of the move of reception values out of db (see Open).
 func (w *Writer) moved(db *DB) {
-	if db.MoveErr != nil {
-		w.logf("moving reception values to metrics.db: %v (tried again later)", db.MoveErr)
-		return
-	}
 	if db.Moved > 0 {
 		w.sysEvent(w.now(), "info", i18n.PackKey("event.metrics_moved", "n", db.Moved))
 		db.Moved = 0
@@ -827,6 +809,8 @@ func (w *Writer) writeMain(now time.Time) error {
 		if n := len(w.alarms) - MaxAlarmQueue; n > 0 {
 			w.alarms = w.alarms[n:]
 		}
+	} else {
+		w.writes++
 	}
 	return err
 }
@@ -849,7 +833,7 @@ func (w *Writer) storeMain(now time.Time, queue []*zone.Event, alarms []AlarmRec
 		min_dist_m=?, min_height_m=?, max_height_m=?, emergency=?, squawks=?, position_count=?, sources=?, einsatz=?, einsatz_grund=?, zone_inside_ms=?,
 		h1_m=?, h2_m=?, h5_m=?, h10_m=?, h20_m=?, h50_m=?, h100_m=?, h200_m=?,
 		registration=COALESCE(NULLIF(?,''), registration), type_code=COALESCE(NULLIF(?,''), type_code),
-		type_desc=COALESCE(NULLIF(?,''), type_desc), operator=COALESCE(NULLIF(?,''), operator) WHERE id=?`)
+		type_desc=COALESCE(NULLIF(?,''), type_desc), operator=COALESCE(NULLIF(?,''), operator) WHERE id=? AND hex=?`)
 	if err != nil {
 		return err
 	}
@@ -879,7 +863,7 @@ func (w *Writer) storeMain(now time.Time, queue []*zone.Event, alarms []AlarmRec
 		rec, ok := w.ids[p.Key]
 		if ok {
 			res, err := updPass.Exec(ns(p.Callsign), ns(p.Category), ms(p.FirstTS), ms(p.LastTS), ms(p.ZoneEnterTS), ms(p.ZoneLeaveTS),
-				p.MinDistM, nf(p.MinHeightM), nf(p.MaxHeightM), em, join(p.Squawks), p.PositionCount, ns(p.Sources), ns(ez), ns(ezWhy), inside, lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], reg, typ, desc, op, rec.id)
+				p.MinDistM, nf(p.MinHeightM), nf(p.MaxHeightM), em, join(p.Squawks), p.PositionCount, ns(p.Sources), ns(ez), ns(ezWhy), inside, lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], reg, typ, desc, op, rec.id, p.Hex)
 			if err != nil {
 				return err
 			}
@@ -1013,7 +997,7 @@ func (w *Writer) Close(now time.Time) error {
 	if writing != nil {
 		<-writing
 	}
-	err := w.Flush(now)
+	err := w.OpenFiles(now)
 	w.stopDays() // after the last write, which may wake it
 	w.io.Lock()
 	defer w.io.Unlock()

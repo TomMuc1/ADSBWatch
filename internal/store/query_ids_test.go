@@ -274,9 +274,7 @@ func exportSameAsList(t *testing.T, n int) {
 // A type many overflights have next to a time with more than fewInTime of them gives what a plain
 // search does.
 func TestTypeInTime(t *testing.T) {
-	w, _ := newW(t)
-	w.Flush(t0)
-	d := w.db
+	d := statDB(t) // without a writer: it would assess the missions anew between two searches
 	matchingPasses(t, d, 26000)
 	// Half the matches get another type, so that the type decides something within the time.
 	if _, err := d.SQL.Exec(`UPDATE passes SET type_code = 'B77W' WHERE type_code = 'A320' AND id % 2 = 0`); err != nil {

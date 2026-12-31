@@ -19,16 +19,6 @@ const (
 // errStale stops a re-evaluation whose database is no longer the writer's current one.
 var errStale = errors.New("database replaced")
 
-// RecalcEinsatz re-evaluates the mission code of all stored passes when the rule version in
-// meta differs from einsatz.Version, then stores the version. peek supplies registration, operator and PiAware flags from the
-// aircraft database (optional; stored registration/operator fill gaps). guard runs every
-// block (and the final step) under the caller's lock and may refuse with an error, which
-// ends the run; nil runs the blocks directly. It returns the number of evaluated passes and
-// how many of them changed; the system event about it is the caller's (it lives in metrics.db).
-func RecalcEinsatz(d *DB, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (n, changed int, err error) {
-	return recalcPasses(d, false, peek, guard)
-}
-
 // recalcEvent is the system event about a re-evaluation of n passes.
 func recalcEvent(n, changed int) string {
 	return i18n.PackKey("event.mission_reevaluated", "n", n, "changed", changed, "version", strconv.Itoa(einsatz.Version))
@@ -41,8 +31,13 @@ func invalidateEinsatz(d *DB) error {
 	return err
 }
 
-// recalcPasses is RecalcEinsatz; force re-evaluates without comparing the version (the
-// aircraft data changed, not the rules).
+// recalcPasses re-evaluates the mission code of all stored passes when the rule version in
+// meta differs from einsatz.Version, then stores the version; with force also without comparing them (the
+// aircraft data changed, not the rules). peek supplies registration, operator and PiAware flags from the
+// aircraft database (optional; stored registration/operator fill gaps). guard runs every
+// block (and the final step) under the caller's lock and may refuse with an error, which
+// ends the run; nil runs the blocks directly. It returns the number of evaluated passes and
+// how many of them changed; the system event about it is the caller's (it lives in metrics.db).
 func recalcPasses(d *DB, force bool, peek func(hex string) (reg, op, flags string), guard func(func() error) error) (int, int, error) {
 	if guard == nil {
 		guard = func(fn func() error) error { return fn() }

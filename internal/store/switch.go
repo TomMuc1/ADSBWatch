@@ -58,7 +58,6 @@ type FileInfo struct {
 	Exists bool   `json:"exists"`
 	Valid  bool   `json:"valid"` // an ADSBWatch database this version can use
 	Error  string `json:"error,omitempty"`
-	Passes int    `json:"passes"`
 	Size   int64  `json:"size_bytes"`
 	Schema int    `json:"-"` // schema of an ADSBWatch database
 }
@@ -98,7 +97,7 @@ func Inspect(path string) FileInfo {
 		fi.Error = i18n.PackKey("err.db.newer", "schema", v, "known", SchemaVersion())
 		return fi
 	}
-	if err := sdb.QueryRow(`SELECT COUNT(*) FROM passes`).Scan(&fi.Passes); err != nil {
+	if err := sdb.QueryRow(`SELECT 1 FROM passes LIMIT 1`).Scan(new(int)); err != nil && err != sql.ErrNoRows {
 		fi.Error = i18n.PackKey("err.db.not_ours")
 		if strings.Contains(err.Error(), "locked") {
 			fi.Error = i18n.PackKey("err.db.locked")

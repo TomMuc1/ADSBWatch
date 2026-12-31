@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/metrics"
@@ -158,14 +159,12 @@ OR EXISTS(SELECT 1 FROM slots) OR EXISTS(SELECT 1 FROM slot_hex) OR EXISTS(SELEC
 
 // midnight returns the start of the day of t (UTC seconds) in loc.
 func midnight(t int64, loc *time.Location) int64 {
-	l := time.Unix(t, 0).In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc).Unix()
+	return clock.DayOf(time.Unix(t, 0), loc).Unix()
 }
 
 // nextMidnight returns the start of the day after the one starting at day (UTC seconds) in loc.
 func nextMidnight(day int64, loc *time.Location) int64 {
-	l := time.Unix(day, 0).In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc).Unix()
+	return clock.AddDays(time.Unix(day, 0), 1, loc).Unix()
 }
 
 // conversion holds the rows being built.
@@ -377,11 +376,11 @@ func (c *conversion) dayRow(date string, limit int64) *figures.Block {
 	if b := c.date[date]; b != nil {
 		return b
 	}
-	t, err := time.ParseInLocation("2006-01-02", date, c.loc)
+	t, err := time.Parse("2006-01-02", date)
 	if err != nil {
 		return nil
 	}
-	start := t.Unix()
+	start := clock.DayStart(t.Year(), t.Month(), t.Day(), c.loc).Unix()
 	end := nextMidnight(start, c.loc)
 	if end > limit {
 		return nil

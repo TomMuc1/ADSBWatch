@@ -142,6 +142,15 @@ type Config struct {
 	Mail     Mail     `json:"mail"`
 	Reflist  Reflist  `json:"reflist"`
 	Display  Display  `json:"display"`
+	// Push are the targets of our receiver; nil until somebody enters one. Until then they are not passed on to it.
+	Push []PushTarget `json:"push"`
+	// Update: look for a new version once a day.
+	Update Update `json:"update"`
+}
+
+// Update has what concerns new versions of ADSBWatch; they are never installed without a click.
+type Update struct {
+	Daily bool `json:"daily"`
 }
 
 // Default returns the built-in defaults.
@@ -156,7 +165,8 @@ func Default() Config {
 		Database: Database{},
 		Reflist:  Reflist{URLs: []string{DefaultReflistURL}},
 		Display:  DefaultDisplay(),
-		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true},
+		Update:   Update{Daily: true},
+		Alarm:    Alarm{Rules: []AlarmRule{}, SystemAlarms: true, Reception: true},
 		Mail:     Mail{Send: true, Preset: "web.de", Server: "smtp.web.de", Port: 587, Security: "starttls", Recipients: []string{}, MaxPerHour: 20},
 	}
 }
@@ -194,8 +204,12 @@ func (c *Config) check(repair bool) []error {
 	if c.Timezone != "" && !validZone(c.Timezone) {
 		add(func() { c.Timezone = def.Timezone }, "err.timezone")
 	}
-	if !webAddress(c.Receiver.URL) {
-		add(func() { c.Receiver.URL = def.Receiver.URL }, "err.cfg.receiver_url")
+	if !WebAddress(c.Receiver.URL) {
+		key := "err.cfg.receiver_url"
+		if strings.Contains(c.Receiver.URL, "@") { // the message must not repeat the address
+			key = "err.cfg.receiver_login"
+		}
+		add(func() { c.Receiver.URL = def.Receiver.URL }, key)
 	}
 	if c.Receiver.IntervalSec < 0.2 || c.Receiver.IntervalSec > 60 {
 		add(func() { c.Receiver.IntervalSec = def.Receiver.IntervalSec }, "err.cfg.interval")
@@ -258,7 +272,7 @@ func (c *Config) check(repair bool) []error {
 	}
 	good := []string{}
 	for _, a := range c.Reflist.URLs {
-		if webAddress(a) && len(a) <= 2048 {
+		if WebAddress(a) {
 			good = append(good, a)
 		}
 	}
@@ -278,13 +292,15 @@ func (c *Config) check(repair bool) []error {
 	c.Alarm.check(add)
 	c.Mail.check(add)
 	c.Display.check(add)
+	c.checkPush(add)
 	return e
 }
 
-// webAddress reports whether s is an http or https address that can be asked.
-func webAddress(s string) bool {
+// WebAddress reports whether s is an http or https address that can be asked. One with a name and a password is not:
+// addresses are shown on the pages and logged (SPEC 2).
+func WebAddress(s string) bool {
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || len(s) > 2048 || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return false
 	}
 	if u.Port() == "" {
@@ -337,7 +353,7 @@ type Store struct {
 	// Settings lock (lock.go), stored the same way.
 	lockHash, lockSecret string
 	subs                 []func(old, new Config)
-	// What Open had to replace; empty after the next successful Update.
+	// What Open had to replace; empty after the next successful Update (but see ChangeField).
 	problems []error
 	changed  int64 // see Changed
 }
@@ -396,18 +412,37 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// ReadDBPath returns the database path that Open(dir) would lead to, without writing anything.
+func ReadDBPath(dir string) (string, error) {
+	s := &Store{path: filepath.Join(dir, FileName), cur: Default()}
+	b, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s.DBPath(), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	fd := fileData{Config: s.cur}
+	if _, err := decodeLenient(TrimBOM(b), &fd); err != nil {
+		return "", fmt.Errorf("%s is not a valid JSON file: %v", s.path, err)
+	}
+	s.cur = fd.Config
+	s.cur.check(true)
+	return s.DBPath(), nil
+}
+
 // TrimBOM removes the mark that some editors, mostly on Windows, put before the text.
 func TrimBOM(b []byte) []byte { return bytes.TrimPrefix(b, []byte("\ufeff")) }
 
-// hasField reports whether the top level of the JSON object contains the field.
-// Like encoding/json, it ignores the case of the name.
-func hasField(b []byte, name string) bool {
+// hasField reports whether the JSON object contains the field; path leads to it, one name per level.
+// Like encoding/json, it ignores the case of the names.
+func hasField(b []byte, path ...string) bool {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(b, &m) != nil {
 		return false
 	}
-	for k := range m {
-		if strings.EqualFold(k, name) {
+	for k, v := range m {
+		if strings.EqualFold(k, path[0]) && (len(path) == 1 || hasField(v, path[1:]...)) {
 			return true
 		}
 	}
@@ -449,7 +484,15 @@ func (s *Store) Update(c Config) error {
 
 // Change lets f change the current settings and the mail password, validates them, saves them atomically and
 // notifies. Nothing changes on error. One change waits for the other, so that none is lost.
-func (s *Store) Change(f func(c *Config, mailPassword *string) error) error {
+func (s *Store) Change(f func(c *Config, mailPassword *string) error) error { return s.change("", f) }
+
+// ChangeField is Change for the one field f changes, named as in config.json ("reflist.urls"). Values that Open had to
+// replace stay in the file and in Problems, except those of the field: nobody has looked at them.
+func (s *Store) ChangeField(field string, f func(c *Config)) error {
+	return s.change(field, func(c *Config, _ *string) error { f(c); return nil })
+}
+
+func (s *Store) change(field string, f func(c *Config, mailPassword *string) error) error {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	old, pw := s.Get(), s.MailPassword()
@@ -463,12 +506,25 @@ func (s *Store) Change(f func(c *Config, mailPassword *string) error) error {
 	s.mu.Lock()
 	fd := s.data(c)
 	fd.MailPassword = pw
-	if err := writeAtomic(s.path, fd); err != nil {
+	err, left := error(nil), []error(nil)
+	if field == "" {
+		err = writeAtomic(s.path, fd)
+	} else {
+		err = s.writeFields(fd, field)
+		for i, of := range (&ValidationError{s.problems}).Fields() {
+			var e *i18n.Error
+			ofList := errors.As(s.problems[i], &e) && (e.Key == "err.cfg.reflist_urls" || e.Key == "err.reflist.url") // not in Fields
+			if of != field && !(ofList && field == "reflist.urls") {
+				left = append(left, s.problems[i])
+			}
+		}
+	}
+	if err != nil {
 		s.mu.Unlock()
 		return err
 	}
 	s.cur, s.pw, s.changed = clone(c), pw, time.Now().UnixMilli()
-	s.problems = nil
+	s.problems = left
 	subs := append([]func(old, new Config){}, s.subs...)
 	s.mu.Unlock()
 	for _, f := range subs {
@@ -529,6 +585,9 @@ func clone(c Config) Config {
 	}
 	c.Mail.Recipients = append([]string{}, c.Mail.Recipients...)
 	c.Reflist.URLs = append([]string{}, c.Reflist.URLs...)
+	if c.Push != nil {
+		c.Push = append([]PushTarget{}, c.Push...)
+	}
 	return c
 }
 

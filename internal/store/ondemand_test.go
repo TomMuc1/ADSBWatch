@@ -113,7 +113,7 @@ func TestFlushOnRead(t *testing.T) {
 		t.Fatal("pending data not written by ListAlarms")
 	}
 	// A pending alarm alone also counts.
-	w.AddAlarm(AlarmRec{Rule: "R", Hex: "abc123", TS: now(), Trigger: now(), Status: "gesendet"})
+	w.AddAlarm(AlarmRec{Rule: "R", Hex: "abc123", TS: now(), Trigger: now(), Status: "sent"})
 	setNow(t0.Add(14 * time.Minute))
 	newestAlarms(w, 5)
 	written(t, w)
@@ -174,9 +174,9 @@ func TestReadDoesNotWaitForWrite(t *testing.T) {
 func TestFlushOnReadZeroNeverWrites(t *testing.T) {
 	w, _ := newW(t)
 	w.FlushOnRead = 0
+	w.Now = func() time.Time { return t0.Add(time.Hour) } // before the first write, which starts work that reads it
 	w.Flush(t0)
 	addPass(w, 1, "abc123")
-	w.Now = func() time.Time { return t0.Add(time.Hour) }
 	w.DB()
 	if n := count(t, w.db, `SELECT COUNT(*) FROM passes`); n != 0 {
 		t.Fatalf("wrote with FlushOnRead = 0: %d", n)

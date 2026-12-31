@@ -15,6 +15,8 @@
                format(v) is the text of a value in the readout
      refLines  [{value, name}] dashed horizontal lines
    data = {t:[ms], step_s, series:[{avg, min, max}]}, one entry per option series (or null).
+   data.marks = [{t:ms, text}] are vertical lines; their texts are in the readout of the
+   steps near them.
    With data.month the steps are calendar months and named like that in the readout.
    Missing values (null) are gaps. c.options may be changed before set().
    Chart.legend(element, items) lists {name, color, kind:"line"|"area"|"dash"}.
@@ -73,6 +75,7 @@
     var p = v[Math.ceil(n * 95 / 100) - 1];
     return p > 0 && v[n - 1] > 3 * p ? p * 1.15 : null;
   }
+  var NEAR = 6; // pixels between a step and a mark that count as the same place
   var OVER = 24; // room above the axis for overflow
   // overflow marks the values above the axis with a triangle above its upper end
   // (at top), the highest one with its number above the triangles, and shows the note about them.
@@ -356,10 +359,20 @@
     });
     overflow(svg, this.note, marks, T, W);
 
+    // marks: a line over the whole height with a triangle at its top. The last step goes on after its start.
+    var flags = [];
+    (data.marks || []).forEach(function(m) {
+      if (m.t < from || m.t >= Math.max(to, data.t[n - 1] + data.step_s * 1000)) return;
+      var px = x(Math.min(m.t, to));
+      el("path", { d: "M" + px + " " + T + "V" + (H - B), "class": "mark" }, svg);
+      el("path", { d: "M" + (px - 4) + " " + T + "h8l-4 6z", "class": "markhead" }, svg);
+      flags.push({ x: px, t: m.t, text: m.text });
+    });
+
     var cursor = el("g", { "class": "cursor", visibility: "hidden" }, svg);
     var rule = el("line", { y1: T, y2: H - B }, cursor);
     var dots = series.map(function(s) { return el("circle", { r: 3.5, style: "fill:" + s.opt.color }, cursor); });
-    this.geo = { xs: xs, y: y, series: series, cursor: cursor, rule: rule, dots: dots };
+    this.geo = { xs: xs, y: y, series: series, cursor: cursor, rule: rule, dots: dots, marks: flags };
   };
 
   Chart.prototype.filled = function(i) {
@@ -393,6 +406,13 @@
       spoken.push(s.opt.name + " " + (text || range));
     });
     if (!any) { div("chart-range", tip, t("chart.no_data")); spoken.push(t("chart.no_data")); }
+    // the marks nearest to this step, and those a finger cannot tell from it
+    var before = i > 0 ? (px - g.xs[i - 1]) / 2 : 0, after = i < g.xs.length - 1 ? (g.xs[i + 1] - px) / 2 : 0;
+    g.marks.forEach(function(m) {
+      if (m.x < px - Math.max(before, NEAR) || m.x > px + Math.max(after, NEAR)) return;
+      div("chart-mark", tip, when(m.t, 0) + " · " + m.text);
+      spoken.push(m.text);
+    });
     g.rule.setAttribute("x1", px); g.rule.setAttribute("x2", px);
     g.cursor.setAttribute("visibility", "visible");
     tip.hidden = false;

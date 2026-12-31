@@ -27,6 +27,8 @@ const (
 	// tracked for one hour need about 5 MB.
 	HistStep = 5 * time.Second
 	HistMax  = 4 * time.Hour
+	// HistKeep: an aircraft heard again within this time is on the same flight (SPEC 6), its history goes on.
+	HistKeep = 5 * time.Minute
 )
 
 // Config limits memory use and defines expiry.
@@ -146,19 +148,25 @@ func (t *Track) PosFresh(now time.Time) bool {
 	return t.HasPos() && !t.PosTime.IsZero() && now.Sub(t.PosTime) <= PosStaleAfter
 }
 
+// oldHist is the history of an aircraft that is not followed any more.
+type oldHist struct {
+	pts  []HistPoint
+	seen time.Time // its last message
+}
+
 // Tracker is safe for concurrent use.
 type Tracker struct {
 	mu    sync.RWMutex
 	cfg   Config
 	m     map[string]*Track
 	watch clock.Watch
-	hists map[string][]HistPoint // of the aircraft in view when the clock was set, for their next track
+	hists map[string]oldHist // of the aircraft gone for less than HistKeep, for their next track
 }
 
 // New creates a Tracker.
 func New(cfg Config) *Tracker {
 	cfg.defaults()
-	return &Tracker{cfg: cfg, m: make(map[string]*Track)}
+	return &Tracker{cfg: cfg, m: make(map[string]*Track), hists: map[string]oldHist{}}
 }
 
 // See notes the time; Update does so, too. If the clock was set, the tracks belong to another time: they start
@@ -174,12 +182,15 @@ func (t *Tracker) see(now time.Time) time.Time {
 	if step == 0 {
 		return now
 	}
-	t.hists = map[string][]HistPoint{}
 	for hex, tr := range t.m {
-		for i := range tr.hist {
-			tr.hist[i].TS += int64(step / time.Second)
+		t.hists[hex] = oldHist{tr.hist, tr.LastSeen}
+	}
+	for hex, h := range t.hists {
+		for i := range h.pts {
+			h.pts[i].TS += int64(step / time.Second)
 		}
-		t.hists[hex] = tr.hist
+		h.seen = h.seen.Add(step)
+		t.hists[hex] = h
 	}
 	t.m = map[string]*Track{}
 	return now
@@ -200,8 +211,9 @@ func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 	for _, a := range s.Aircraft {
 		tr := t.m[a.Hex]
 		if tr == nil {
-			tr = &Track{hist: t.hists[a.Hex]}
+			tr = &Track{hist: t.hists[a.Hex].pts}
 			t.m[a.Hex] = tr
+			delete(t.hists, a.Hex)
 		}
 		a.AltBaro = tr.baroF.apply(a.AltBaro, recv)
 		a.AltGeom = tr.geomF.apply(a.AltGeom, recv)
@@ -255,7 +267,6 @@ func (t *Tracker) Update(s *adsb.Snapshot, recv time.Time) {
 			tr.sqSince, tr.sqFor = time.Time{}, 0
 		}
 	}
-	t.hists = nil
 	t.expireLocked(recv)
 	t.capLocked()
 }
@@ -293,6 +304,14 @@ func (t *Tracker) expireLocked(now time.Time) {
 	for hex, tr := range t.m {
 		if now.Sub(tr.LastSeen) > t.cfg.Expire {
 			delete(t.m, hex)
+			if len(tr.hist) > 0 && len(t.hists) < t.cfg.MaxAircraft {
+				t.hists[hex] = oldHist{tr.hist, tr.LastSeen}
+			}
+		}
+	}
+	for hex, h := range t.hists {
+		if now.Sub(h.seen) >= HistKeep {
+			delete(t.hists, hex)
 		}
 	}
 }
@@ -365,11 +384,4 @@ func (t *Tracker) History(hex string) (pts []HistPoint, ok bool) {
 		return nil, false
 	}
 	return append([]HistPoint(nil), tr.hist...), true
-}
-
-// Len returns the number of tracked aircraft.
-func (t *Tracker) Len() int {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return len(t.m)
 }

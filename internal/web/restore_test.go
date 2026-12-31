@@ -32,7 +32,7 @@ func restoreServer(t *testing.T, s *Server, dir string) (*reflist.Manager, *[][]
 	restarts := &[][]backup.Kind{}
 	s.RefList = m
 	s.Paths = func() backup.Paths { return backup.Paths{Settings: dir, DB: filepath.Join(dir, "adsbwatch.db")} }
-	s.Restart = func(kinds []backup.Kind) { *restarts = append(*restarts, kinds) }
+	s.Restart = func(kinds []backup.Kind, _ bool) { *restarts = append(*restarts, kinds) }
 	return m, restarts
 }
 

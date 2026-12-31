@@ -1,10 +1,7 @@
 package store
 
 import (
-	"bufio"
 	"database/sql"
-	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -84,7 +81,7 @@ func insertAlarm(tx *sql.Tx, a AlarmRec) error {
 		ms(a.Trigger), ns(a.Callsign), ns(a.Registration), a.Einsatz, a.EinsatzGrund); err != nil {
 		return err
 	}
-	if passID != nil && (a.Status == "sent" || a.Status == "gesendet") { // "gesendet": older logs
+	if passID != nil && a.Status == "sent" {
 		if _, err := tx.Exec(`UPDATE passes SET alarm_sent=1 WHERE id=?`, passID); err != nil {
 			return err
 		}
@@ -186,66 +183,4 @@ func scanAlarms(rows *sql.Rows) ([]AlarmRec, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
-}
-
-// legacyEntry is a line of the phase-3 file alarmlog.ndjson.
-type legacyEntry struct {
-	Time       time.Time `json:"time"`
-	Rule       string    `json:"rule"`
-	Aircraft   string    `json:"aircraft"`
-	Hex        string    `json:"hex"`
-	Recipients []string  `json:"recipients"`
-	Status     string    `json:"status"`
-	Attempt    int       `json:"attempt"`
-	Error      string    `json:"error"`
-}
-
-// importLegacy moves the phase-3 alarm file into the table once: after a successful import the
-// file is renamed to <name>.imported, so it is never read twice. Called with w.io held.
-func (w *Writer) importLegacy() {
-	if w.Legacy == "" {
-		return
-	}
-	f, err := os.Open(w.Legacy)
-	if err != nil {
-		return // nothing to import
-	}
-	var recs []AlarmRec
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		var e legacyEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			continue
-		}
-		recs = append(recs, AlarmRec{Rule: e.Rule, Aircraft: e.Aircraft, Hex: e.Hex, TS: e.Time,
-			Recipients: e.Recipients, Status: e.Status, Attempt: e.Attempt, Error: e.Error})
-	}
-	scErr := sc.Err()
-	f.Close()
-	if scErr != nil {
-		w.logf("alert log import: %v", scErr)
-		return
-	}
-	tx, err := w.db.SQL.Begin()
-	if err == nil {
-		defer tx.Rollback()
-		for _, a := range recs {
-			if err = insertAlarm(tx, a); err != nil {
-				break
-			}
-		}
-		if err == nil {
-			err = tx.Commit()
-		}
-	}
-	if err != nil {
-		w.logf("alert log import failed: %v", err)
-		return
-	}
-	if err := os.Rename(w.Legacy, w.Legacy+".imported"); err != nil {
-		w.logf("could not rename alert log file: %v", err)
-		return
-	}
-	w.SystemEvent(time.Now(), "info", i18n.PackKey("event.alarmlog_imported", "n", len(recs)))
 }

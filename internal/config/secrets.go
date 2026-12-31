@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // SecretsFileName is the old separate password file (before K7-3a). It is
@@ -43,23 +44,10 @@ func (s *Store) MailPassword() string {
 // MailPasswordSet reports whether a password is stored.
 func (s *Store) MailPasswordSet() bool { return s.MailPassword() != "" }
 
-// SetMailPassword stores the password in config.json. "" removes it.
-func (s *Store) SetMailPassword(p string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fd := s.data(s.cur)
-	fd.MailPassword = p
-	if err := s.writeSecrets(fd, "mail_password"); err != nil {
-		return err
-	}
-	s.pw = p
-	return nil
-}
-
-// writeSecrets saves fd after a change of the named password fields. While the file
+// writeFields saves fd after a change of the named fields ("mail_password", "reflist.urls"). While the file
 // holds values that Open had to replace, only these fields are changed in it, so that
 // the others are not overwritten before the settings are saved. Callers hold s.mu.
-func (s *Store) writeSecrets(fd fileData, fields ...string) error {
+func (s *Store) writeFields(fd fileData, fields ...string) error {
 	if len(s.problems) == 0 {
 		return writeAtomic(s.path, fd)
 	}
@@ -78,13 +66,38 @@ func (s *Store) writeSecrets(fd fileData, fields ...string) error {
 		return err
 	}
 	for _, f := range fields {
-		if v, ok := values[f]; ok {
-			file[f] = v
-		} else {
-			delete(file, f)
+		if err := takeField(file, values, strings.Split(f, ".")); err != nil {
+			return err
 		}
 	}
 	return writeAtomic(s.path, file)
+}
+
+// takeField copies the field with this path from one JSON object to another; one that is missing there goes.
+func takeField(to, from map[string]json.RawMessage, path []string) error {
+	name := path[0]
+	v, ok := from[name]
+	switch {
+	case !ok:
+		delete(to, name)
+		return nil
+	case len(path) == 1:
+		to[name] = v
+		return nil
+	}
+	inTo, inFrom := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := json.Unmarshal(v, &inFrom); err != nil {
+		return err
+	}
+	if json.Unmarshal(to[name], &inTo) != nil || inTo == nil { // missing or no object
+		inTo = map[string]json.RawMessage{}
+	}
+	if err := takeField(inTo, inFrom, path[1:]); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inTo)
+	to[name] = b
+	return err
 }
 
 // readOldSecrets reads dir/secrets.json. ok is false if the file does not exist.

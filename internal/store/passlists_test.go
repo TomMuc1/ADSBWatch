@@ -413,6 +413,67 @@ func TestSearchByLists(t *testing.T) {
 	all("nothing usable", false, false)
 }
 
+// The overflights of a type sorted by distance, all taken from the lists of the days, are those of a plain search: every
+// page, both directions, many equal and missing distances, also with changed days.
+func TestTypeByDistance(t *testing.T) {
+	t.Parallel()
+	d := statDB(t)
+	const n, perPage = 36000, 1500
+	tx, err := d.SQL.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	r := rand.New(rand.NewSource(5))
+	for _, i := range r.Perm(n) {
+		var dist, height any = float64(r.Intn(40)) * 1000, float64(r.Intn(30)) * 100
+		if r.Intn(10) == 0 {
+			dist, height = nil, nil
+		}
+		if _, err := tx.Exec(`INSERT INTO passes(id, hex, callsign, type_code, first_ts, min_dist_m, min_height_m) VALUES (?,?,?,?,?,?,?)`, i+1, fmt.Sprintf("%06x", r.Intn(500)),
+			fmt.Sprint("EXA", r.Intn(50)), []string{"C172", "A320", "B738"}[r.Intn(3)], t0.UnixMilli()+int64(i)*50_000, dist, height); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PackDays(t0.AddDate(1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	f := PassFilter{Type: "c172"}
+	all := func(state string) {
+		t.Helper()
+		for _, desc := range []bool{false, true} {
+			for page := 0; page < 10; page++ { // the last one is empty
+				pg := PassPaging{Sort: "min_dist_m", Desc: desc, PerPage: perPage, Page: page}
+				got, err := d.ListPasses(bg, f, pg)
+				want, err2 := listPassesTwice(d, f, pg)
+				if err != nil || err2 != nil {
+					t.Fatal(err, err2)
+				}
+				if !got.More || got.Total != MaxExactMatches || want.Total <= MaxExactMatches || !reflect.DeepEqual(got.Passes, want.Passes) {
+					t.Fatalf("%s, %+v: other rows", state, pg)
+				}
+			}
+		}
+	}
+	used := func() {
+		t.Helper()
+		hits, err := onDB(d).allOfType(f)
+		if want := count(t, d, `SELECT COUNT(*) FROM passes WHERE type_code = 'C172'`); err != nil || len(hits) != want {
+			t.Errorf("%d matches from the lists, want %d, %v", len(hits), want, err)
+		}
+	}
+	used()
+	all("all packed")
+	if _, err := d.SQL.Exec(`UPDATE passes SET type_code = 'C172', min_dist_m = 500 WHERE id % 3000 < 5`); err != nil {
+		t.Fatal(err)
+	}
+	used()
+	all("changed")
+}
+
 // The export goes on where the lists end to be usable.
 func TestExportListsLost(t *testing.T) {
 	d := statDB(t)

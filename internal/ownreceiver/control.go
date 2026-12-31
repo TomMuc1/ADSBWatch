@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -21,8 +22,9 @@ const (
 	stateFor    = 5 * time.Second // a state is asked for at most this often
 	helperLimit = 20 * time.Second
 	watchEvery  = 2 * time.Second
-	locateAgain = time.Minute // after the helper did not answer
-	keepJob     = time.Hour   // a finished job is shown this long
+	noteAgain   = time.Minute      // after the helper did not answer
+	lookEvery   = 10 * time.Minute // whether our receiver still has the targets
+	keepJob     = time.Hour        // a finished job is shown this long
 	maxOutput   = 16 << 10
 )
 
@@ -44,6 +46,8 @@ type State struct {
 	Possible     bool   `json:"possible"`      // ours can use a stick here
 	Reason       string `json:"reason"`        // why not: too_old, no_package, check
 	Text         string `json:"text"`          // what the check says, English
+	// Connectors are the targets in the settings of ours, as in config.PushLine. They are addresses: not for the page.
+	Connectors string `json:"connectors,omitempty"`
 }
 
 // Job is the running or the last work of the helper.
@@ -60,8 +64,10 @@ func (j Job) OK() bool { return j.Code != nil && *j.Code == 0 }
 // Control talks to the helper that may install, switch and set our receiver.
 type Control struct {
 	// House returns the location of the settings. Finished is called by Run for every job that
-	// has ended. Set both before Run.
-	House    func() (lat, lon float64, ok bool)
+	// has ended. Set all before Run.
+	House func() (lat, lon float64, ok bool)
+	// Targets returns config.PushLine; ok is false if nobody has entered a target yet.
+	Targets  func() (line string, ok bool)
 	Finished func(Job)
 
 	socket string
@@ -71,9 +77,15 @@ type Control struct {
 	state   *State
 	stateAt time.Time
 
-	locateMu sync.Mutex
-	locate   bool      // the location has to be passed on
-	locateAt time.Time // not before
+	noteMu            sync.Mutex
+	location, targets note
+	looked            time.Time // used by watch only
+}
+
+// note is a setting that has to be passed on to our receiver, once no job is running.
+type note struct {
+	waits bool
+	at    time.Time // not before
 }
 
 // NewControl creates a Control; runDir is /run except in tests.
@@ -164,6 +176,25 @@ func (c *Control) Do(action, gain string) error {
 	return nil
 }
 
+// StartUpdate starts the update of ADSBWatch itself to a version, CancelUpdate asks a running one to end, which it only
+// does while it is downloading.
+func (c *Control) StartUpdate(version string) error { return c.selfUpdate("self_update " + version) }
+
+func (c *Control) CancelUpdate() error { return c.selfUpdate("self_update_cancel") }
+
+func (c *Control) selfUpdate(line string) error {
+	code, err := c.start(line)
+	switch {
+	case err != nil:
+		return i18n.E("err.own.unreachable", "error", err.Error())
+	case code == "busy":
+		return i18n.E("err.own.busy")
+	case code != "":
+		return i18n.E("err.update.not_started")
+	}
+	return nil
+}
+
 // start sends a line that starts a job and returns the code of a refusal.
 func (c *Control) start(line string) (string, error) {
 	defer c.forget()
@@ -237,10 +268,15 @@ func (c *Control) Output() string {
 }
 
 // Locate passes the location of the settings on to our receiver, once no job is running.
-func (c *Control) Locate() {
-	c.locateMu.Lock()
-	c.locate, c.locateAt = true, time.Time{}
-	c.locateMu.Unlock()
+func (c *Control) Locate() { c.pass(&c.location) }
+
+// Push does the same with the targets.
+func (c *Control) Push() { c.pass(&c.targets) }
+
+func (c *Control) pass(n *note) {
+	c.noteMu.Lock()
+	*n = note{waits: true}
+	c.noteMu.Unlock()
 }
 
 // Run watches the jobs until ctx is cancelled, also one that was started before this service.
@@ -258,7 +294,7 @@ func (c *Control) Run(ctx context.Context) {
 	}
 }
 
-// watch reports a job that has ended since last, and passes on the location.
+// watch reports a job that has ended since last, and passes on what waits.
 func (c *Control) watch(last Job) Job {
 	j, _, ok := c.readJob()
 	if ok && j.Running {
@@ -269,29 +305,64 @@ func (c *Control) watch(last Job) Job {
 		if j.OK() && j.Action == "enable" {
 			c.Locate()
 		}
+		if j.OK() && (j.Action == "enable" || j.Action == "update") { // the one before may not have known them
+			c.Push()
+		}
 		c.Finished(j)
 	}
-	c.passLocation()
+	c.lookAtTargets()
+	c.deliver(&c.location, func() (string, bool) {
+		lat, lon, ok := c.House()
+		number := func(f float64) string { return strconv.FormatFloat(f, 'f', 6, 64) }
+		return "location " + number(lat) + " " + number(lon), ok
+	})
+	c.deliver(&c.targets, func() (string, bool) {
+		line, ok := c.Targets()
+		return strings.TrimSpace("push " + line), ok
+	})
 	return j
 }
 
-func (c *Control) passLocation() {
-	c.locateMu.Lock()
-	defer c.locateMu.Unlock()
-	if !c.locate {
+// lookAtTargets passes the targets on again if our receiver has others: it was installed anew in the terminal, or the
+// job that should have passed them on has failed.
+func (c *Control) lookAtTargets() {
+	c.noteMu.Lock()
+	waits := c.targets.waits
+	c.noteMu.Unlock()
+	if waits { // on their way: look a while after that
+		c.looked = time.Now()
+	}
+	if time.Since(c.looked) < lookEvery || !c.Available() {
 		return
 	}
-	if lat, lon, ok := c.House(); ok && c.Available() {
-		number := func(f float64) string { return strconv.FormatFloat(f, 'f', 6, 64) }
-		if time.Now().Before(c.locateAt) {
+	line, ok := c.Targets()
+	if !ok {
+		return
+	}
+	c.looked = time.Now()
+	if st, err := c.State(); err == nil && CanPush(st.Installed) && st.Connectors != line {
+		c.Push()
+	}
+}
+
+// deliver sends the line of a note that waits. A refusal ends it, except that the helper is busy: then it is
+// sent again with the next look.
+func (c *Control) deliver(n *note, line func() (string, bool)) {
+	c.noteMu.Lock()
+	defer c.noteMu.Unlock()
+	if !n.waits {
+		return
+	}
+	if l, ok := line(); ok && c.Available() {
+		if time.Now().Before(n.at) {
 			return
 		}
-		if code, err := c.start("location " + number(lat) + " " + number(lon)); err != nil {
-			c.locateAt = time.Now().Add(locateAgain)
+		if code, err := c.start(l); err != nil {
+			n.at = time.Now().Add(noteAgain)
 			return
 		} else if code == "busy" {
-			return // again with the next look
+			return
 		}
 	}
-	c.locate = false
+	n.waits = false
 }

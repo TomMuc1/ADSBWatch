@@ -20,11 +20,11 @@ GO      := go
 endif
 VERSION ?= 0.0.0-dev
 # Our receiver dump1090-aw that the Raspberry Pi package brings along.
-RECEIVER_VERSION ?= 1.1.7
+RECEIVER_VERSION ?= 1.2.0
 PUBLIC  ?= public
 BIN     := build/adsbwatchd
 
-.PHONY: all test vet build build_pi pi_bench-bin vet_pi  pi check_private public clean
+.PHONY: all test vet build build_pi pi_bench-bin vet_pi pi_ready pi check_private public clean
 
 all: test build
 
@@ -37,7 +37,7 @@ test:
 build:
 	mkdir -p build
 	CGO_ENABLED=1 $(GO) build -trimpath \
-		-ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN) ./cmd/adsbwatchd
+		-ldflags "-s -w -X main.version=$(VERSION) $(TEST_FLAGS)" -o $(BIN) ./cmd/adsbwatchd
 
 # Raspberry Pi: cgo with zig as the C compiler (project-local, .toolchain/zig); SQLite and musl
 # are linked in statically. 32-bit is ARMv6 (also runs on the Pi Zero and Pi 1).
@@ -47,12 +47,19 @@ PI_LDFLAGS := -linkmode external -extldflags "-static -s"
 PI64_ENV   := $(ZIGCACHE) CC="$(ZIG) cc -target aarch64-linux-musl" CGO_ENABLED=1 GOOS=linux GOARCH=arm64
 PI32_ENV   := $(ZIGCACHE) CC="$(ZIG) cc -target arm-linux-musleabihf -mcpu=arm1176jzf_s" CGO_ENABLED=1 GOOS=linux GOARCH=arm GOARM=6
 
+# A test version (x-test1) also accepts updates signed with the test key, and looks for them under UPDATE_URL if given.
+UPDATE_URL ?=
+UPDATE     := adsbwatch/internal/update
+define TEST_FLAGS
+$(if $(findstring -test,$(VERSION)),-X $(UPDATE).testKey=$$($(GO) run ./cmd/updatekey test) $(if $(UPDATE_URL),-X $(UPDATE).releases=$(UPDATE_URL)))
+endef
+
 build_pi:
 	mkdir -p build/linux-arm64 build/linux-armhf
 	$(PI64_ENV) $(GO) build -trimpath \
-		-ldflags '-s -w -X main.version=$(VERSION) $(PI_LDFLAGS)' -o build/linux-arm64/adsbwatchd ./cmd/adsbwatchd
+		-ldflags '-s -w -X main.version=$(VERSION) '"$(TEST_FLAGS)"' $(PI_LDFLAGS)' -o build/linux-arm64/adsbwatchd ./cmd/adsbwatchd
 	$(PI32_ENV) $(GO) build -trimpath \
-		-ldflags '-s -w -X main.version=$(VERSION) $(PI_LDFLAGS)' -o build/linux-armhf/adsbwatchd ./cmd/adsbwatchd
+		-ldflags '-s -w -X main.version=$(VERSION) '"$(TEST_FLAGS)"' $(PI_LDFLAGS)' -o build/linux-armhf/adsbwatchd ./cmd/adsbwatchd
 
 # Benchmark test binaries for the 32-bit Pi in build/pi_bench/ (used by tools/vergleich/pi_bench.sh).
 PI_BENCH_PKGS := poller store figures/query
@@ -67,8 +74,12 @@ vet_pi:
 	$(PI64_ENV) $(GO) vet ./...
 	$(PI32_ENV) $(GO) vet ./...
 
+# Keys and news for the version are there.
+pi_ready:
+	$(GO) run ./cmd/updatekey ready $(VERSION)
+
 # dist/adsbwatch_pi_<version>.tar.gz for the Raspberry Pi (install.sh + service + binary + dump1090-aw).
-pi: build_pi
+pi: pi_ready build_pi
 	./scripts/make_pi.sh $(VERSION) $(RECEIVER_VERSION)
 
 # Search all project files for private data (patterns in privat/private_patterns).

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"adsbwatch/internal/adsb"
 )
 
 // fakeReceiver serves the given paths and counts all requests.
@@ -70,10 +72,44 @@ func testdata(t *testing.T, name string) string {
 	return string(b)
 }
 
+// files keeps what a Receiver hands on (OnFile): the newest statistics not looked at yet and the last receiver.json.
+type files struct {
+	stats *adsb.Stats
+	place *adsb.Receiver
+}
+
+var taken = map[*Receiver]*files{}
+
+func takeStats(r *Receiver) *adsb.Stats {
+	s := taken[r].stats
+	taken[r].stats = nil
+	return s
+}
+
+func located(r *Receiver) bool { p := taken[r].place; return p != nil && p.Lat != nil && p.Lon != nil }
+
+// host is temperature and load as HostInfo shows them.
+func host(r *Receiver, now time.Time) (temp, cpu *float64) {
+	if h := r.HostInfo(now); h != nil {
+		return h.Temp, h.CPU
+	}
+	return nil, nil
+}
+
 func newTest(addr *string) (*Receiver, *[]string) {
 	r := NewReceiver(func() string { return *addr })
 	r.statusPath = "" // never this computer's file, unless a test sets it
 	r.fr24Port = "1"  // never a feeder on this computer, unless a test sets it
+	f := &files{}
+	taken[r] = f
+	r.OnFile = func(src string, body []byte, _ time.Time) {
+		switch src {
+		case "stats":
+			f.stats, _ = adsb.ParseStats(body)
+		case "receiver":
+			f.place, _ = adsb.ParseReceiver(body)
+		}
+	}
 	var logged []string
 	r.Logf = func(format string, a ...interface{}) { logged = append(logged, fmt.Sprintf(format, a...)) }
 	return r, &logged
@@ -95,11 +131,11 @@ func TestReceiverPaths(t *testing.T) {
 			addr := f.srv.URL + dir + "aircraft.json"
 			r, logged := newTest(&addr)
 			r.Update(context.Background(), t0)
-			if s := r.TakeStats(); s == nil || s.Window() != 60 {
+			if s := takeStats(r); s == nil || s.Window() != 60 {
 				t.Errorf("stats: %+v", s)
 			}
-			if lat, lon, ok := r.Location(); !ok || lat != 50 || lon != 8 {
-				t.Errorf("location: %v %v %v", lat, lon, ok)
+			if p := taken[r].place; !located(r) || *p.Lat != 50 || *p.Lon != 8 {
+				t.Errorf("location: %+v", p)
 			}
 			if len(*logged) != 0 {
 				t.Errorf("logged: %v", *logged)
@@ -159,7 +195,7 @@ func TestReceiverRepeatsForNewStatistics(t *testing.T) {
 	const m, s = time.Minute, time.Second
 	got := func(end float64) {
 		t.Helper()
-		if st := r.TakeStats(); st == nil || *st.End != end {
+		if st := takeStats(r); st == nil || *st.End != end {
 			t.Errorf("want the window ending %v, got %+v", end, st)
 		}
 	}
@@ -218,24 +254,24 @@ func TestReceiverWindowOnlyOnce(t *testing.T) {
 	r, _ := newTest(&addr)
 	ctx := context.Background()
 	r.Update(ctx, t0)
-	if r.TakeStats() == nil {
+	if takeStats(r) == nil {
 		t.Fatal("no stats")
 	}
-	if r.TakeStats() != nil {
+	if takeStats(r) != nil {
 		t.Error("taken twice")
 	}
 	r.Update(ctx, t0.Add(time.Minute+30*time.Second)) // same window again
-	if r.TakeStats() != nil {
+	if takeStats(r) != nil {
 		t.Error("old window returned again")
 	}
 	f.set("/data/stats.json", statsAt(1060))
 	r.Update(ctx, t0.Add(2*time.Minute+30*time.Second))
-	if s := r.TakeStats(); s == nil || *s.End != 1060 {
+	if s := takeStats(r); s == nil || *s.End != 1060 {
 		t.Errorf("new window: %+v", s)
 	}
 	f.set("/data/stats.json", `{}`) // no window at all
 	r.Update(ctx, t0.Add(3*time.Minute+30*time.Second))
-	if r.TakeStats() != nil {
+	if takeStats(r) != nil {
 		t.Error("stats without end returned")
 	}
 }
@@ -253,7 +289,7 @@ func TestReceiver404LoggedOnce(t *testing.T) {
 	if n := f.count("/data/receiver.json"); n != 181 {
 		t.Errorf("receiver.json asked %d times, want once a minute (181)", n)
 	}
-	if _, _, ok := r.Location(); ok || r.TakeStats() != nil {
+	if located(r) || takeStats(r) != nil {
 		t.Error("values without files")
 	}
 }
@@ -268,12 +304,12 @@ func TestReceiverFailureRetriesAndKeepsLocation(t *testing.T) {
 	r.Update(ctx, t0)
 	f.setCode("/data/receiver.json", 0)
 	r.Update(ctx, t0.Add(time.Minute))
-	if _, _, ok := r.Location(); !ok {
+	if !located(r) {
 		t.Fatal("not retried after a minute")
 	}
 	f.set("/data/receiver.json", `{broken`)
 	r.Update(ctx, t0.Add(time.Minute+time.Hour))
-	if _, _, ok := r.Location(); !ok {
+	if !located(r) {
 		t.Error("location lost after a broken answer")
 	}
 	n := 0
@@ -295,18 +331,15 @@ func TestReceiverAddressChange(t *testing.T) {
 	r, _ := newTest(&addr)
 	ctx := context.Background()
 	r.Update(ctx, t0)
-	if _, _, ok := r.Location(); !ok {
+	if !located(r) {
 		t.Fatal("no location")
 	}
 	addr = f.srv.URL + "/tar1090/data/aircraft.json"
-	// Gone at once, before the next update.
-	if _, _, ok := r.Location(); ok || r.TakeStats() != nil {
-		t.Error("values of the old address")
-	}
+	takeStats(r)
 	// The new address delivers a window with the same end, which counts.
 	f.set("/tar1090/data/stats.json", statsAt(1000))
 	r.Update(ctx, t0.Add(checkEvery))
-	if r.TakeStats() == nil {
+	if takeStats(r) == nil {
 		t.Error("new address not asked at once")
 	}
 	if f.count("/tar1090/data/receiver.json") != 1 {
@@ -326,10 +359,8 @@ func TestReceiverAnswerForOldAddressDropped(t *testing.T) {
 	defer srv.Close()
 	addr = srv.URL + "/data/aircraft.json"
 	r := NewReceiver(func() string { mu.Lock(); defer mu.Unlock(); return addr })
+	r.OnFile = func(src string, _ []byte, _ time.Time) { t.Errorf("answer of the old address kept: %s", src) }
 	r.Update(context.Background(), t0)
-	if _, _, ok := r.Location(); ok || r.TakeStats() != nil {
-		t.Error("answer of the old address kept")
-	}
 }
 
 func TestReceiverTooLarge(t *testing.T) {
@@ -338,7 +369,7 @@ func TestReceiverTooLarge(t *testing.T) {
 	addr := f.srv.URL + "/data/aircraft.json"
 	r, _ := newTest(&addr)
 	r.Update(context.Background(), t0)
-	if _, _, ok := r.Location(); ok {
+	if located(r) {
 		t.Error("oversized answer accepted")
 	}
 }
@@ -347,7 +378,7 @@ func TestReceiverWithoutAddress(t *testing.T) {
 	addr := ""
 	r, logged := newTest(&addr)
 	r.Update(context.Background(), t0)
-	if len(*logged) != 0 || r.TakeStats() != nil {
+	if len(*logged) != 0 || takeStats(r) != nil {
 		t.Errorf("replay: %v", *logged)
 	}
 }
@@ -358,7 +389,7 @@ func hostAt(temp, load float64, stamp int) string {
 
 func wantHost(t *testing.T, r *Receiver, now time.Time, temp, cpu float64) {
 	t.Helper()
-	gt, gc := r.Host(now)
+	gt, gc := host(r, now)
 	if gt == nil || gc == nil || *gt != temp || *gc != cpu {
 		t.Errorf("host at %v: %v %v, want %v %v", now.Sub(t0), gt, gc, temp, cpu)
 	}
@@ -366,7 +397,7 @@ func wantHost(t *testing.T, r *Receiver, now time.Time, temp, cpu float64) {
 
 func wantNoHost(t *testing.T, r *Receiver, now time.Time) {
 	t.Helper()
-	if temp, cpu := r.Host(now); temp != nil || cpu != nil {
+	if temp, cpu := host(r, now); temp != nil || cpu != nil {
 		t.Errorf("host values at %v: %v %v", now.Sub(t0), temp, cpu)
 	}
 }
@@ -420,7 +451,7 @@ func TestReceiverHostValues(t *testing.T) {
 				f.set("/status.json", fmt.Sprintf(`{%s,"time":%d}`, c.fields, i))
 				r.Update(context.Background(), t0.Add(time.Duration(i)*checkEvery))
 			}
-			temp, cpu := r.Host(t0.Add(checkEvery))
+			temp, cpu := host(r, t0.Add(checkEvery))
 			if (temp != nil) != c.temp || (cpu != nil) != c.cpu {
 				t.Errorf("temp %v, cpu %v", temp, cpu)
 			}

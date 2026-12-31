@@ -89,7 +89,7 @@ function heightOf(p) { // flight altitude in m
   return null;
 }
 function colorOf(h) { if (h == null) return GREY; for (var i = 0; i < BANDS.length; i++) if (h < BANDS[i].max) return BANDS[i].c; return GREY; }
-function fl(ft) { return "FL" + String(Math.round(ft / 100)).padStart(3, "0"); }
+function fl(ft) { return Cells.fl(Math.round(ft / 100)); }
 
 /* ---------- loading ---------- */
 function start() {

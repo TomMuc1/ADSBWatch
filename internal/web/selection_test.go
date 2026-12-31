@@ -16,7 +16,7 @@ func TestSelectionCount(t *testing.T) {
 		}
 		return acdb.Info{}
 	}
-	total := float64(s.Tracker.Len())
+	total := float64(len(s.Tracker.All()))
 	if total < 2 {
 		t.Fatalf("%v aircraft", total)
 	}

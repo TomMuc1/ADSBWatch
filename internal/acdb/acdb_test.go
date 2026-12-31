@@ -162,44 +162,6 @@ func TestUnknownNeverErases(t *testing.T) {
 	}
 }
 
-func TestPathChangeWritesToNewFile(t *testing.T) {
-	d1, d2 := t.TempDir(), t.TempDir()
-	cur := d1
-	var mu sync.Mutex
-	l := New(func() string { mu.Lock(); defer mu.Unlock(); return filepath.Join(cur, FileName) }, func() string { return "" }, time.Hour)
-	defer l.Close(time.Now())
-	l.Get("a00001")
-	l.mu.Lock()
-	l.apply(l.cache["a00001"], Info{TypeCode: "C172"}, true, time.Now())
-	l.mu.Unlock()
-	if err := l.Flush(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	cur = d2
-	mu.Unlock()
-	l.Get("a00002")
-	l.mu.Lock()
-	l.apply(l.cache["a00002"], Info{TypeCode: "B738"}, true, time.Now())
-	l.mu.Unlock()
-	if err := l.Flush(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(d2, FileName)); err != nil {
-		t.Fatal(err)
-	}
-	var n2 int
-	db2, err := openDB(filepath.Join(d2, FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db2.QueryRow(`SELECT count(*) FROM aircraft`).Scan(&n2)
-	db2.Close()
-	if n2 != 2 || l.Stats().Total != 2 { // the first entry was copied along (VACUUM INTO)
-		t.Errorf("%+v", l.Stats())
-	}
-}
-
 func TestCopyTo(t *testing.T) {
 	dir := t.TempDir()
 	l := newLookup(t, "", dir)

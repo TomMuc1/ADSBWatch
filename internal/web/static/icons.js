@@ -437,7 +437,7 @@
     if (svg._fill) for (var i = 0; i < svg._fill.length; i++) svg._fill[i].setAttribute("fill", color);
   }
 
-  window.ADSBIcons = { setZoom: setZoom, classify: classify, apply: apply, setColor: setColor, shapes: SHAPES };
+  window.ADSBIcons = { setZoom: setZoom, classify: classify, apply: apply, setColor: setColor };
 })();
 
 // The marker of the location on the maps: crosshair, open inside, centred on the position.

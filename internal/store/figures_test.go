@@ -58,7 +58,7 @@ func TestMigrationMetricsV3ToV4AddsCoreTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != MetricsSchemaVersion() || v != 5 {
+	if v, _ := d.Version(); v != MetricsSchemaVersion() || v != 6 {
 		t.Fatalf("version %d", v)
 	}
 	// The old tables stay until their conversion (core part 3).
@@ -92,7 +92,7 @@ func TestMigrationMetricsV4ToV5(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, _ := d.Version(); v != 5 || count(t, d, `SELECT messages FROM q1 WHERE ts = 60`) != 7 || count(t, d, `SELECT COUNT(*) FROM q1_ext`) != 0 {
+	if v, _ := d.Version(); v != 6 || count(t, d, `SELECT messages FROM q1 WHERE ts = 60`) != 7 || count(t, d, `SELECT COUNT(*) FROM q1_ext`) != 0 {
 		t.Fatalf("version %d", v)
 	}
 }
@@ -151,7 +151,7 @@ func TestBlockRewriteReplacesWholeRow(t *testing.T) {
 	}
 	// After a restart the counter continues with the loaded block and writes it again:
 	// counted once, the aircraft that left the block is gone.
-	open, err := d.LoadOpen(time.Unix(figHour+1800, 0))
+	open, err := (&Writer{mdb: d}).LoadOpen(time.Unix(figHour+1800, 0))
 	if err != nil || len(open) != 1 {
 		t.Fatal(len(open), err)
 	}
@@ -174,7 +174,7 @@ func TestBlockRewriteReplacesWholeRow(t *testing.T) {
 	if n := count(t, d, `SELECT count(*) FROM q60_ac`); n != 0 {
 		t.Fatalf("an hour without aircraft has %d rows of them", n)
 	}
-	if open, _ := d.LoadOpen(time.Unix(figHour+figures.Hour, 0)); len(open) != 0 {
+	if open, _ := (&Writer{mdb: d}).LoadOpen(time.Unix(figHour+figures.Hour, 0)); len(open) != 0 {
 		t.Fatal("next hour loaded the previous one")
 	}
 }

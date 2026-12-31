@@ -1,7 +1,11 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +17,7 @@ import (
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/figures/query"
 	"adsbwatch/internal/metrics"
+	"adsbwatch/internal/poller"
 	"adsbwatch/internal/store"
 )
 
@@ -146,6 +151,77 @@ func TestMetricsReadsOnlyNeededParts(t *testing.T) {
 	}
 }
 
+// Offline the last minute is no current value (SPEC 3); the curves stay.
+func TestMetricsOffline(t *testing.T) {
+	s := metricsServer(newMetricsSrc(metricsNow.Add(-2*time.Hour), metricsNow.Add(-time.Minute)))
+	var fail error
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Poller = poller.New(func(context.Context) ([]byte, error) { return []byte(`{"now":1,"messages":1,"aircraft":[]}`), fail }, nil)
+	s.Poller.Interval = time.Millisecond
+	s.Poller.MaxBackoff = time.Millisecond
+	last := func(online bool) *float64 {
+		t.Helper()
+		poll, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer stop()
+		s.Poller.Run(poll)
+		if s.Poller.Status().Online != online {
+			t.Fatalf("%+v", s.Poller.Status())
+		}
+		code, d := getMetrics(t, s, "range=1h&keys=msgs")
+		if code != 200 || filled(d.Series["msgs"].Avg) == 0 || !d.Recent["msgs"] {
+			t.Errorf("online %v: %d, %+v", online, code, d)
+		}
+		return d.Last["msgs"]
+	}
+	if v := last(true); v == nil || *v != 10 {
+		t.Errorf("online: %v", v)
+	}
+	fail = errors.New("connection refused")
+	if v := last(false); v != nil {
+		t.Errorf("offline: %v as current", *v)
+	}
+}
+
+// Back after an outage, a minute from before it is no current value either; a single failed fetch changes nothing.
+func TestMetricsBackAfterOutage(t *testing.T) {
+	for _, c := range []struct {
+		lost, back time.Duration // before now; the last finished minute began 90 s ago
+		shown      bool
+	}{{40 * time.Second, 20 * time.Second, false}, {90 * time.Second, 20 * time.Second, false}, {40 * time.Second, 38 * time.Second, true}, {120 * time.Second, 70 * time.Second, false}, {120 * time.Second, 95 * time.Second, true}} {
+		// The receiver's clock against that of this computer: a little off, it gives the times of the minutes;
+		// far off, the clock of this computer does (count.TrustWithin). Without a start the outage was there before.
+		for _, v := range []struct {
+			off, wrong time.Duration
+			start      bool
+		}{{0, 0, true}, {30 * time.Second, 0, true}, {-30 * time.Second, 0, true}, {0, 20 * time.Minute, true}, {0, -20 * time.Minute, true}, {0, 0, false}} {
+			s := metricsServer(newMetricsSrc(metricsNow.Add(-2*time.Hour), metricsNow.Add(-time.Minute)))
+			at, fail := metricsNow, error(nil)
+			s.Poller = poller.New(func(context.Context) ([]byte, error) {
+				return fmt.Appendf(nil, `{"now":%d,"messages":1,"aircraft":[]}`, at.Add(v.wrong).Unix()), fail
+			}, nil)
+			s.Poller.Now = func() time.Time { return at.Add(-v.off) }
+			s.Now = func() time.Time { return metricsNow.Add(-v.off) }
+			s.Poller.Interval, s.Poller.MaxBackoff = time.Millisecond, time.Millisecond
+			poll := func(before time.Duration, err error) {
+				at, fail = metricsNow.Add(-before), err
+				ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				defer stop()
+				s.Poller.Run(ctx)
+			}
+			if v.start {
+				poll(200*time.Second, nil)
+			}
+			poll(c.lost, errors.New("connection refused"))
+			poll(c.back, nil)
+			_, d := getMetrics(t, s, "range=1h&keys=msgs")
+			if got := d.Last["msgs"] != nil; got != c.shown {
+				t.Errorf("lost %v, back %v before now, %+v: shown %v", c.lost, c.back, v, got)
+			}
+		}
+	}
+}
+
 func TestMetricsAllRanges(t *testing.T) {
 	s := metricsServer(newMetricsSrc(metricsNow.AddDate(0, 0, -40), metricsNow.Add(-time.Minute)))
 	for _, c := range []struct {
@@ -153,7 +229,7 @@ func TestMetricsAllRanges(t *testing.T) {
 		points int
 		step   int64
 	}{
-		{"1h", 61, 60}, {"6h", 361, 60}, {"24h", 721, 120}, {"7d", 673, 900}, {"30d", 721, 3600},
+		{"1h", 60, 60}, {"6h", 360, 60}, {"24h", 720, 120}, {"7d", 672, 900}, {"30d", 720, 3600}, // whole minutes only
 	} {
 		code, d := getMetrics(t, s, "range="+c.rg+"&keys=msgs,noise,aircraft,msgs_per_ac")
 		if code != 200 {
@@ -383,6 +459,71 @@ func TestReceptionAndDirections(t *testing.T) {
 	for _, q := range []string{"/api/reception", "/api/reception?range=x", "/api/metrics/directions?range=2h"} {
 		if code := getJSON(t, s, q, &r); code != 400 {
 			t.Errorf("%s: %d", q, code)
+		}
+	}
+}
+
+// An hour of 1.x is drawn in all its steps, but counts once in lowest, mean and highest.
+func TestMetricsHourOfOldVersion(t *testing.T) {
+	first := figures.Start(metricsNow.Unix(), figures.Hour) - 4*figures.Hour
+	src := &metricsSrc{cs: first}
+	for i, rate := range []int64{10, 40} {
+		b := figures.NewBlock(first+int64(i)*figures.Hour, figures.Hour)
+		b.Old, b.Messages = true, rate*3600
+		for m := int64(0); m < 60; m++ {
+			b.SetMinute(b.TS + m*60)
+		}
+		b.Vals[metrics.Signal] = figures.Val{Sum: float64(-rate) * 60, N: 60, Min: float32(-rate - 1), Max: float32(-rate + 1)}
+		src.hours = append(src.hours, b)
+	}
+	// one minute of version 2 with 100 messages per second
+	h, m := figures.NewBlock(first+2*figures.Hour, figures.Hour), figures.NewBlock(first+2*figures.Hour, figures.Minute)
+	for _, b := range []*figures.Block{h, m} {
+		b.Messages = 6000
+		b.SetMinute(b.TS)
+		b.Vals[metrics.Signal].Take(-7)
+	}
+	src.hours, src.mins = append(src.hours, h), append(src.mins, m)
+	s := metricsServer(src)
+	for _, c := range []struct {
+		rg    string
+		steps int
+	}{{"6h", 121}, {"24h", 61}, {"7d", 9}} {
+		_, d := getMetrics(t, s, "range="+c.rg+"&keys=msgs,signal")
+		msgs, sig := d.Series["msgs"], d.Series["signal"]
+		if n, k := filled(msgs.Avg), filled(sig.Min); n != c.steps || k != c.steps {
+			t.Errorf("%s: %d and %d steps drawn, want %d", c.rg, n, k, c.steps)
+		}
+		if x := d.Summary["msgs"]; *x.Low != 10 || *x.Avg != 50 || *x.High != 100 {
+			t.Errorf("%s: messages %v %v %v, want 10 50 100", c.rg, *x.Low, *x.Avg, *x.High)
+		}
+		if x := d.Summary["signal"]; *x.Low != -41 || *x.High != -7 || math.Abs(*x.Avg+3007./121) > 1e-4 {
+			t.Errorf("%s: signal %v %v %v", c.rg, *x.Low, *x.Avg, *x.High)
+		}
+	}
+}
+
+// The running minute, of which only a part has been received, does not let the curves fall at their end.
+func TestMetricsWithoutRunningMinute(t *testing.T) {
+	src := newMetricsSrc(metricsNow.AddDate(0, 0, -2), metricsNow.Add(5*time.Minute))
+	now := metricsNow.Add(2*time.Minute + 20*time.Second)
+	for _, b := range src.mins {
+		if b.TS == now.Truncate(time.Minute).Unix() {
+			b.Messages /= 3
+		}
+	}
+	s := metricsServer(src)
+	s.Now = func() time.Time { return now }
+	s.Query.Now = s.Now
+	day := now.Format("2006-01-02")
+	for _, rg := range []string{"range=1h", "range=6h", "range=24h", "from=" + day + "&to=" + day} {
+		code, d := getMetrics(t, s, rg+"&keys=msgs")
+		if code != 200 {
+			t.Fatal(rg, code)
+		}
+		v := d.Series["msgs"].Avg
+		if last := v[len(v)-1]; last == nil || *last != 10 || d.T[len(v)-1] >= now.Truncate(time.Minute).UnixMilli() {
+			t.Errorf("%s: ends with %v at %v", rg, last, time.UnixMilli(d.T[len(v)-1]))
 		}
 	}
 }

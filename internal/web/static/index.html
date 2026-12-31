@@ -195,7 +195,7 @@ var COLS = [
   { k:"operator", title:t("list.col.operator"), v:function(a){return a.operator||"";} },
   { k:"altm", title:t("list.col.altitude", {unit:U.sym("alt")}), full:t("list.col.altitude_full", {unit:U.sym("alt")}), num:1, v:function(a){return a.alt_m;}, f:function(a){return a.ground ? t("map.ground") : a.alt_m==null ? "–" : U.num("alt", a.alt_m)+vArrow(a);} },
   { k:"alt", title:t("list.col.altitude_ft"), num:1, v:function(a){return a.ground ? -1 : a.alt_baro_ft;}, f:function(a){return a.ground ? t("map.ground") : fmt(a.alt_baro_ft,0);} },
-  { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : "FL"+String(a.fl).padStart(3,"0");} },
+  { k:"fl", title:"FL", num:1, v:function(a){return a.fl;}, f:function(a){return a.fl==null ? "–" : Cells.fl(a.fl);} },
   { k:"vr", title:t("list.col.vrate", {unit:U.sym("vrate")}), num:1, v:function(a){return a.vrate_ms;}, f:function(a){return a.vrate_ms==null ? "–" : (a.vrate_ms>0?"+":"")+U.num("vrate", a.vrate_ms);} },
   { k:"gs", title:U.sym("speed"), num:1, v:function(a){return a.gs_kmh;}, f:function(a){return U.num("speed", a.gs_kmh);} },
   { k:"gskt", title:"kt", num:1, v:function(a){return a.gs_kt;}, f:function(a){return fmt(a.gs_kt,0);} },
@@ -251,6 +251,8 @@ function matchRule(r, a) {
   return true;
 }
 function activeRules() { return cfg && cfg.alarm && cfg.alarm.rules ? cfg.alarm.rules.filter(function(r){ return r.enabled; }) : []; }
+// Red: an emergency that is still being sent. Without messages for 15 s it is grey like all others.
+function inEmergency(a) { return a.emergency && a.seen_s <= 15; }
 function inAlarmZone(a) { return activeRules().some(function(r){ return matchRule(r, a); }); }
 function passes(a) {
   if (FILT.mode === "rule") {
@@ -336,7 +338,7 @@ function render() {
     tr.dataset.hex = a.hex;
     tr.onclick = function() { selectAc(a.hex, true); };
     if (a.hex===selected) tr.className = "sel ";
-    if (a.emergency) tr.className += "emerg"; else if (a.has_pos && !a.pos_fresh) tr.className += "stale";
+    if (inEmergency(a)) tr.className += "emerg"; else if (a.has_pos && !a.pos_fresh) tr.className += "stale";
     if (inAlarmZone(a)) tr.className += " inalarm";
     visCols().forEach(function(c) {
       var v = c.node ? c.node(a) : null;
@@ -347,10 +349,12 @@ function render() {
   });
 }
 
-var lastEvent = 0, es = null, cfgSeen = null;
+var lastEvent = 0, es = null, cfgSeen = null, version = "";
 function apply(r) {
   failures = 0; lastEvent = Date.now();
   allData = r.aircraft || []; var st = r.status;
+  if (version && st.version !== version) { location.reload(); return; } // ADSBWatch was updated, and this page with it
+  version = st.version;
   var hr = allData.some(function(a){ return a.reg; }); if (hr !== haveReg) { haveReg = hr; buildHead(); }
   $("dot").className = "dot " + (st.online ? "ok" : "bad");
   $("recv").textContent = (st.online ? t("map.receiver_online") : t("map.receiver_offline") + (st.last_error ? " (" + st.last_error + ")" : "")) +
@@ -370,6 +374,7 @@ var connectedAt = 0;
 function connect() {
   if (es) es.close();
   connectedAt = Date.now();
+  if (selTrail) selTrail.stale = true; // positions were missed: the server has them
   es = new EventSource("/api/stream");
   es.addEventListener("update", function(e) { try { apply(JSON.parse(e.data)); } catch (err) { console.error(err); } });
   es.onerror = lost;
@@ -582,7 +587,7 @@ map.on("click", function(e) {
   fetch("/api/config", { method:"PUT", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ house:{ lat:lat, lon:lon } }) })
     .then(function(r){ return r.json().then(function(j){ return { ok:r.ok, j:j }; }); })
     .then(function(x) {
-      if (!x.ok) { checkLock(); alert(t("common.error", {msg:JSON.stringify(x.j.errors || x.j)})); return; }
+      if (!x.ok) { checkLock(); alert(t("common.error", {msg:(x.j.errors || [x.j.error || t("common.unknown_error")]).join("\n")})); return; }
       refreshSettingsHint();
       return loadConfig();
     }, function() { alert(t("common.unreachable")); });
@@ -591,7 +596,7 @@ map.on("click", function(e) {
 function labelFor(a) {
   var o = I18N.display.labels, flight = (a.flight || "").trim(), hex = a.hex.toUpperCase(), extra = "";
   var name = o.name === "hex" ? hex : o.name === "reg" ? a.reg || flight || hex : flight || a.reg || hex;
-  if (o.extra === "fl") extra = a.ground ? t("map.ground") : a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "";
+  if (o.extra === "fl") extra = a.ground ? t("map.ground") : a.fl != null ? Cells.fl(a.fl) : "";
   if (o.extra === "type") extra = a.type || "";
   return name + (extra ? " " + extra : "");
 }
@@ -613,7 +618,7 @@ function updateMap() {
     var info = ADSBIcons.classify(a);
     ADSBIcons.apply(svg, info);
     svg.style.transform = info.noRotate ? "" : "rotate(" + (a.track || 0) + "deg)";
-    ADSBIcons.setColor(svg, a.emergency ? "#ff1744" : colorFor(a));
+    ADSBIcons.setColor(svg, inEmergency(a) ? "#ff1744" : colorFor(a));
     var label = labelFor(a);
     ac.lastChild.textContent = label; m.setTooltipContent(escapeHtml(label));
     ac.className = "ac" + (a.hex === selected ? " sel" : "") + (inAlarmZone(a) ? " inalarm" : "");
@@ -631,13 +636,14 @@ function updateMap() {
    The server delivers the past, each update appends the current position. */
 function syncTrail() {
   var a = selected ? data.filter(function(x){ return x.hex === selected && x.has_pos; })[0] : null;
-  if (selTrail && (!a || selTrail.hex !== a.hex)) { map.removeLayer(selTrail.layer); selTrail = null; }
+  if (selTrail && (!a || selTrail.hex !== a.hex || selTrail.stale)) { map.removeLayer(selTrail.layer); selTrail = null; }
   if (!a) return;
   if (!selTrail) { loadTrail(a.hex); return; }
   if (!selTrail.loaded) return;
   var last = selTrail.pts[selTrail.pts.length - 1], changed = false;
   if (!last || last[0] !== a.lat || last[1] !== a.lon) { selTrail.pts.push([a.lat, a.lon, a.ground ? null : a.alt_m]); changed = true; }
-  if (changed || selTrail.emergency !== a.emergency) { selTrail.emergency = a.emergency; drawTrail(); }
+  var red = inEmergency(a);
+  if (changed || selTrail.emergency !== red) { selTrail.emergency = red; drawTrail(); }
 }
 function loadTrail(hex) {
   var tl = selTrail = { hex:hex, pts:[], layer:L.layerGroup().addTo(map), loaded:false, emergency:false };
@@ -694,7 +700,7 @@ function scrollListTo(hex) {
 }
 /* the details add the aviation units in brackets, unless they already are the displayed ones */
 function altText(a) {
-  var fl = a.fl != null ? "FL" + String(a.fl).padStart(3,"0") : "";
+  var fl = a.fl != null ? Cells.fl(a.fl) : "";
   if (a.alt_baro_ft == null) return U.alt(a.alt_m) + " (GPS)";
   var extra = U.sym("alt") === "ft" ? [fl] : [fmt(a.alt_baro_ft,0) + " ft", fl];
   extra = extra.filter(Boolean).join(", ");

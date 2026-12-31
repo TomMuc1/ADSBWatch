@@ -44,7 +44,7 @@ button { padding:4px 12px; border:1px solid var(--line); border-radius:5px; back
 button:disabled { opacity:.5; cursor:default; }
 button.primary { background:var(--acc); border-color:var(--acc); color:var(--accfg); }
 @media (hover:hover) { button.primary:hover { filter:brightness(1.1); } }
-input[type=text], input[type=date], input[type=password], input[type=number], input:not([type]), select, textarea {
+input[type=text], input[type=date], input[type=time], input[type=password], input[type=number], input:not([type]), select, textarea {
   padding:4px 8px; border:1px solid var(--line); border-radius:5px; background:var(--inp); color:var(--fg); }
 input[type=checkbox], input[type=radio] { accent-color:var(--acc); }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline:2px solid var(--acc); outline-offset:0; border-color:var(--acc); }
@@ -105,6 +105,9 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .chart .ref { stroke:var(--mut); stroke-width:1.5; stroke-dasharray:4 4; }
 .chart .cursor line { stroke:var(--mut); stroke-width:1; }
 .chart .cursor circle { stroke:var(--bg); stroke-width:1.5; }
+.chart .mark { fill:none; stroke:var(--fg); stroke-width:1; stroke-dasharray:2 3; opacity:.75; }
+.chart .markhead { fill:var(--fg); opacity:.75; }
+.chart-mark { white-space:normal; overflow-wrap:anywhere; max-width:min(260px, 70vw); border-top:1px solid var(--line); margin-top:3px; padding-top:3px; }
 .chart-empty { position:absolute; left:0; right:0; top:0; text-align:center; color:var(--mut); }
 .chart-tip { position:absolute; top:4px; z-index:2; pointer-events:none; white-space:nowrap; background:var(--bg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); padding:5px 9px; font-size:12px; }
 .chart-note { color:var(--mut); font-size:11px; margin-top:4px; }
@@ -124,4 +127,5 @@ html[data-map="light"] .leaflet-container { background:#ddd; }
 .cellbubble { position:fixed; z-index:3000; max-width:min(320px, calc(100vw - 16px)); padding:6px 10px; background:var(--hd); color:var(--fg); border:1px solid var(--line); border-radius:6px; box-shadow:var(--shadow); font-size:13px; overflow-wrap:anywhere; white-space:pre-line; }
 
 /* the dot at "Settings" (backuphint.js) */
+.dot.new { background:var(--bar); }
 .dot.bkdot { margin:0 0 0 6px; }

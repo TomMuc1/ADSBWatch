@@ -96,7 +96,7 @@ func (d *DB) LimitCut(limit int64, now time.Time) (time.Time, error) {
 		deleted += float64(c)
 		left -= float64(c) * (track[i] + rest) * (1 - limitReserve)
 		if left+gaps(deleted, float64(n)) <= goal {
-			end = min64(end, (days[i]+1)*dayMS)
+			end = min(end, (days[i]+1)*dayMS)
 			break
 		}
 	}
@@ -162,7 +162,7 @@ func (w *Writer) DeleteOver(ctx context.Context, now time.Time, allowed func() (
 		}
 		var total int64 // unknown without a date: the size decides
 		if !agreed.IsZero() {
-			if err := w.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM passes WHERE first_ts < ?`, min64(limitEnd(now), agreed.UnixMilli())).Scan(&total); err != nil {
+			if err := w.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM passes WHERE first_ts < ?`, min(limitEnd(now), agreed.UnixMilli())).Scan(&total); err != nil {
 				total = 0
 			}
 		}
@@ -215,7 +215,7 @@ func (w *Writer) deleteOldest(ctx context.Context, now time.Time, allowed func()
 	}
 	stop := limitEnd(now)
 	if !agreed.IsZero() {
-		stop = min64(stop, agreed.UnixMilli())
+		stop = min(stop, agreed.UnixMilli())
 	} else if used, err := w.db.Used(); err != nil || used <= limit {
 		return 0, 0, err
 	}

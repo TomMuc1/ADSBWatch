@@ -555,11 +555,9 @@ func TestClean(t *testing.T) {
 	dir := t.TempDir()
 	db := filepath.Join(dir, "my.db")
 	write := func(name, content string) { os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600) }
-	write("my.db.old", "the only copy") // interrupted between the two renames
+	write("my.db", "current")
 	write("aircraft.db", "current")
-	write("aircraft.db.old", "replaced")
 	write("metrics.db", "current")
-	write("metrics.db.old", "replaced")
 	write("metrics.db.restore.tmp", "x")
 	write("my.db.restore.tmp", "x")
 	write("aircraft.db.restore.tmp-wal", "x")
@@ -581,7 +579,7 @@ func TestClean(t *testing.T) {
 	if got := strings.Join(left, " "); got != "adsbwatch-20261101-0800.zip aircraft.db metrics.db my.db" {
 		t.Errorf("left: %s", got)
 	}
-	if b, _ := os.ReadFile(db); string(b) != "the only copy" {
+	if b, _ := os.ReadFile(db); string(b) != "current" {
 		t.Errorf("database: %q", b)
 	}
 	if err := Clean(filepath.Join(dir, "missing", "x.db")); err != nil {
@@ -600,7 +598,7 @@ func TestRestoreSettings(t *testing.T) {
 	if err := src.Update(c); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.SetMailPassword("secret-of-backup"); err != nil {
+	if err := src.Change(func(_ *config.Config, pw *string) error { *pw = "secret-of-backup"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := src.Export()
@@ -619,7 +617,7 @@ func TestRestoreSettings(t *testing.T) {
 	if err := cs.Update(c); err != nil {
 		t.Fatal(err)
 	}
-	if err := cs.SetMailPassword("device"); err != nil {
+	if err := cs.Change(func(_ *config.Config, pw *string) error { *pw = "device"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	now := func() (float64, string, string, string) {
@@ -677,7 +675,7 @@ func TestRestoreSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cs.SetMailPassword("device"); err != nil {
+	if err := cs.Change(func(_ *config.Config, pw *string) error { *pw = "device"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.restore(t, makeZip(t, files)); err != nil {

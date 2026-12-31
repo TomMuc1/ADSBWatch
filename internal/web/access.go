@@ -5,6 +5,7 @@ package web
 import (
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -109,6 +110,34 @@ func hostAllowed(host string, own []string) bool {
 	return false
 }
 
+// foreignPage reports whether a page of another site has made the request. Browsers say so in Sec-Fetch-Site, but not
+// if ours was opened under http://<address>; then the page is known from Origin or Referer. Pages of the home network
+// are not foreign, also behind a proxy that changes the name. A foreign page can keep its name back when it only
+// reads: that cannot be noticed, but it gets no answer to see.
+func foreignPage(r *http.Request, own []string) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "cross-site"
+	}
+	from := r.Header.Get("Origin")
+	if from == "" {
+		if from = r.Header.Get("Referer"); from == "" {
+			return false
+		}
+	}
+	u, err := url.Parse(from)
+	if err != nil || u.Host == "" { // also "null"
+		return true
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return false
+	}
+	addr, _, _ := strings.Cut(u.Hostname(), "%")
+	if ip := net.ParseIP(addr); ip != nil {
+		return !IsPrivate(ip)
+	}
+	return !hostAllowed(u.Host, own)
+}
+
 // access answers 403 to devices outside the home network, under foreign names, and to requests of other web
 // pages for data. No other page may embed ours.
 func (s *Server) access(next http.Handler) http.Handler {
@@ -128,7 +157,7 @@ func (s *Server) access(next http.Handler) http.Handler {
 				"menu", i18n.E("nav.settings"), "box", i18n.E("settings.web"), "field", i18n.E("settings.web.names"))
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if strings.HasPrefix(r.URL.Path, "/api/") && foreignPage(r, own) {
 			s.httpError(w, r, http.StatusForbidden, "err.access.cross_site")
 			return
 		}

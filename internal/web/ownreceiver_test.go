@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ func TestOwnReceiverAPI(t *testing.T) {
 	}
 	defer l.Close()
 	started := ""
+	var inUse atomic.Bool
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -43,7 +45,9 @@ func TestOwnReceiverAPI(t *testing.T) {
 				return
 			}
 			line, _ := bufio.NewReader(c).ReadString('\n')
-			if line == "status\n" {
+			if line == "status\n" && inUse.Load() {
+				fmt.Fprintln(c, `{"installed":"1.2.0","in_use":"dump1090-aw","connectors":"other.example.com,30004,beast_out"}`)
+			} else if line == "status\n" {
 				fmt.Fprintln(c, `{"installed":"","ready":"1.1.1","in_use":"dump1090-fa","previous":"dump1090-fa","extra_options":"--secret","possible":false,"reason":"check","text":"in use by x"}`)
 			} else if started != "" {
 				fmt.Fprintln(c, `{"error":"busy"}`)
@@ -87,6 +91,22 @@ func TestOwnReceiverAPI(t *testing.T) {
 		t.Errorf("busy: %d %s", w.Code, w.Body)
 	}
 
+	// Targets: addresses stay in the settings, and nothing about them is shown while another receiver is in use.
+	if w := put(s, `{"push":[{"name":"n","enabled":true,"host":"target.example.com","port":30004}]}`, "application/json"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	if b := get(); strings.Contains(b, `"push"`) {
+		t.Errorf("targets of another receiver: %s", b)
+	}
+	inUse.Store(true)
+	s.OwnReceiver = ownreceiver.NewControl(dir) // forgets the state
+	if b := get(); !strings.Contains(b, `"push":{"possible":true,"needs":"1.2.0","targets":[{"state":"applying","rate":0}]}`) || strings.Contains(b, "example.com") {
+		t.Errorf("a target: %s", b)
+	}
+	if w := put(s, `{"push":[{"enabled":true,"host":"a b","port":0}]}`, "application/json"); w.Code != 422 || !strings.Contains(w.Body.String(), `["push.0.host","push.0.port"]`) {
+		t.Errorf("a bad target: %d %s", w.Code, w.Body)
+	}
+
 	// Without a list and with nothing but our receiver, a hint says so.
 	m := reflist.NewManager(reflist.Options{Dir: func() string { return dir }})
 	defer m.Close()
@@ -95,6 +115,12 @@ func TestOwnReceiverAPI(t *testing.T) {
 		t.Errorf("no hint: %s", b)
 	}
 
+	if b := send(s, "GET", "/api/config", "", "", nil).Body.String(); !strings.Contains(b, "target.example.com") {
+		t.Errorf("settings without the target: %s", b)
+	}
+	inUse.Store(false)
+	s.OwnReceiver = ownreceiver.NewControl(dir)
+
 	// Locked: the state stays readable, without what names programs and settings.
 	if w := authPost(s, "/api/auth/password", `{"password":"test-pass-1"}`, nil); w.Code != 200 {
 		t.Fatal(w.Code)
@@ -102,6 +128,9 @@ func TestOwnReceiverAPI(t *testing.T) {
 	b = get()
 	if strings.Contains(b, "in use by") || strings.Contains(b, "--secret") || strings.Contains(b, "Switching") || !strings.Contains(b, `"in_use":"dump1090-fa"`) {
 		t.Errorf("locked: %s", b)
+	}
+	if b := send(s, "GET", "/api/config", "", "", nil).Body.String(); strings.Contains(b, "target.example.com") {
+		t.Errorf("locked settings name the target: %s", b)
 	}
 	if w := authPost(s, "/api/receiver", `{"action":"enable"}`, nil); w.Code != 401 {
 		t.Errorf("locked: %d", w.Code)

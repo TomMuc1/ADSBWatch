@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/figures/query"
 )
@@ -140,7 +141,6 @@ type receptionTotalsDTO struct {
 	AvgAC      float64 `json:"avg_aircraft"`
 	AvgPosADSB float64 `json:"avg_pos_adsb"`
 	AvgPosMLAT float64 `json:"avg_pos_mlat"`
-	RangeMedM  float64 `json:"range_med_m"` // 0 = none or not known (see partial_since)
 }
 
 type receptionResponse struct {
@@ -153,7 +153,16 @@ type receptionResponse struct {
 	Zone         string             `json:"zone"`
 	Totals       receptionTotalsDTO `json:"totals"`
 	Days         []receptionDTO     `json:"days,omitempty"` // for 7d, 30d, max and chosen days
+	Worse        *worseDTO          `json:"worse,omitempty"`
 	DBOK         bool               `json:"db_ok"`
+}
+
+// worseDTO says that the reception is worse than usual, whatever period is shown.
+type worseDTO struct {
+	Since int64  `json:"since"` // UTC ms, roughly
+	Range int    `json:"range"` // per cent less than usual
+	PerAc int    `json:"per_ac"`
+	Mark  string `json:"mark,omitempty"` // the last mark before
 }
 
 // receptionAPI serves GET /api/reception?range=1h|6h|24h|7d|30d|max or ?from=&to=.
@@ -179,17 +188,21 @@ func (s *Server) receptionAPI(w http.ResponseWriter, r *http.Request) {
 	if out.End > now.UnixMilli() {
 		out.End = now.UnixMilli()
 	}
+	if s.BackupState != nil && s.Config != nil && s.Config.Get().Alarm.Reception {
+		if w := s.BackupState.Load().Worse; w.Since != 0 {
+			out.Worse = &worseDTO{w.Since, w.RangeLess, w.PerAcLess, s.tr(r, w.Mark)}
+		}
+	}
 	t := receptionRow(rec.Total, loc)
 	t.From = out.Start
 	out.Totals = receptionTotalsDTO{receptionDTO: t, AvgDays: rec.AvgDays, AvgMsgs: rec.Avg.Messages,
-		AvgAC: rec.Avg.Aircraft, AvgPosADSB: rec.Avg.PosADSB, AvgPosMLAT: rec.Avg.PosMLAT, RangeMedM: rec.Total.RangeMedM}
+		AvgAC: rec.Avg.Aircraft, AvgPosADSB: rec.Avg.PosADSB, AvgPosMLAT: rec.Avg.PosMLAT}
 	if m.window || m.span == 0 || m.span >= 7*24*time.Hour {
 		for _, f := range rec.Days {
 			d := receptionRow(f, loc)
 			l := f.From.In(loc)
 			d.Date = l.Format("2006-01-02")
-			next := time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc)
-			d.Today = next.After(now)
+			d.Today = clock.AddDays(l, 1, loc).After(now)
 			out.Days = append(out.Days, d)
 		}
 		out.Totals.Days = len(out.Days)

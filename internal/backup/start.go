@@ -207,8 +207,7 @@ func limitOff(cs *config.Store, path string, res *Result) error {
 	if err != nil || used <= c.Database.LimitBytes() {
 		return err
 	}
-	c.Database.MaxGB = 0
-	if err := cs.Update(c); err != nil {
+	if err := cs.ChangeField("database.max_gb", func(c *config.Config) { c.Database.MaxGB = 0 }); err != nil {
 		return i18n.E("err.web.save_failed", "error", err)
 	}
 	res.LimitOff, res.LimitGB = true, gb

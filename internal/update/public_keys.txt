@@ -1,0 +1,4 @@
+# Public keys (Ed25519, base64) that updates have to be signed with: the main key and a spare one, one per line.
+# Made with "go run ./cmd/updatekey setup". Without them only test versions can be built.
+VAA+XUjhBqBuj9mU07OeA4UALrn3qaftt9jnVRyqPMQ=
+yZPkQ9mFKrKdNlXJ1YXco6fQz2J7uuwcKHidpdAOJmM=

@@ -34,11 +34,12 @@ type Status struct {
 	Online       bool      // last fetch succeeded
 	OfflineSince time.Time // zero while online (or before the first attempt)
 	LastOK       time.Time
-	LastError    string  // why it is offline, packed (i18n.Pack)
-	URL          string  // currently used URL (HTTP fetcher only)
-	Source       string  // detected decoder (adsb.Source…); "" before the first data
-	MsgPerSec    float64 // receiver message rate
-	RateKnown    bool    // MsgPerSec has been measured; it takes two answers of the same address
+	BackSince    time.Time // when data came again after the last outage (outageAfter); zero without one
+	LastError    string    // why it is offline, packed (i18n.Pack)
+	URL          string    // currently used URL (HTTP fetcher only)
+	Source       string    // detected decoder (adsb.Source…); "" before the first data
+	MsgPerSec    float64   // receiver message rate
+	RateKnown    bool      // MsgPerSec has been measured; it takes two answers of the same address
 	Polls        int64
 	Failures     int64
 	ClockSkew    time.Duration // receiver "now" minus server time at last success
@@ -107,6 +108,8 @@ type httpFetcher struct {
 	active string
 	tried  time.Time // when the fallbacks of the current URL were searched last
 	lost   time.Time // since when the fallback in use has not delivered, zero while it does
+	// stood are the times of the receiver in the old files that were given up: still the same, they are not taken again.
+	stood map[float64]bool
 }
 
 const (
@@ -120,7 +123,7 @@ func (h *httpFetcher) setURL(u string) {
 	defer h.mu.Unlock()
 	h.cands = record.Candidates(u)
 	h.active = u
-	h.tried, h.lost = time.Time{}, time.Time{}
+	h.tried, h.lost, h.stood = time.Time{}, time.Time{}, nil
 }
 
 func (h *httpFetcher) url() string { h.mu.Lock(); defer h.mu.Unlock(); return h.active }
@@ -146,27 +149,14 @@ func (h *httpFetcher) fetch(ctx context.Context) ([]byte, error) {
 	h.mu.Unlock()
 	b, code, err := h.get(ctx, u)
 	if err == nil && code == http.StatusOK {
-		h.mu.Lock()
-		h.lost = time.Time{}
-		h.mu.Unlock()
 		return b, nil
 	}
-	if u != cands[0] {
-		h.mu.Lock()
-		if h.lost.IsZero() {
-			h.lost = time.Now()
-		}
-		gone := time.Since(h.lost) >= giveUpAfter
-		h.mu.Unlock()
-		if gone {
-			h.giveUp()
-		}
-	} else if err == nil && code == http.StatusNotFound && search && !h.exact() {
+	if u == cands[0] && err == nil && code == http.StatusNotFound && search && !h.exact() {
 		h.mu.Lock()
 		h.tried = time.Now()
 		h.mu.Unlock()
 		for _, c := range cands[1:] {
-			if b2, c2, e2 := h.get(ctx, c); e2 == nil && c2 == http.StatusOK {
+			if b2, c2, e2 := h.get(ctx, c); e2 == nil && c2 == http.StatusOK && h.usable(b2) {
 				if h.use(u, c, time.Now()) {
 					log.Printf("poller: %s returned 404, using %s", u, c)
 				}
@@ -175,6 +165,46 @@ func (h *httpFetcher) fetch(ctx context.Context) ([]byte, error) {
 		}
 	}
 	return nil, explain(u, code, err)
+}
+
+// usable reports whether the answer of a fallback is aircraft data, and not an old file that was given up.
+func (h *httpFetcher) usable(b []byte) bool {
+	s, err := adsb.Parse(b)
+	if err != nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.stood[s.Now]
+}
+
+// delivered notes whether the address in use has answered with aircraft data. A fallback that has not for
+// giveUpAfter is given up.
+func (h *httpFetcher) delivered(ok bool) {
+	h.mu.Lock()
+	if ok || h.active == h.cands[0] {
+		h.lost = time.Time{}
+	} else if h.lost.IsZero() {
+		h.lost = time.Now()
+	}
+	gone := !h.lost.IsZero() && time.Since(h.lost) >= giveUpAfter
+	h.mu.Unlock()
+	if gone {
+		h.giveUp()
+	}
+}
+
+// standsStill gives up a fallback that goes on serving the old file with the receiver time now.
+func (h *httpFetcher) standsStill(now float64) {
+	h.mu.Lock()
+	if h.active != h.cands[0] {
+		if h.stood == nil {
+			h.stood = map[float64]bool{}
+		}
+		h.stood[now] = true
+	}
+	h.mu.Unlock()
+	h.giveUp()
 }
 
 // giveUp leaves a fallback that does not deliver any more: the address of the settings again, from the next
@@ -245,6 +275,9 @@ func (p *Poller) forget() {
 	p.st.Source, p.lastNow, p.newAt = "", 0, time.Time{}
 	p.lastMsgs, p.st.MsgPerSec, p.st.RateKnown = 0, 0, false
 }
+
+// outageAfter is how long no data must have come for an outage; a fetch that fails now and then is none.
+const outageAfter = 10 * time.Second
 
 // StaleAfter is how long the time of the receiver may stand still before it counts as offline.
 const StaleAfter = 30 * time.Second
@@ -386,8 +419,10 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 			p.st.OfflineSince = since
 		}
 		p.mu.Unlock()
-		if stale && p.http != nil {
-			p.http.giveUp() // an old file that is still served
+		if p.http != nil && stale {
+			p.http.standsStill(snap.Now)
+		} else if p.http != nil {
+			p.http.delivered(false)
 		}
 		return false
 	}
@@ -396,6 +431,9 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 	// document may lack every readsb-only key.
 	if p.st.Source != adsb.SourceReadsb {
 		p.st.Source = source
+	}
+	if !p.st.OfflineSince.IsZero() && recv.Sub(p.st.OfflineSince) >= outageAfter {
+		p.st.BackSince = recv
 	}
 	p.st.Online, p.st.OfflineSince, p.st.LastError, p.st.LastOK = true, time.Time{}, "", recv
 	again := snap.Now > 0 && snap.Now == p.lastNow
@@ -408,6 +446,9 @@ func (p *Poller) iteration(ctx context.Context) (end bool) {
 		p.lastNow, p.lastMsgs = snap.Now, snap.Messages
 	}
 	p.mu.Unlock()
+	if p.http != nil {
+		p.http.delivered(true)
+	}
 	if p.handler != nil && !again {
 		p.handler(snap, recv)
 	}

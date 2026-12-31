@@ -369,7 +369,7 @@ func sealDayBlock(rows []statRow, start int64, types, ops []string) []byte {
 	minID := rows[0].id
 	seen := map[float64]bool{}
 	for i := range rows {
-		minID = min64(minID, rows[i].id)
+		minID = min(minID, rows[i].id)
 		if h := rows[i].height; h == h {
 			seen[h] = true
 		}
@@ -566,18 +566,4 @@ func (d *dayBlock) each(start, from, to int64, fn func(*statRow)) {
 		r.dist = math.Float64frombits(binary.LittleEndian.Uint64(d.dist[8*i:]))
 		fn(&r)
 	}
-}
-
-func min64(a, b int64) int64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }

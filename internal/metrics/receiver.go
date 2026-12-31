@@ -78,10 +78,8 @@ type Receiver struct {
 	missWhy      string    // its reason
 	missing      bool      // the minutes without statistics have been logged
 	nextReceiver schedule
-	pending      *adsb.Stats // not yet taken
-	lastEnd      float64     // end of the newest statistics window seen
-	lat, lon     *float64
-	decoder      string // named by receiver.json
+	lastEnd      float64 // end of the newest statistics window seen
+	decoder      string  // named by receiver.json
 	nextStatus   schedule
 	host         adsb.Host       // last status.json
 	hostTime     *float64        // last time stamp seen in it
@@ -179,22 +177,9 @@ func (r *Receiver) Update(ctx context.Context, now time.Time) {
 	}
 }
 
-// Host returns temperature (°C) and CPU load (percent) of the receiver's device
-// from status.json; each may be nil. There are none until the time stamp of the
-// file has changed once, nor when its last change is older than hostMaxAge. Only
-// the times of the requests count, not the receiver's clock.
-func (r *Receiver) Host(now time.Time) (temp, cpu *float64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.hostValid(now) {
-		return nil, nil
-	}
-	return r.host.Temp, r.host.CPU
-}
-
 // HostInfo returns what is known about the receiver's device: status lights,
 // versions, uptime, temperature and load from status.json (under the same
-// conditions as Host), the light of Flightradar24's feeder, the decoder
+// condition: the file has changed once and not longer than hostMaxAge ago), the light of Flightradar24's feeder, the decoder
 // named by receiver.json, and from stats.json the uptime of the decoder and the share of lost radio samples. It is nil when
 // there is nothing of all this.
 func (r *Receiver) HostInfo(now time.Time) *adsb.Host {
@@ -254,28 +239,6 @@ func (r *Receiver) hostValid(now time.Time) bool {
 	return age <= hostMaxAge && age >= -hostMaxAge
 }
 
-// TakeStats returns the statistics that arrived since the last call, or nil.
-// A window is returned only once, identified by its end.
-func (r *Receiver) TakeStats() *adsb.Stats {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sync()
-	s := r.pending
-	r.pending = nil
-	return s
-}
-
-// Location returns the antenna location from receiver.json, if it has one.
-func (r *Receiver) Location() (lat, lon float64, ok bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sync()
-	if r.lat == nil || r.lon == nil {
-		return 0, 0, false
-	}
-	return *r.lat, *r.lon, true
-}
-
 // sync forgets everything if the address has changed. r.mu must be held.
 func (r *Receiver) sync() {
 	u := r.aircraftURL()
@@ -285,7 +248,7 @@ func (r *Receiver) sync() {
 	r.base = u
 	r.statsAt, r.nextReceiver = time.Time{}, schedule{}
 	r.statsAsked, r.missAt, r.missing = false, time.Time{}, false
-	r.pending, r.lastEnd, r.lat, r.lon, r.decoder = nil, 0, nil, nil, ""
+	r.lastEnd, r.decoder = 0, ""
 	r.nextStatus, r.host, r.hostTime, r.hostChanged = schedule{}, adsb.Host{}, nil, time.Time{}
 	r.reported = map[string]bool{}
 	r.decoderAt, r.decoderUptime, r.samplesDropped = time.Time{}, nil, nil
@@ -330,7 +293,7 @@ func (r *Receiver) updateStats(ctx context.Context, base string, now time.Time) 
 		why = fmt.Sprintf("the window is too short (%.0f s)", s.Window())
 	default:
 		r.statsAt, r.missAt, r.missing = now, time.Time{}, false
-		r.pending, r.lastEnd = s, *s.End
+		r.lastEnd = *s.End
 		r.noteDecoder(s, now)
 		r.onFile("stats", body, now)
 		return
@@ -358,10 +321,10 @@ func (r *Receiver) updateReceiver(ctx context.Context, base string, now time.Tim
 	r.report(receiverFile, err)
 	switch {
 	case err == nil:
-		r.lat, r.lon, r.decoder = rc.Lat, rc.Lon, rc.Decoder
+		r.decoder = rc.Decoder
 		r.onFile("receiver", body, now)
 	case code == http.StatusNotFound:
-		r.lat, r.lon, r.decoder = nil, nil, ""
+		r.decoder = ""
 		r.onFile("receiver", []byte("{}"), now)
 	} // after another failure the values are kept
 }

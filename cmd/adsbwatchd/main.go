@@ -36,6 +36,10 @@ func main() {
 	switch os.Args[1] {
 	case "version", "--version":
 		fmt.Println("adsbwatchd", version)
+	case "schema":
+		err = cmdSchema(os.Args[2:], os.Stdout)
+	case "update":
+		err = cmdUpdate(os.Args[2:])
 	case "record":
 		err = cmdRecord(os.Args[2:])
 	case "capture":
@@ -75,6 +79,8 @@ func usage() {
   adsbwatchd stats <file.ndjson>...
   adsbwatchd figures [--house 50.0,8.0] [--minutes] <recording.ndjson[.gz]>...
   adsbwatchd anonymize --in file.ndjson --out new.ndjson [--minutes 10] [--center 50.0,8.0] [--radius_km 0]
+  adsbwatchd schema [--config_dir DIR]
+  adsbwatchd update [--version 2.1.0] [--repair]
   adsbwatchd version`)
 }
 

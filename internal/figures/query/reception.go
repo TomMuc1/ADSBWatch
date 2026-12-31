@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/figures"
 	"adsbwatch/internal/metrics"
 	"adsbwatch/internal/store"
@@ -24,8 +25,7 @@ type Reception struct {
 // dayBounds returns From, the starts of the calendar days after it and To (UTC seconds).
 func dayBounds(from, to time.Time, loc *time.Location) []int64 {
 	b := []int64{from.Unix()}
-	l := from.In(loc)
-	for d := time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc); d.Before(to); d = d.AddDate(0, 0, 1) {
+	for d := clock.AddDays(from, 1, loc); d.Before(to); d = clock.AddDays(d, 1, loc) {
 		b = append(b, d.Unix())
 	}
 	return append(b, to.Unix())
@@ -40,8 +40,7 @@ func (r Range) clip(now time.Time) (Range, bool) {
 }
 
 // Reception returns the reception figures of r, as a whole and per calendar day, without the
-// directions and the sightings of one message or position (DirMaxM, DirMedM, SingleMsg and
-// SinglePos stay empty; Directions reads the directions). For a long
+// directions (DirMaxM and DirMedM stay empty; Directions reads the directions). For a long
 // range the result may be up to CacheAge old (see LongSpan); it is shared and must not be changed.
 func (q *Q) Reception(r Range) (Reception, error) {
 	now := q.now()
@@ -79,13 +78,13 @@ func (q *Q) reception(r Range, now time.Time) (Reception, error) {
 		f := figuresOf(p, st, nil)
 		f.New = news[i]
 		from := time.Unix(p.from, 0).In(loc)
-		midnight := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
+		midnight := clock.DayOf(from, loc)
 		f.Cut = i == 0 && !from.Equal(midnight)
 		if st.cs > p.from && st.cs < p.to { // counting began on this day
 			f.Cut, f.From = true, time.Unix(st.cs, 0).UTC()
 		}
 		out.Days = append(out.Days, f)
-		whole := from.Equal(midnight) && p.to == midnight.AddDate(0, 0, 1).Unix() && p.to <= now.Unix()
+		whole := from.Equal(midnight) && p.to == clock.AddDays(from, 1, loc).Unix() && p.to <= now.Unix()
 		if whole && (st.cs == 0 && f.Rows > 0 || st.cs != 0 && p.from >= st.cs) {
 			avg = append(avg, f)
 		}
@@ -218,14 +217,13 @@ func stepBounds(from, to time.Time, step Step, loc *time.Location) []int64 {
 	var b []int64
 	switch step {
 	case StepDay, StepWeek:
-		l := from.In(loc)
-		d := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+		d := clock.DayOf(from, loc)
 		n := 1
 		if step == StepWeek {
-			d = d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+			d = clock.AddDays(d, -((int(d.Weekday()) + 6) % 7), loc)
 			n = 7
 		}
-		for ; d.Before(to); d = d.AddDate(0, 0, n) {
+		for ; d.Before(to); d = clock.AddDays(d, n, loc) {
 			b = append(b, d.Unix())
 		}
 	default:
@@ -292,7 +290,9 @@ func (q *Q) series(r Range, bounds []int64, step Step, want Want, now time.Time)
 		}
 	}
 	for _, p := range g.parts {
-		out.Points = append(out.Points, figuresOf(p, st, keys))
+		f := figuresOf(p, st, keys)
+		f.held = held(p, keys)
+		out.Points = append(out.Points, f)
 	}
 	return out, nil
 }

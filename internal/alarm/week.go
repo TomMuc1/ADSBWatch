@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/backup"
+	"adsbwatch/internal/clock"
 )
 
 // The weekly summary is due on Monday from this hour (local time).
@@ -32,7 +33,7 @@ func (e *Engine) WeekTick(src WeekSource, q WeekQuery, now time.Time) error {
 	today := now.In(loc)
 	y, m, d := today.Date()
 	d -= (int(today.Weekday()) + 6) % 7 // back to Monday
-	monday := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	monday := clock.DayStart(y, m, d, loc)
 	e.weekMu.Lock()
 	idle := !monday.Equal(e.weekDone) && !now.Before(e.weekAgain)
 	e.weekMu.Unlock()
@@ -54,7 +55,7 @@ func (e *Engine) WeekTick(src WeekSource, q WeekQuery, now time.Time) error {
 		e.setWeek(monday, time.Time{})
 		return nil
 	}
-	r, err := BuildWeekReport(src, q, time.Date(y, m, d-7, 0, 0, 0, 0, loc))
+	r, err := BuildWeekReport(src, q, clock.DayStart(y, m, d-7, loc))
 	if err != nil {
 		return err
 	}

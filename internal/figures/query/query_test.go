@@ -237,7 +237,7 @@ func TestReceptionExactRecent(t *testing.T) {
 		for _, d := range got.Days {
 			check(t, "day "+d.From.String(), d, w.count(d.From.Unix(), d.To.Unix()))
 		}
-		if !got.Total.Complete || got.Old || !got.PartialSince.IsZero() {
+		if got.Old || !got.PartialSince.IsZero() {
 			t.Errorf("new rows only, but %+v", got.Head)
 		}
 	}
@@ -425,11 +425,11 @@ func TestOldRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := w.count(base, now)
-	if got.Total.Messages != all.messages+1007 || got.Total.Complete || !got.Old ||
+	if got.Total.Messages != all.messages+1007 || !got.Old ||
 		got.PartialSince.Unix() != base || got.Total.Aircraft.Total != len(w.planes)+1 {
-		t.Errorf("with old rows: messages %d complete %v head %+v", got.Total.Messages, got.Total.Complete, got.Head)
+		t.Errorf("with old rows: messages %d head %+v", got.Total.Messages, got.Head)
 	}
-	if got.Days[1].Complete != true || got.Days[0].Complete {
+	if got.Days[1].RangeMedM == 0 || got.Days[0].RangeMedM != 0 {
 		t.Error("days: the new day is complete, the old one is not")
 	}
 	// Starting inside the converted day leaves it out; in the old hour, values from q1.

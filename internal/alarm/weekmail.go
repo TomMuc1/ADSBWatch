@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/mailer"
 	"adsbwatch/internal/units"
@@ -249,7 +250,7 @@ func (e *Engine) weekView(lang, system string, r WeekReport) weekView {
 	f := newWeekFmt(lang, system, loc)
 	t := func(key string, args ...interface{}) string { return i18n.T(lang, key, args...) }
 	prev := func(s string) string { return t("mail.week.prev", "value", s) }
-	last := r.To.AddDate(0, 0, -1)
+	last := clock.AddDays(r.To, -1, loc)
 	period := f.period(r.From, last)
 	date := t("fmt.date")
 	v := weekView{

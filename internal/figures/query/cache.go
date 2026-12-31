@@ -18,8 +18,9 @@ const (
 	LongSpan = 30 * 24 * time.Hour
 	CacheAge = 10 * time.Minute
 	// openEnd is how close to now the end of a range has to be to count as "until now": the
-	// result is then kept for the next request, which asks a few seconds later.
-	openEnd = 5 * time.Second
+	// result is then kept for the next request, which asks a few seconds later. The curves end with the last whole
+	// minute, so it is more than one; the range may be shorter by as much and still be a long one.
+	openEnd = 65 * time.Second
 )
 
 // Generation is implemented by a Source whose figures can be replaced as a whole (Clear,
@@ -39,7 +40,7 @@ type cacheEntry struct {
 // A result held is shared by all callers: they must not change it. A failure is not kept, and neither is what was
 // calculated without metrics.db.
 func cached[T any](q *Q, key string, from int64, r Range, now time.Time, calc func() (T, error)) (T, error) {
-	if r.To.Sub(r.From) < LongSpan {
+	if r.To.Sub(r.From) < LongSpan-openEnd {
 		return calc()
 	}
 	end := strconv.FormatInt(r.To.Unix(), 10)

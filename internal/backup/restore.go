@@ -392,9 +392,7 @@ func identify(path string) (Kind, error) {
 }
 
 func identifyDB(path string) (Kind, error) {
-	// escaped like a URL: the path of the data folder may hold "?", "#" or "%"
-	esc := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
-	db, err := sql.Open("sqlite", "file:"+esc+"?mode=ro&_pragma=busy_timeout(2000)")
+	db, err := sql.Open("sqlite", "file:"+sqlitedrv.EscapePath(path)+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return "", i18n.E("err.db.not_sqlite")
 	}
@@ -551,25 +549,13 @@ func extract(ctx context.Context, f *zip.File, dst string) error {
 // uploadName matches the names of uploads and their log files.
 var uploadName = regexp.MustCompile(regexp.QuoteMeta(uploadSuffix) + `(-wal|-shm|-journal)?$`)
 
-// Clean removes what an interrupted upload left next to the overflight database at dbPath. A database that was
-// moved aside and has no successor is moved back (test versions of 2.0). Not while an exchange is under way.
+// Clean removes what an interrupted upload left next to the overflight database at dbPath. Not while an exchange is under way.
 func Clean(dbPath string) error {
 	dir := filepath.Dir(dbPath)
 	var first error
 	keep := func(err error) {
 		if err != nil && first == nil {
 			first = err
-		}
-	}
-	for _, p := range []string{dbPath, store.MetricsPath(dbPath), filepath.Join(dir, acdb.FileName), filepath.Join(dir, reflist.FileName)} {
-		old := p + swap.OldSuffix
-		if _, err := os.Stat(old); err != nil {
-			continue
-		}
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			keep(os.Rename(old, p))
-		} else if err == nil {
-			keep(swap.Remove(old))
 		}
 	}
 	ents, err := os.ReadDir(dir)

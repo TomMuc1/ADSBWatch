@@ -22,11 +22,13 @@ type AlarmRule struct {
 	EmergencyOnly bool     `json:"emergency_only"` // squawk 7500/7600/7700 only
 	Einsatz       string   `json:"einsatz"`        // one of the Einsatz* filters; empty = any
 	LockoutMin    int      `json:"lockout_min"`    // minimum minutes between mails per aircraft
+	Store         bool     `json:"store"`          // its alerts store the flight outside the storage zone and the selection, too
 }
 
 // UnmarshalJSON also reads the rules of versions before 2.0 (config.json, backups, pages that are
 // still open), which had a callsign pattern and hex codes in place of match. A rule with both
-// keeps the hex codes: as entries either would be enough, which would mean more mails. After an
+// keeps the hex codes: as entries either would be enough, which would mean more mails. Without "store"
+// it is on: before 2.1 every alert stored the flight. After an
 // error r holds what could be read.
 func (r *AlarmRule) UnmarshalJSON(b []byte) error {
 	type plain AlarmRule // without this method
@@ -36,6 +38,7 @@ func (r *AlarmRule) UnmarshalJSON(b []byte) error {
 		Hex      []string  `json:"hex"`
 		Callsign string    `json:"callsign"`
 	}
+	raw.Store = true
 	err := json.Unmarshal(b, &raw)
 	*r = AlarmRule(raw.plain)
 	switch {
@@ -61,6 +64,9 @@ const (
 type Alarm struct {
 	Rules        []AlarmRule `json:"rules"`
 	SystemAlarms bool        `json:"system_alarms"` // receiver offline/online, database unreachable
+	// Reception reports a reception clearly worse than usual, ReceptionMail also by mail. Independent of SystemAlarms.
+	Reception     bool `json:"reception"`
+	ReceptionMail bool `json:"reception_mail"`
 }
 
 // Mail settings (SPEC 4). The password is stored in config.json next to it, never in this struct.
@@ -86,17 +92,6 @@ func (m Mail) Sender() string {
 		return m.User
 	}
 	return ""
-}
-
-// MailPresets returns server settings for a preset name (ok=false for "custom"/unknown).
-func MailPresets(name string) (server string, port int, security string, ok bool) {
-	switch name {
-	case "web.de":
-		return "smtp.web.de", 587, "starttls", true
-	case "gmx":
-		return "mail.gmx.net", 587, "starttls", true
-	}
-	return "", 0, "", false
 }
 
 var categoryRe = regexp.MustCompile(`^[A-D][0-7]$`)

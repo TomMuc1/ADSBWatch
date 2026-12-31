@@ -30,6 +30,15 @@ type ownReceiverDTO struct {
 	Gains  []string   `json:"gains,omitempty"`
 	// NoAircraftData: only our receiver runs here, and no aircraft list is loaded.
 	NoAircraftData bool `json:"no_aircraft_data"`
+	// Push: our receiver is in use here, so that it can send to other computers.
+	Push *pushDTO `json:"push,omitempty"`
+}
+
+type pushDTO struct {
+	Possible bool   `json:"possible"` // the installed version can do it
+	Needs    string `json:"needs"`
+	// Targets are those of the settings, in their order.
+	Targets []ownreceiver.Target `json:"targets"`
 }
 
 // ownReceiver serves GET /api/receiver and POST /api/receiver {"action", "gain"}.
@@ -62,6 +71,16 @@ func (s *Server) ownReceiver(w http.ResponseWriter, r *http.Request) {
 		if locked { // may name programs and settings of this computer
 			st.Text, st.ExtraOptions = "", ""
 		}
+		if st.InUse == "dump1090-aw" {
+			c := s.Config.Get()
+			enabled := make([]bool, len(c.Push))
+			for i, t := range c.Push {
+				enabled[i] = t.Enabled
+			}
+			d.Push = &pushDTO{Possible: ownreceiver.CanPush(st.Installed), Needs: ownreceiver.PushVersion,
+				Targets: s.OwnReceiver.TargetStates(enabled, c.PushLine(), st, s.now())}
+		}
+		st.Connectors = "" // addresses
 		d.State = &st
 	}
 	writeJSON(w, d)

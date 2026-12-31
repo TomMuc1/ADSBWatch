@@ -20,11 +20,8 @@ import (
 type DB struct {
 	SQL  *sql.DB
 	Path string
-	// MoveErr is set while the reception values and system events of an overflight database
-	// of schema 7 could not be moved to metrics.db yet (see Open); Moved counts the rows the
-	// last move copied.
-	MoveErr error
-	Moved   int
+	// Moved counts the rows of an overflight database of schema 7 that Open has moved to metrics.db.
+	Moved int
 	// Logf reports damaged track blocks, each once (badBlocks: row ids of tracks); optional.
 	Logf      func(format string, args ...any)
 	badBlocks sync.Map
@@ -281,7 +278,7 @@ var metricsMigrations = []string{
 	`CREATE TABLE metrics(res INTEGER, ts INTEGER, data BLOB, PRIMARY KEY(res, ts)) WITHOUT ROWID;
 CREATE TABLE events(id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, message TEXT);
 CREATE INDEX events_ts ON events(ts);`,
-	// v2: figures per calendar day (internal/daily). date is JJJJ-MM-TT in the time zone of
+	// v2: figures per calendar day (by a package that is gone). date is JJJJ-MM-TT in the time zone of
 	// the settings. ac_* count the aircraft by best group (0 no position, 1 MLAT, 2 ADS-B),
 	// b0..b5 the ADS-B positions by distance band. day_hex holds each aircraft of a day once:
 	// hex as a number (bit 24 = not an ICAO address), grp as in ac_*; never renumbered.
@@ -338,6 +335,10 @@ CREATE TABLE qd_ac(day INTEGER PRIMARY KEY, data BLOB NOT NULL);`,
 	// v5: the smallest and largest value of a minute per curve for each hour that has its rows
 	// in q1 (hourext.go), kept as long as these.
 	`CREATE TABLE q1_ext(ts INTEGER PRIMARY KEY, data BLOB NOT NULL);`,
+	// v6: marks in the reception curves (marks.go). ts is in UTC seconds, text a packed message
+	// unless kind is user.
+	`CREATE TABLE marks(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX marks_ts ON marks(ts);`,
 }
 
 // SchemaVersion is the schema version this build creates and expects.
@@ -363,8 +364,7 @@ func MetricsPath(dbPath string) string {
 // Open opens (and creates) the overflight database at path, enables WAL and foreign keys and
 // migrates the schema. A database written by a newer version is refused. A database of
 // schema 7 or older hands its reception values and system events over to metrics.db first
-// (see moveOut); if metrics.db cannot take them, the database stays at schema 7, which
-// serves everything that is left in it, MoveErr says why, and the writer tries again.
+// (see moveOut); if metrics.db cannot take them, it is not opened: the later steps need that.
 func Open(path string) (*DB, error) {
 	d, err := openFile(path)
 	if err != nil {
@@ -449,8 +449,8 @@ func (d *DB) Version() (int, error) {
 }
 
 // migrate applies the steps of list the database does not have yet. For the overflight
-// database, move runs before step moveStep; if it fails, migrate stops there (see Open).
-func (d *DB) migrate(list []string, move func(m *DB) error) error {
+// database, move runs before step moveStep (see Open).
+func (d *DB) migrate(list []string, move func() error) error {
 	v, err := d.Version()
 	if err != nil {
 		return i18n.E("err.db.unreadable", "error", err.Error())
@@ -460,15 +460,9 @@ func (d *DB) migrate(list []string, move func(m *DB) error) error {
 	}
 	for ; v < len(list); v++ {
 		if move != nil && v == moveStep {
-			if err := move(nil); err != nil {
-				if len(list) > moveStep+1 {
-					// Later steps need the move (schema 9 adds a column the program uses);
-					// without it the database is unusable. The error names metrics.db.
-					err = i18n.E("err.db.in_file", "name", filepath.Base(MetricsPath(d.Path)), "error", err.Error())
-					return i18n.E("err.db.migration", "schema", v+1, "error", err.Error())
-				}
-				d.MoveErr = err
-				return nil
+			if err := move(); err != nil { // the error names metrics.db
+				err = i18n.E("err.db.in_file", "name", filepath.Base(MetricsPath(d.Path)), "error", err.Error())
+				return i18n.E("err.db.migration", "schema", v+1, "error", err.Error())
 			}
 		}
 		tx, err := d.SQL.Begin()
@@ -488,19 +482,5 @@ func (d *DB) migrate(list []string, move func(m *DB) error) error {
 			return err
 		}
 	}
-	d.MoveErr = nil
 	return nil
-}
-
-// FinishMove completes a move that failed when the database was opened (MoveErr): it copies
-// to m (nil = open metrics.db itself) and then upgrades the schema.
-func (d *DB) FinishMove(m *DB) error {
-	if d.MoveErr == nil {
-		return nil
-	}
-	if err := d.moveOut(m); err != nil {
-		d.MoveErr = err
-		return err
-	}
-	return d.migrate(migrations, nil)
 }

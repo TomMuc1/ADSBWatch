@@ -2,8 +2,11 @@
 # Installs, switches and sets our receiver dump1090-aw for ADSBWatch, as root. systemd starts it
 # for each connection to /run/adsbwatch_receiver.sock, which only the service may open. It reads
 # one line and answers with one line of JSON; nothing of the line ever reaches a shell.
-#   status | enable | disable | remove | update | gain <dB> | location <lat> <lon>
+#   status | enable | disable | remove | update | gain <dB> | location <lat> <lon> |
+#   push [<host>,<port>,beast_out|beast_reduce_out ...]
 # All but status run in the background after the answer; their state is in $JOBS.
+# Two more are about ADSBWatch itself. They only start a service that loads and checks the version, or ask it to end:
+#   self_update <version> | self_update_cancel
 set -u
 export LC_ALL=C
 
@@ -16,6 +19,7 @@ FA_SETTINGS=/etc/default/dump1090-fa
 READSB_SETTINGS=/etc/default/readsb
 AIRCRAFT=/run/dump1090-fa/aircraft.json
 JOBS=/run/adsbwatch_receiver
+UPDATE=/run/adsbwatch_update
 GAINS=" 0.0 0.9 1.4 2.7 3.7 7.7 8.7 12.5 14.4 15.7 16.6 19.7 20.7 22.9 25.4 28.0 29.7 32.8 33.8 36.4 37.2 38.6 40.2 42.1 43.4 43.9 44.5 48.0 49.6 "
 
 json() { # <text>, as a JSON string
@@ -47,7 +51,7 @@ previous() {
 }
 
 status() {
-    local ready version="" update=false used running=false previous gain="" extra="" possible=true reason="" text="" serial=""
+    local ready version="" update=false used running=false previous gain="" extra="" possible=true reason="" text="" serial="" connectors=""
     ready=$(ready)
     if [ -z "$ready" ] && ! installed; then
         printf '{"installed":"","ready":"","possible":false,"reason":"no_package"}\n'
@@ -61,6 +65,7 @@ status() {
         version=$("$PROGRAM" --version | sed -n 's/^dump1090-aw //p')
         gain=$(setting "$SETTINGS" RECEIVER_GAIN)
         serial=$(setting "$SETTINGS" RECEIVER_SERIAL)
+        connectors=$(setting "$SETTINGS" NET_CONNECTORS)
         if [ -n "$ready" ] && [ "$ready" != "$version" ] &&
             [ "$(printf '%s\n' "$version" "$ready" | sort -V | tail -n 1)" = "$ready" ]; then update=true; fi
     elif [ "$used" = readsb ]; then
@@ -74,8 +79,8 @@ status() {
     elif flock -n "$JOBS/lock" true && ! text=$(switch check "$serial" 2>&1); then
         possible=false reason=check
     fi
-    printf '{"installed":"%s","ready":"%s","update":%s,"in_use":"%s","running":%s,"previous":"%s","gain":%s,"extra_options":%s,"possible":%s,"reason":"%s","text":%s}\n' \
-        "$version" "$ready" "$update" "$used" "$running" "$previous" "$(json "$gain")" "$(json "$extra")" "$possible" "$reason" "$(json "$text")"
+    printf '{"installed":"%s","ready":"%s","update":%s,"in_use":"%s","running":%s,"previous":"%s","gain":%s,"extra_options":%s,"possible":%s,"reason":"%s","text":%s,"connectors":%s}\n' \
+        "$version" "$ready" "$update" "$used" "$running" "$previous" "$(json "$gain")" "$(json "$extra")" "$possible" "$reason" "$(json "$text")" "$(json "$connectors")"
 }
 
 job_state() { # <running true|false> <exit code>
@@ -107,12 +112,12 @@ is_changed() { # <name> <value>: is the number in the settings another one?
     old=$(setting "$SETTINGS" "$1")
     [ -z "$old" ] || ! awk -v a="$old" -v b="$2" 'BEGIN { exit !(a + 0 == b + 0) }'
 }
-write_setting() { # <name> <number>
+write_setting() { # <name> <checked value, without / and &>
     if grep -q "^$1=" "$SETTINGS"; then
-        sed "s/^$1=.*/$1=\"$2\"/" "$SETTINGS" > "$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
-    else
-        echo "$1=\"$2\"" >> "$SETTINGS"
-    fi
+        sed "s/^$1=.*/$1=\"$2\"/" "$SETTINGS" > "$SETTINGS.new"
+    else # awk also ends a last line that has no line break
+        { awk 1 "$SETTINGS" && echo "$1=\"$2\""; } > "$SETTINGS.new"
+    fi && mv "$SETTINGS.new" "$SETTINGS"
 }
 # Takes over changed settings, and waits until the receiver writes its files again.
 restart() {
@@ -128,13 +133,24 @@ restart() {
     return 1
 }
 set_gain() { write_setting RECEIVER_GAIN "$1" && restart; }
+set_push() { write_setting NET_CONNECTORS "$1" && restart; }
+# The receiver checks the targets itself: with one it does not take, it would not start any more.
+takes() { # <target> ...
+    local target
+    local -a options=()
+    for target in "$@"; do options+=(--net-connector "$target"); done
+    "$PROGRAM" run "${options[@]}" --help >/dev/null 2>&1
+}
 set_location() { write_setting RECEIVER_LAT "$1" && write_setting RECEIVER_LON "$2" && restart; }
 
 mkdir -p "$JOBS"
 chmod 0755 "$JOBS"
 line=""
-IFS= read -r -t 5 -n 101 line
-[ "${#line}" -le 100 ] || refuse unknown
+# Five targets with the longest names take less than 1500 characters, everything else less than 100.
+IFS= read -r -t 5 -n 1501 line
+case "$line" in "push "*) longest=1500 ;; *) longest=100 ;; esac
+[ "${#line}" -le "$longest" ] || refuse unknown
+target='(\[[0-9A-Fa-f:.]{2,45}\]|[A-Za-z0-9._-]{1,253}),[0-9]{1,5},(beast_out|beast_reduce_out)'
 number='-?[0-9]{1,3}(\.[0-9]{1,10})?'
 action=${line%% *}
 case "$line" in
@@ -175,6 +191,34 @@ case "$line" in
         else
             echo '{"ok":true,"unchanged":true}'
         fi
+        ;;
+    push | "push "*)
+        value=${line#push}
+        [[ "$value" =~ ^(\ $target){0,5}$ ]] || refuse unknown
+        value=${value# }
+        installed || refuse not_installed
+        if [ "$value" = "$(setting "$SETTINGS" NET_CONNECTORS)" ]; then
+            echo '{"ok":true,"unchanged":true}'
+        else
+            read -r -a targets <<< "$value"
+            if [ -n "$value" ]; then takes "${targets[@]}" || refuse unknown; fi
+            start_job set_push "$value"
+        fi
+        ;;
+    "self_update "*)
+        value=${line#self_update }
+        [[ "$value" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-test[0-9]{1,4})?$ ]] || refuse unknown
+        flock -w 1 "$JOBS/lock" true || refuse busy
+        # From here on it can be cancelled; what is there was meant for the one before.
+        install -d -m 0755 "$UPDATE" && rm -f "$UPDATE/cancel"
+        systemctl start --no-block "adsbwatch_update@$value.service" >&2 || refuse failed
+        echo '{"ok":true}'
+        ;;
+    self_update_cancel)
+        # Heeded only while the package is downloaded.
+        [ -d "$UPDATE" ] || refuse not_running
+        : > "$UPDATE/cancel"
+        echo '{"ok":true}'
         ;;
     *) refuse unknown ;;
 esac

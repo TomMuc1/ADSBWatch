@@ -1,0 +1,8 @@
+[Unit]
+Description=ADSBWatch: update to version %i
+CollectMode=inactive-or-failed
+
+# A service of its own: the update goes on while ADSBWatch and its helper are stopped and exchanged.
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/adsbwatchd update --version %i

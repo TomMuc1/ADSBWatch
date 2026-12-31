@@ -4,7 +4,7 @@
 // 60 min (q60, q60_ac) and 1 min (q1). It knows nothing about files or the database.
 //
 // Time is the clock of the receiver: "now" of aircraft.json, as long as it is within
-// trustWithin of the clock of this computer; otherwise that clock plus the last plausible
+// TrustWithin of the clock of this computer; otherwise that clock plus the last plausible
 // offset takes its place (receiverTime). No poll is dropped for its time; one that is earlier
 // than the one before counts in the current periods. If the clock of this computer is set (clock.Watch), the
 // current periods end and counting goes on in those of the new time, as after a restart. The other sources get the last "now"
@@ -37,8 +37,8 @@ const (
 const (
 	// silentAfter: without aircraft.json for longer, the grid follows the clock of this computer.
 	silentAfter = 5 * time.Second
-	// trustWithin: a "now" of the receiver further off the clock of this computer is replaced.
-	trustWithin = 60.0 // s
+	// TrustWithin: a "now" of the receiver further off the clock of this computer is replaced.
+	TrustWithin = 60.0 // s
 	// shiftSlack: while "now" is replaced, the steps of the receiver are kept as long as the
 	// result stays this close to the clock of this computer plus the last plausible offset.
 	shiftSlack = 5.0 // s
@@ -132,14 +132,14 @@ func (c *Counter) clock(local time.Time) float64 {
 }
 
 // receiverTime returns the time of an aircraft.json with the receiver's "now" raw, received
-// at local. A "now" within trustWithin of the clock of this computer counts as it is and
+// at local. A "now" within TrustWithin of the clock of this computer counts as it is and
 // renews the offset. Otherwise the clock of this computer plus the last plausible offset
 // takes its place: raw plus a shift that is set anew only when the result is more than
 // shiftSlack off that, so the steps of the receiver (and the times of its positions) keep
 // their spacing instead of the jitter of the arrival. c.mu must be held.
 func (c *Counter) receiverTime(raw float64, local time.Time) float64 {
 	own := unix(local)
-	if math.Abs(raw-own) <= trustWithin {
+	if math.Abs(raw-own) <= TrustWithin {
 		c.offset, c.shift = raw-own, 0
 		return raw
 	}
@@ -684,6 +684,23 @@ func (c *Counter) Closed(local time.Time) []*figures.Block {
 	}
 	c.closed = held
 	return out
+}
+
+// Unfinished returns the start of the first minute that Closed has not given out yet, still counted or just over
+// (0 = none). Called after storing what Closed returned, it tells which stored minutes are complete.
+func (c *Counter) Unfinished() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ts int64
+	if c.min != nil {
+		ts = c.min.TS
+	}
+	for _, b := range c.closed {
+		if b.Span == figures.Minute && (ts == 0 || b.TS < ts) {
+			ts = b.TS
+		}
+	}
+	return ts
 }
 
 // Open returns copies of the periods still being counted (for writing them before they are

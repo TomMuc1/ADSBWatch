@@ -762,6 +762,24 @@ func TestFastPolling(t *testing.T) {
 	}
 }
 
+func TestUnfinished(t *testing.T) {
+	c := newCounter()
+	want := func(when string, ts int64) {
+		t.Helper()
+		if got := c.Unfinished(); got != ts {
+			t.Errorf("%s: %d, want %d", when, got, ts)
+		}
+	}
+	want("nothing counted", 0)
+	feed(t, c, 58, 1000)
+	feed(t, c, 59, 1100)
+	want("first minute", t0)
+	feed(t, c, 61, 1200)
+	want("over, not given out", t0)
+	c.Closed(at(61))
+	want("given out", t0+60)
+}
+
 // While the stored part of a period cannot be read, the period is not handed out: written as it is, it would
 // replace the stored part.
 func TestOpenWaitsForStored(t *testing.T) {

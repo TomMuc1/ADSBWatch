@@ -47,7 +47,7 @@ func (w *Writer) Jobs() []Job {
 		if r := p.now.Load(); r != nil && time.Since(r.since) > prepareSoon {
 			j := Job{Kind: kind, Done: r.done.Load(), Total: r.total}
 			if j.Total > 0 { // what came in meanwhile was not counted
-				j.Done = min64(j.Done, j.Total)
+				j.Done = min(j.Done, j.Total)
 			}
 			jobs = append(jobs, j)
 		}

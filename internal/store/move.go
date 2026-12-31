@@ -6,11 +6,11 @@ import (
 )
 
 // moveOut copies the reception values and system events of this overflight database (schema 7)
-// to m, or to its metrics.db when m is nil, in one transaction there. It does not change this
+// to its metrics.db, in one transaction there. It does not change this
 // database: the migration step after it drops the tables. Running it again after an abort
 // copies nothing twice: values are kept by their period (one already in metrics.db is newer
 // and wins), events by their content; an event keeps its id unless that id is taken.
-func (d *DB) moveOut(m *DB) error {
+func (d *DB) moveOut() error {
 	d.Moved = 0
 	var has bool
 	if err := d.SQL.QueryRow(`SELECT EXISTS(SELECT 1 FROM metrics) OR EXISTS(SELECT 1 FROM events)`).Scan(&has); err != nil {
@@ -23,13 +23,11 @@ func (d *DB) moveOut(m *DB) error {
 	if mp == d.Path {
 		return errors.New("metrics.db: same file as the overflight database")
 	}
-	if m == nil {
-		var err error
-		if m, err = OpenMetrics(mp); err != nil {
-			return err
-		}
-		defer m.Close()
+	m, err := OpenMetrics(mp)
+	if err != nil {
+		return err
 	}
+	defer m.Close()
 	tx, err := m.SQL.Begin()
 	if err != nil {
 		return err

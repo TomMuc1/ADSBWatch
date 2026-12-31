@@ -196,11 +196,9 @@ type Lookup struct {
 	noData   time.Time // when it had no list of types, which means no data about aircraft at all
 
 	stop chan struct{}
-	done chan struct{}
 }
 
-// New creates the lookup. path returns the aircraft.db location (re-read at every flush, so
-// a database path change takes effect without restart); baseURL returns the receiver's db
+// New creates the lookup. path returns the aircraft.db location, which stays the same while the service runs; baseURL returns the receiver's db
 // folder URL, e.g. http://pi:8080/db/ (empty = no lookups). flushEvery is how often changes
 // are written.
 func New(path func() string, baseURL func() string, flushEvery time.Duration) *Lookup {
@@ -210,7 +208,7 @@ func New(path func() string, baseURL func() string, flushEvery time.Duration) *L
 		now:    time.Now, gap: requestGap,
 		cache: map[string]*rec{}, queue: make(chan string, queueSize),
 		prefixes: map[string]*prefixFile{},
-		stop:     make(chan struct{}), done: make(chan struct{}),
+		stop:     make(chan struct{}),
 	}
 }
 
@@ -236,7 +234,6 @@ func BaseFromReceiverURL(raw string) string {
 func (l *Lookup) Start() { go l.worker() }
 
 func (l *Lookup) worker() {
-	defer close(l.done)
 	for {
 		select {
 		case <-l.stop:
@@ -594,6 +591,9 @@ func (l *Lookup) loadTypes(base string) (map[string]typeInfo, error) {
 
 // ---- persistence ----
 
+// SchemaVersion is the version of aircraft.db this build creates and expects.
+func SchemaVersion() int { return len(migrations) }
+
 func openDB(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -651,22 +651,12 @@ func shrink(db *sql.DB) {
 	}
 }
 
-// ensureOpen (io held) opens the file at the current path and loads it into the cache.
-// A path change writes nothing here: Flush runs first and saves into the old file.
+// ensureOpen (io held) opens the file and loads it into the cache.
 func (l *Lookup) ensureOpen() error {
-	p := l.path()
-	if l.db != nil && l.dbPath == p {
+	if l.db != nil {
 		return nil
 	}
-	if l.db != nil {
-		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-			esc := strings.NewReplacer("'", "''").Replace(p)
-			if _, err := l.db.Exec(`VACUUM INTO '` + esc + `'`); err != nil {
-				return i18n.E("err.acdb.copy", "path", p, "error", err.Error())
-			}
-		}
-		l.setDB(nil, "")
-	}
+	p := l.path()
 	db, err := openDB(p)
 	if err != nil {
 		return err
@@ -709,7 +699,7 @@ func (l *Lookup) ensureOpen() error {
 			if old.fetched > r.fetched {
 				continue
 			}
-			r.lastSeen = max64(r.lastSeen, old.lastSeen)
+			r.lastSeen = max(r.lastSeen, old.lastSeen)
 			r.queued = old.queued
 		}
 		l.cache[r.Hex] = r
@@ -728,13 +718,6 @@ func (l *Lookup) setDB(db *sql.DB, path string) {
 	if old != nil {
 		old.Close()
 	}
-}
-
-func max64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // Load opens the file and reads it into memory (called once at start; errors only mean
@@ -792,13 +775,6 @@ func (l *Lookup) flush(now time.Time) error {
 	l.mu.Unlock()
 	if gone {
 		return nil
-	}
-	if l.db != nil && l.dbPath != l.path() {
-		// Path changed: save into the old file first, then ensureOpen copies it to the new
-		// place (if nothing is there yet). Never overwrites.
-		if err := l.write(); err != nil {
-			return err
-		}
 	}
 	if err := l.ensureOpen(); err != nil {
 		return err

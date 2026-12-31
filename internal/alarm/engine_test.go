@@ -80,7 +80,7 @@ func newRig(t *testing.T, rules ...config.AlarmRule) *rig {
 }
 
 func rule(name string) config.AlarmRule {
-	return config.AlarmRule{Name: name, Enabled: true, RadiusKm: 5, HeightFromM: 0, HeightToM: 2000, LockoutMin: 30}
+	return config.AlarmRule{Name: name, Enabled: true, Store: true, RadiusKm: 5, HeightFromM: 0, HeightToM: 2000, LockoutMin: 30}
 }
 
 // plane at dLat degrees north of the house, geometric altitude chosen for height m above house.
@@ -574,7 +574,7 @@ func TestRejectedRecipientIsNotRetried(t *testing.T) {
 	}
 	r.tick(r.plane("aaaaaa", 0.01, 500))
 	if calls != 1 || len(r.log) != 1 || r.log[0].Status != StatusSent || r.log[0].Attempt != 1 ||
-		i18n.PackedKey(r.log[0].Error) != "err.smtp.recipient_rejected" || i18n.PackedArg(r.log[0].Error, "address") != "b@example.org" {
+		i18n.PackedKey(r.log[0].Error) != "err.smtp.recipient_rejected" || !strings.Contains(r.log[0].Error, "b@example.org") {
 		t.Errorf("%d calls, log %+v", calls, r.log)
 	}
 }

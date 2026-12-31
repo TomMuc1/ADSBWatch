@@ -38,11 +38,30 @@ type configRequest struct {
 	// ConfirmDeleteBefore is the date of the question a size limit below the current size is
 	// answered with (409).
 	ConfirmDeleteBefore string `json:"confirm_delete_before"`
-	// AlarmRulesBefore are the alert rules the page has loaded: they are only replaced if they are still the same.
-	AlarmRulesBefore *[]config.AlarmRule `json:"alarm_rules_before"`
+	// Before are the lists the page has loaded, of those it changes: a list counts as a whole and is only replaced if it
+	// is still the same.
+	Before *listsBefore `json:"before"`
 }
 
-var errRulesChanged = i18n.E("err.web.rules_changed", "reset", i18n.E("common.reset"))
+type listsBefore struct {
+	Rules      *[]config.AlarmRule  `json:"alarm.rules"`
+	Push       *[]config.PushTarget `json:"push"`
+	Recipients *[]string            `json:"mail.recipients"`
+	Only       *[]string            `json:"zone.only"`
+	Names      *[]string            `json:"web.names"`
+}
+
+// match reports whether the lists the page names are those of c.
+func (b *listsBefore) match(c config.Config) bool {
+	return b == nil || sameList(b.Rules, c.Alarm.Rules) && sameList(b.Push, c.Push) && sameList(b.Recipients, c.Mail.Recipients) &&
+		sameList(b.Only, c.Zone.Only) && sameList(b.Names, c.Web.Names)
+}
+
+func sameList[T any](before *[]T, now []T) bool {
+	return before == nil || len(*before) == 0 && len(now) == 0 || reflect.DeepEqual(*before, now)
+}
+
+var errListsChanged = i18n.E("err.web.lists_changed", "reset", i18n.E("common.reset"))
 
 // readConfigRequest reads a PUT body as changes to old: fields missing in it keep their value.
 func readConfigRequest(body []byte, old config.Config) (configRequest, error) {
@@ -211,8 +230,8 @@ func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if now.AlarmRulesBefore != nil && !reflect.DeepEqual(*now.AlarmRulesBefore, s.Config.Get().Alarm.Rules) {
-				return errRulesChanged
+			if !now.Before.match(s.Config.Get()) {
+				return errListsChanged
 			}
 			if *c = now.Config; now.MailPassword != nil {
 				*pw = *now.MailPassword
@@ -227,7 +246,7 @@ func (s *Server) configAPI(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &ve):
 			writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]interface{}{"errors": ve.Messages(s.lang(r)), "fields": ve.Fields()})
 			return
-		case errors.Is(err, errRulesChanged):
+		case errors.Is(err, errListsChanged):
 			s.refuseConfig(w, r, http.StatusConflict, err)
 			return
 		case err != nil:

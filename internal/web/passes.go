@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"adsbwatch/internal/acdb"
+	"adsbwatch/internal/clock"
 	"adsbwatch/internal/config"
 	"adsbwatch/internal/i18n"
 	"adsbwatch/internal/reflist"
@@ -45,9 +46,9 @@ func parseTime(s string, endOfRange bool, loc *time.Location) (time.Time, error)
 			return t, nil
 		}
 	}
-	if t, err := time.ParseInLocation("2006-01-02", s, loc); err == nil {
+	if t, err := parseDay(s, loc); err == nil {
 		if endOfRange {
-			t = t.AddDate(0, 0, 1)
+			t = clock.AddDays(t, 1, loc)
 		}
 		return t, nil
 	}
@@ -101,14 +102,6 @@ func passFilter(r *http.Request, loc *time.Location) (f store.PassFilter, err er
 	}
 	f.MaxHeightM, err = floatParam(q, "max_height_m")
 	return
-}
-
-// curConfig returns the current configuration (defaults when none is attached, e.g. in tests).
-func (s *Server) curConfig() config.Config {
-	if s.Config == nil {
-		return config.Default()
-	}
-	return s.Config.Get()
 }
 
 func (s *Server) openDB(w http.ResponseWriter, r *http.Request) *store.DB {
@@ -176,6 +169,7 @@ func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 			*k.to = &key
 		}
 	}
+	writes := s.writes() // before the query, which may start one
 	db := s.openDB(w, r)
 	if db == nil {
 		return
@@ -199,7 +193,7 @@ func (s *Server) passes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Paging by time uses keys; every other sort uses page numbers.
-	reply := map[string]interface{}{"total": l.Total, "more": l.More, "per_page": store.PerPage, "passes": l.Passes}
+	reply := map[string]interface{}{"total": l.Total, "more": l.More, "per_page": store.PerPage, "passes": l.Passes, "writes": writes}
 	if sort == "" || sort == "first_ts" {
 		reply["prev"], reply["next"] = keyString(l.Prev), keyString(l.Next)
 	} else {
@@ -560,7 +554,7 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	runtime.ReadMemStats(&ms)
 	out := map[string]interface{}{
 		"version": s.Version, "go_version": runtime.Version(), "uptime_s": int64(s.now().Sub(s.Started).Seconds()),
-		"mem_sys_bytes": ms.Sys, "mem_heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine(),
+		"mem_sys_bytes": ms.Sys,
 	}
 	path := ""
 	if s.DBStatus != nil {

@@ -89,6 +89,7 @@ func lockedConfig(c configResponse) map[string]interface{} {
 	}
 	delete(m, "mail")
 	delete(m, "mail_password_set")
+	delete(m, "push")
 	for _, k := range []string{"receiver", "reflist"} {
 		if sub, ok := m[k].(map[string]interface{}); ok {
 			delete(sub, "url")

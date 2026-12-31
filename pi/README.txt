@@ -31,7 +31,8 @@ The receiver dump1090-aw (optional)
    For an RTL-SDR stick in this Raspberry Pi, from the Pi 2 on. It comes with the
    package and is only installed when you click "Switch to dump1090-aw" under
    Settings -> Receiver. The previous receiver stays installed; you can switch
-   back there at any time.
+   back there at any time. It can also send what it receives to other computers:
+   Settings -> Share data.
 
 The page does not open
    Run "sudo bash install.sh" again. It repairs wrong permissions and missing
@@ -43,8 +44,21 @@ Manual
    update.
 
 Update
-   Unpack the new package and run "sudo bash install.sh" again.
-   Settings and data are kept. Since version 0.9.0 the settings are stored in
+   From version 2.1 on: Settings -> Version and update shows a new version and
+   installs it with a click. The same in a terminal:
+     sudo adsbwatchd update
+   Or unpack the new package and run "sudo bash install.sh" again, which is also
+   the way from versions before 2.1.
+   Settings and data are kept. If the new version does not start and has not
+   converted the databases, the one before comes back by itself.
+   If ADSBWatch does not come back after an update:
+     sudo adsbwatchd update --repair
+
+   Once a day ADSBWatch loads a small file from github.com to look for a new
+   version. GitHub sees your internet address, nothing else is sent. You can
+   switch that off in the same place.
+
+   Since version 0.9.0 the settings are stored in
    ~/ADSBWatch/config.json; older settings in /var/lib/adsbwatch/ are moved
    there automatically by the update (the old files go to /var/lib/adsbwatch/alt/).
 
@@ -96,10 +110,9 @@ Backups
    for 30 days after a download, then yellow. Nothing is backed up on the SD
    card itself: that would not help if the card fails.
 
-   Earlier versions wrote backups into the hidden folder ~/.adsbwatch_backups
-   (~/.adsbwatch-backups before 2.0). It is kept but no longer used. You can
-   delete it:
-     sudo rm -r ~/.adsbwatch_backups
+   Versions before 2.0 wrote backups into the hidden folder
+   ~/.adsbwatch-backups. It is kept but no longer used. You can delete it:
+     sudo rm -r ~/.adsbwatch-backups
 
    ~/ADSBWatch/config.json holds the settings including the mail password in
    plain text. Do not share it, do not put it into Git or cloud folders.
